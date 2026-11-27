@@ -15,6 +15,7 @@ import (
 	"github.com/wgomg/edub-kushim/internal/cgo"
 	"github.com/wgomg/edub-kushim/internal/config"
 	"github.com/wgomg/edub-kushim/internal/documents/ocr"
+	"github.com/wgomg/edub-kushim/internal/documents/storage"
 	"github.com/wgomg/edub-kushim/internal/documents/thumbnail"
 	"github.com/wgomg/edub-kushim/internal/log"
 	"github.com/wgomg/edub-kushim/internal/ops/cli"
@@ -182,6 +183,50 @@ func main() {
 			os.Exit(1)
 		}
 		ctx.Close()
+		return
+	}
+
+	if commandName == "internal-copy" {
+		var oldStorage, newStorage, oldConsumption, newConsumption, mode string
+		for i := 0; i < len(args); i++ {
+			switch args[i] {
+			case "--old-storage":
+				if i+1 < len(args) {
+					oldStorage = args[i+1]
+					i++
+				}
+			case "--new-storage":
+				if i+1 < len(args) {
+					newStorage = args[i+1]
+					i++
+				}
+			case "--old-consumption":
+				if i+1 < len(args) {
+					oldConsumption = args[i+1]
+					i++
+				}
+			case "--new-consumption":
+				if i+1 < len(args) {
+					newConsumption = args[i+1]
+					i++
+				}
+			case "--mode":
+				if i+1 < len(args) {
+					mode = args[i+1]
+					i++
+				}
+			}
+		}
+		if err := storage.RunCopyStandalone(storage.CopyRequest{
+			OldStorageDir:     oldStorage,
+			NewStorageDir:     newStorage,
+			OldConsumptionDir: oldConsumption,
+			NewConsumptionDir: newConsumption,
+			Mode:              mode,
+		}); err != nil {
+			_, _ = fmt.Fprintf(os.Stderr, "copy: %v\n", err)
+			os.Exit(1)
+		}
 		return
 	}
 

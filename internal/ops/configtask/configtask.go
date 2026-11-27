@@ -19,7 +19,6 @@ import (
 
 	"github.com/wgomg/edub-kushim/internal/config"
 	"github.com/wgomg/edub-kushim/internal/database"
-	"github.com/wgomg/edub-kushim/internal/documents/storage"
 	"github.com/wgomg/edub-kushim/internal/log"
 	"github.com/wgomg/edub-kushim/internal/task"
 	"github.com/wgomg/edub-kushim/internal/types"
@@ -97,12 +96,14 @@ func StorageMigrationPayload(cfg *config.Config, newStorageDir, newConsumptionDi
 	return payload, payload.NewStorageDir != "" || payload.NewConsumptionDir != ""
 }
 
-// The migration handlers bound their execution so a blocked dump, restore or file copy fails the task,
-// landing in the failed list with the regular retry path, instead of hanging it forever. Variables rather
-// than constants so tests can shrink them.
+// The migration handlers bound their execution so a blocked dump or restore fails the task, landing in the
+// failed list with the regular retry path, instead of hanging it forever. The storage relocation is the
+// exception the deadline cannot bound: its filesystem calls may block inside the kernel, so it runs in a
+// supervised child process whose own stall watchdog kills it out of band (see runCopyHelper). Variables
+// rather than constants so tests can shrink them.
 var (
 	migrateDBTimeout      = 30 * time.Minute
-	migrateStorageTimeout = 2 * time.Hour
+	migrateStorageTimeout = 6 * time.Hour
 )
 
 // MigrateDBTaskHandler runs a database migration task.
@@ -149,7 +150,10 @@ func NewMigrateStorageTaskHandler(queries *database.Queries, logger *log.Logger)
 }
 
 // Handle runs the storage move, reporting a no-op migration as a result instead of an error. The execution
-// is bounded by migrateStorageTimeout between copied entries.
+// is bounded by migrateStorageTimeout between copied chunks and entries; the file relocation runs in a
+// supervised helper process, so a filesystem call blocked inside the kernel is bounded by the helper's
+// stall watchdog (and, for queued and foreground executions, by the dispatcher's stall supervisor), while
+// the timeout bounds a healthy copy.
 func (h *MigrateStorageTaskHandler) Handle(ctx context.Context, t task.Task) (result json.RawMessage, err error) {
 	ctx, cancel := context.WithTimeout(ctx, migrateStorageTimeout)
 	defer cancel()
@@ -258,11 +262,11 @@ func MigrateDatabase(ctx context.Context, logger *log.Logger, p MigrateDBPayload
 	return nil
 }
 
-// MigrateStorage moves the document layout to the new directories:
-// originals, processed files and thumbnails are renamed or copied into
-// the new tree, matching the old tree's structure. Equal directories
-// report ErrNoOp. report must be non-nil; pass task.NoopProgress to
-// report nothing.
+// MigrateStorage moves the document layout to the new directories: the originals, processed files and
+// thumbnails are renamed or copied into the new tree, matching the old tree's structure. The relocation
+// runs in a supervised helper process, so a filesystem call blocked in the kernel fails the run within
+// the stall window instead of hanging it; equal directories report ErrNoOp. report must be non-nil;
+// pass task.NoopProgress to report nothing.
 func MigrateStorage(ctx context.Context, logger *log.Logger, p MigrateStoragePayload, report task.ProgressFunc) error {
 	storageChanged := DirChanged(p.OldStorageDir, p.NewStorageDir)
 	consumptionChanged := DirChanged(p.OldConsumptionDir, p.NewConsumptionDir)
@@ -297,16 +301,18 @@ func MigrateStorage(ctx context.Context, logger *log.Logger, p MigrateStoragePay
 		}
 	}
 
-	if storageChanged {
-		report("migrate-storage", "move storage", 0)
-		if err := moveDirEntries(ctx, p.OldStorageDir, p.NewStorageDir, mode, true, logger); err != nil {
-			return err
+	if storageChanged || consumptionChanged {
+		rel := relocation{mode: mode}
+		if storageChanged {
+			rel.oldStorageDir = p.OldStorageDir
+			rel.newStorageDir = p.NewStorageDir
 		}
-	}
-
-	if consumptionChanged {
-		report("migrate-storage", "move consumption", 0)
-		if err := moveDirEntries(ctx, p.OldConsumptionDir, p.NewConsumptionDir, mode, false, logger); err != nil {
+		if consumptionChanged {
+			rel.oldConsumptionDir = p.OldConsumptionDir
+			rel.newConsumptionDir = p.NewConsumptionDir
+		}
+		report("migrate-storage", "relocate files", 0)
+		if err := relocateFiles(ctx, logger, rel, report); err != nil {
 			return err
 		}
 	}
@@ -330,52 +336,6 @@ func MigrateStorage(ctx context.Context, logger *log.Logger, p MigrateStoragePay
 	}
 
 	logger.Info("", "migrate-storage: files relocated and config.yaml updated")
-	return nil
-}
-
-func moveDirEntries(ctx context.Context, oldDir, newDir, mode string, dirsOnly bool, logger *log.Logger) error {
-	entries, err := os.ReadDir(oldDir)
-	if err != nil {
-		if os.IsNotExist(err) {
-			return nil
-		}
-		return fmt.Errorf("read old dir %s: %w", oldDir, err)
-	}
-	for _, e := range entries {
-		if dirsOnly && !e.IsDir() {
-			continue
-		}
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		default:
-		}
-		src := filepath.Join(oldDir, e.Name())
-		dst := filepath.Join(newDir, e.Name())
-		if err := movePath(ctx, src, dst, mode, logger); err != nil {
-			return fmt.Errorf("relocate %s: %w", e.Name(), err)
-		}
-	}
-	return nil
-}
-
-func movePath(ctx context.Context, src, dst, mode string, logger *log.Logger) error {
-	if err := os.MkdirAll(filepath.Dir(dst), 0755); err != nil {
-		return fmt.Errorf("create destination parent: %w", err)
-	}
-	if mode == "move" {
-		if err := os.Rename(src, dst); err != nil {
-			logger.Warn("", "os.Rename %s -> %s failed: %v (falling back to copy)", src, dst, err)
-		} else {
-			return nil
-		}
-	}
-	if err := storage.CopyTree(ctx, src, dst); err != nil {
-		return fmt.Errorf("copy %s -> %s: %w", src, dst, err)
-	}
-	if err := os.RemoveAll(src); err != nil {
-		return fmt.Errorf("remove old path %s: %w", src, err)
-	}
 	return nil
 }
 

@@ -410,7 +410,8 @@ func batchRunHandler(c *container.Container, args []string) error {
 	if err != nil {
 		return fmt.Errorf("task catalog: %w", err)
 	}
-	return dispatch.LaunchQueuedBatch(context.Background(), client, c.GetLogger(), catalog, args[0])
+	return dispatch.LaunchQueuedBatch(context.Background(), client, c.GetLogger(), catalog, args[0],
+		int32(c.GetConfig().Consumer.Reclaim.MaxRetries))
 }
 
 func batchStopHandler(c *container.Container, args []string) error {

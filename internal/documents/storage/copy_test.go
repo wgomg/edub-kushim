@@ -21,7 +21,7 @@ func TestCopyTree_CopiesNestedTree(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := CopyTree(context.Background(), src, dst); err != nil {
+	if err := CopyTree(context.Background(), src, dst, nil); err != nil {
 		t.Fatalf("CopyTree: %v", err)
 	}
 
@@ -54,7 +54,7 @@ func TestCopyTree_CancelledContextCreatesNoDestination(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 
-	err := CopyTree(ctx, src, dst)
+	err := CopyTree(ctx, src, dst, nil)
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("CopyTree error = %v, want context.Canceled", err)
 	}

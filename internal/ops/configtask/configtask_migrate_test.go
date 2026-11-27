@@ -15,6 +15,8 @@ import (
 
 	"github.com/wgomg/edub-kushim/internal/config"
 	"github.com/wgomg/edub-kushim/internal/database"
+	"github.com/wgomg/edub-kushim/internal/documents/storage"
+	"github.com/wgomg/edub-kushim/internal/log"
 	"github.com/wgomg/edub-kushim/internal/task"
 	"github.com/wgomg/edub-kushim/internal/testutil"
 	"github.com/wgomg/edub-kushim/internal/types"
@@ -305,6 +307,22 @@ func TestMigrateStorageTask(t *testing.T) {
 	if baseDSN == "" {
 		t.Skip("TEST_DATABASE_URL not set")
 	}
+
+	previousRelocate := relocateFiles
+	relocateFiles = func(ctx context.Context, logger *log.Logger, rel relocation, report task.ProgressFunc) error {
+		if rel.oldStorageDir != "" {
+			if err := storage.RelocateEntries(ctx, rel.oldStorageDir, rel.newStorageDir, rel.mode, true, nil); err != nil {
+				return err
+			}
+		}
+		if rel.oldConsumptionDir != "" {
+			if err := storage.RelocateEntries(ctx, rel.oldConsumptionDir, rel.newConsumptionDir, rel.mode, false, nil); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	t.Cleanup(func() { relocateFiles = previousRelocate })
 
 	for _, mode := range []string{"copy", "move"} {
 		t.Run(mode, func(t *testing.T) {

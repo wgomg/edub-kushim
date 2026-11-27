@@ -402,6 +402,62 @@ func (q *Queries) HeartbeatBatchOwner(ctx context.Context, ownerID string) (int6
 	return result.RowsAffected()
 }
 
+const listActiveMigrationOwners = `-- name: ListActiveMigrationOwners :many
+SELECT bo.batch_id, bo.owner_id, bo.pid, t.progress,
+       t.started_at < CURRENT_TIMESTAMP - make_interval(secs => $1::int) AS start_stalled
+FROM batch_owner bo
+JOIN task t ON t.batch_id = bo.batch_id
+  AND t.status = 'processing' AND t.task_type = 'migrate-storage'
+WHERE bo.pid != 0
+  AND bo.last_heartbeat > CURRENT_TIMESTAMP - make_interval(secs => $2::int)
+ORDER BY t.started_at
+`
+
+type ListActiveMigrationOwnersParams struct {
+	StallAfterSeconds int32
+	StaleAfterSeconds int32
+}
+
+type ListActiveMigrationOwnersRow struct {
+	BatchID      string
+	OwnerID      string
+	Pid          int64
+	Progress     *json.RawMessage
+	StartStalled bool
+}
+
+// the stall supervisor lists adopted executions of a processing migrate-storage task whose lease is fresh;
+// the stall verdict itself is decided in Go against the child's progress clock, and start_stalled is the
+// database-clock fallback for a task that has not written its first snapshot yet
+func (q *Queries) ListActiveMigrationOwners(ctx context.Context, arg ListActiveMigrationOwnersParams) ([]ListActiveMigrationOwnersRow, error) {
+	rows, err := q.db.QueryContext(ctx, listActiveMigrationOwners, arg.StallAfterSeconds, arg.StaleAfterSeconds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListActiveMigrationOwnersRow
+	for rows.Next() {
+		var i ListActiveMigrationOwnersRow
+		if err := rows.Scan(
+			&i.BatchID,
+			&i.OwnerID,
+			&i.Pid,
+			&i.Progress,
+			&i.StartStalled,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listBatchOverviews = `-- name: ListBatchOverviews :many
 SELECT
     b.id AS batch_id,
@@ -727,6 +783,35 @@ type ReleaseBatchOwnerParams struct {
 
 func (q *Queries) ReleaseBatchOwner(ctx context.Context, arg ReleaseBatchOwnerParams) (int64, error) {
 	result, err := q.db.ExecContext(ctx, releaseBatchOwner, arg.BatchID, arg.OwnerID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+const releaseLiveBatchOwner = `-- name: ReleaseLiveBatchOwner :execrows
+DELETE FROM batch_owner
+WHERE batch_id = $1 AND owner_id = $2 AND pid = $3
+  AND last_heartbeat > CURRENT_TIMESTAMP - make_interval(secs => $4::int)
+`
+
+type ReleaseLiveBatchOwnerParams struct {
+	BatchID           string
+	OwnerID           string
+	Pid               int64
+	StaleAfterSeconds int32
+}
+
+// the stall supervisor's release re-verifies what its snapshot identified: the same owner under the same
+// pid, and a lease that is still fresh, so a batch that changed hands between the snapshot and the write
+// survives untouched
+func (q *Queries) ReleaseLiveBatchOwner(ctx context.Context, arg ReleaseLiveBatchOwnerParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, releaseLiveBatchOwner,
+		arg.BatchID,
+		arg.OwnerID,
+		arg.Pid,
+		arg.StaleAfterSeconds,
+	)
 	if err != nil {
 		return 0, err
 	}

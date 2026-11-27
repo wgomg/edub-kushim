@@ -10,6 +10,7 @@ import (
 	"github.com/wgomg/edub-kushim/internal/database"
 	"github.com/wgomg/edub-kushim/internal/documents/consumption"
 	"github.com/wgomg/edub-kushim/internal/log"
+	"github.com/wgomg/edub-kushim/internal/ops/dispatch"
 	"github.com/wgomg/edub-kushim/internal/service"
 	"github.com/wgomg/edub-kushim/internal/task"
 )
@@ -26,6 +27,9 @@ func (d *daemon) reclaimStale(ctx context.Context, cfg *config.Config) {
 	}
 	if err := reclaimStaleBatches(ctx, cfg, d.client.Load(), d.batchSvc, d.catalog, d.c.GetLogger()); err != nil {
 		d.c.GetLogger().Error("", "stale reclamation: %v", err)
+	}
+	if err := dispatch.SuperviseStalledMigrations(ctx, d.client.Load(), d.batchSvc, d.catalog, d.c.GetLogger()); err != nil {
+		d.c.GetLogger().Error("", "stalled migration supervision: %v", err)
 	}
 	minInterval := max(cfg.Consumer.Reclaim.StaleTaskAfter/10, 60)
 	if time.Since(d.lastStaleTaskClaim) > time.Duration(minInterval)*time.Second {
@@ -72,7 +76,7 @@ func reclaimStaleBatches(ctx context.Context, cfg *config.Config, client *databa
 		reset, err := batchSvc.ResetProcessingTasksByBatch(ctx, owner.BatchID)
 		if err != nil {
 			logger.Error("", "reset processing tasks for batch %s: %v", owner.BatchID, err)
-			requeueReleasedBatch(ctx, client, logger, owner.BatchID)
+			task.RequeueReleasedBatch(ctx, client, logger, owner.BatchID)
 			continue
 		}
 		if err := consumption.QuarantineFailedFiles(ctx, client.Queries, cfg.Storage.StorageDir, logger,
@@ -83,14 +87,14 @@ func reclaimStaleBatches(ctx context.Context, cfg *config.Config, client *databa
 		hasWork, err := batchSvc.HasPendingWork(ctx, owner.BatchID)
 		if err != nil {
 			logger.Error("", "check pending work for batch %s: %v", owner.BatchID, err)
-			requeueReleasedBatch(ctx, client, logger, owner.BatchID)
+			task.RequeueReleasedBatch(ctx, client, logger, owner.BatchID)
 			continue
 		}
 		if !hasWork {
 			status, settleErr := task.SettleBatch(ctx, client, logger, catalog, task.Execution{BatchID: owner.BatchID})
 			if settleErr != nil {
 				logger.Error("", "settle stale batch %s: %v", owner.BatchID, settleErr)
-				requeueReleasedBatch(ctx, client, logger, owner.BatchID)
+				task.RequeueReleasedBatch(ctx, client, logger, owner.BatchID)
 				continue
 			}
 			if status.Terminal() {
@@ -100,7 +104,7 @@ func reclaimStaleBatches(ctx context.Context, cfg *config.Config, client *databa
 			// work appeared between the check and the settle; with the lease already gone nothing else would
 			// pick the batch up, so hand it back to the dispatcher
 			logger.Info("", "stale batch %s could not settle (%s) — requeueing", owner.BatchID, status)
-			requeueReleasedBatch(ctx, client, logger, owner.BatchID)
+			task.RequeueReleasedBatch(ctx, client, logger, owner.BatchID)
 		} else {
 			if _, err := client.Queries.RequeueProcessingBatch(ctx, owner.BatchID); err != nil {
 				logger.Error("", "requeue batch %s: %v", owner.BatchID, err)
@@ -113,16 +117,6 @@ func reclaimStaleBatches(ctx context.Context, cfg *config.Config, client *databa
 		logger.Info("", "stale-owner page full (%d handled this pass)", staleOwnerPageLimit)
 	}
 	return nil
-}
-
-// requeueReleasedBatch hands a batch whose stale lease was already released back to the dispatcher, so a
-// recovery step that fails after the release cannot leave an ownerless processing batch behind.
-func requeueReleasedBatch(ctx context.Context, client *database.Client, logger *log.Logger, batchID string) {
-	if _, err := client.Queries.RequeueProcessingBatch(ctx, batchID); err != nil {
-		logger.Error("", "batch %s could not be requeued after its lease was released: %v (needs manual recovery)", batchID, err)
-		return
-	}
-	logger.Info("", "batch %s requeued after its released recovery did not complete", batchID)
 }
 
 func reclaimStaleTasks(ctx context.Context, client *database.Client, batchSvc *service.Batch, cfg *config.Config, logger *log.Logger) error {

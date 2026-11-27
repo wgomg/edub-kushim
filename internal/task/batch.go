@@ -595,6 +595,18 @@ func FailUnstartedBatch(ctx context.Context, client *database.Client, batchID st
 	return true, nil
 }
 
+// RequeueReleasedBatch hands a batch whose lease a recovery pass already released back to the dispatcher,
+// so a recovery step that fails after the release cannot leave an ownerless processing batch behind. It
+// serves both recovery paths — the stale-lease reaper and the stalled-migration supervisor — so the
+// fallback behaves identically wherever a released batch needs reclaiming. logger must be non-nil.
+func RequeueReleasedBatch(ctx context.Context, client *database.Client, logger *log.Logger, batchID string) {
+	if _, err := client.Queries.RequeueProcessingBatch(ctx, batchID); err != nil {
+		logger.Error("", "batch %s could not be requeued after its lease was released: %v (needs manual recovery)", batchID, err)
+		return
+	}
+	logger.Info("", "batch %s requeued after its released recovery did not complete", batchID)
+}
+
 // ResumeBatch is the single requeue operation: from failed, completed, cancelled or paused it requeues the
 // batch, resets its processing tasks and, when includeFailed is set, retries its failed tasks together
 // with the waiting children their consumes had. A missing batch reports ErrBatchNotFound, a batch with a

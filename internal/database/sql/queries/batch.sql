@@ -171,6 +171,27 @@ AND EXISTS (SELECT 1 FROM task t
 ORDER BY bo.last_heartbeat
 LIMIT @max_stale_owners::int;
 
+-- name: ReleaseLiveBatchOwner :execrows
+-- the stall supervisor's release re-verifies what its snapshot identified: the same owner under the same
+-- pid, and a lease that is still fresh, so a batch that changed hands between the snapshot and the write
+-- survives untouched
+DELETE FROM batch_owner
+WHERE batch_id = @batch_id AND owner_id = @owner_id AND pid = @pid
+  AND last_heartbeat > CURRENT_TIMESTAMP - make_interval(secs => @stale_after_seconds::int);
+
+-- name: ListActiveMigrationOwners :many
+-- the stall supervisor lists adopted executions of a processing migrate-storage task whose lease is fresh;
+-- the stall verdict itself is decided in Go against the child's progress clock, and start_stalled is the
+-- database-clock fallback for a task that has not written its first snapshot yet
+SELECT bo.batch_id, bo.owner_id, bo.pid, t.progress,
+       t.started_at < CURRENT_TIMESTAMP - make_interval(secs => @stall_after_seconds::int) AS start_stalled
+FROM batch_owner bo
+JOIN task t ON t.batch_id = bo.batch_id
+  AND t.status = 'processing' AND t.task_type = 'migrate-storage'
+WHERE bo.pid != 0
+  AND bo.last_heartbeat > CURRENT_TIMESTAMP - make_interval(secs => @stale_after_seconds::int)
+ORDER BY t.started_at;
+
 -- name: GetConsumeTaskPayloadsByIDs :many
 SELECT task_id, payload FROM task
 WHERE task_id = ANY(@task_ids::text[]) AND task_type = 'consume';

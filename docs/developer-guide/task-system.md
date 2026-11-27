@@ -305,6 +305,20 @@ without a lease and without a dispatcher to claim it. `reclaimStaleTasks` moves 
 files of the identities the global sweep quarantined at once, instead of waiting for the
 batch's next run.
 
+### Supervising stalled migrations
+
+`SuperviseStalledMigrations` is the second recovery pass on the housekeeping tick, under the
+same `consumer.reclaim.enabled` gate: it covers executions the stale-owner sweep cannot see,
+because a child blocked inside the kernel keeps heartbeating. It lists processing
+`migrate-storage` tasks with an adopted fresh lease (`ListActiveMigrationOwners`) and treats a
+progress snapshot older than `task.MigrationStallAfter` (10 minutes, database-clock
+`started_at` fallback before the first snapshot) as stalled, recovering as the stale sweep
+does but with `SIGKILL` — the executor traps `SIGTERM`, and a syscall in progress ignores it.
+A process wedged in uninterruptible sleep can outlive `SIGKILL`; the freshness-guarded
+release, not the process dying, fences recovery. `kushim batch run` applies the same rule
+while it waits. Direct and wizard runs have no supervisor; there the storage relocation's
+own `kushim internal-copy` child is killed by the handler after the same window.
+
 ## 6. The task CLIs and the shared execution library
 
 Every task CLI has a **batch mode** (`kushim --executor <cli> --from-batch <id>

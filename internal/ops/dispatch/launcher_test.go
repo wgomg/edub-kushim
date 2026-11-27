@@ -413,7 +413,7 @@ func TestLaunchQueuedBatchRefusals(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.batchID, func(t *testing.T) {
-			err := LaunchQueuedBatch(ctx, client, testutil.NewTestLogger(), catalog, tc.batchID)
+			err := LaunchQueuedBatch(ctx, client, testutil.NewTestLogger(), catalog, tc.batchID, 3)
 			if err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Fatalf("LaunchQueuedBatch(%s) = %v, want an error mentioning %q", tc.batchID, err, tc.want)
 			}
@@ -434,7 +434,7 @@ func TestLaunchQueuedBatchClaimsAndForks(t *testing.T) {
 	t.Setenv(testChildExitEnv, testChildExitCode)
 
 	seedBatch(t, client, "run-fork", types.Task.Type.Consume)
-	err := LaunchQueuedBatch(ctx, client, testutil.NewTestLogger(), catalog, "run-fork")
+	err := LaunchQueuedBatch(ctx, client, testutil.NewTestLogger(), catalog, "run-fork", 3)
 	if err == nil || !strings.Contains(err.Error(), "exited with error") {
 		t.Fatalf("want the child's non-zero exit surfaced, got %v", err)
 	}

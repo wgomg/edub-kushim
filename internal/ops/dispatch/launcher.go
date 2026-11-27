@@ -186,12 +186,13 @@ func requeueAfterLaunchFailure(ctx context.Context, client *database.Client, log
 }
 
 // LaunchQueuedBatch is the manual launcher behind `kushim batch run`: it claims the queued batch, then
-// forks its task CLI in executor mode with the execution token and waits for the child, propagating the
-// child's non-zero exit. Every remaining task type has a batch-mode CLI on the queue host, including the
-// migrations, so the launcher only forks. Only a queued batch with no lease is claimable; a paused batch
-// points at resume, a processing one at its holder (a stale lease is the reaper's), and a terminal one
-// refuses. It performs no slot check, because the dispatcher budget governs automatic dispatch only.
-func LaunchQueuedBatch(ctx context.Context, client *database.Client, logger *log.Logger, catalog task.TypeCatalog, batchID string) error {
+// forks its task CLI in executor mode with the execution token and waits for the child while holding it
+// to the progress-stall rule, killing and recovering a migration execution that stops reporting progress.
+// Every remaining task type has a batch-mode CLI on the queue host, including the migrations, so the
+// launcher only forks. Only a queued batch with no lease is claimable; a paused batch points at resume, a
+// processing one at its holder (a stale lease is the reaper's), and a terminal one refuses. It performs no
+// slot check, because the dispatcher budget governs automatic dispatch only.
+func LaunchQueuedBatch(ctx context.Context, client *database.Client, logger *log.Logger, catalog task.TypeCatalog, batchID string, maxRetries int32) error {
 	batch, err := client.Queries.GetBatch(ctx, batchID)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
@@ -230,10 +231,7 @@ func LaunchQueuedBatch(ctx context.Context, client *database.Client, logger *log
 		requeueAfterLaunchFailure(ctx, client, logger, batchID, token)
 		return err
 	}
-	if err := cmd.Wait(); err != nil {
-		return fmt.Errorf("batch %s exited with error: %w", batchID, err)
-	}
-	return nil
+	return awaitBatchRun(ctx, client, logger, catalog, maxRetries, batchID, cmd)
 }
 
 // processingRunRefusal explains why a processing batch cannot be started and what recovers it. A leased

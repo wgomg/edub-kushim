@@ -701,7 +701,7 @@ an unchanged pair reports a no-op. Run `migrate database` first — storage migr
 updated config (including the new database connection) from disk.
 
 Queued equivalents: `kushim batch create migrate-db` / `migrate-storage`. Those run under
-execution deadlines (30 minutes for `migrate-db`, 2 hours for `migrate-storage`) so a blocked
+execution deadlines (30 minutes for `migrate-db`, 6 hours for `migrate-storage`) so a blocked
 run fails into the retry path instead of hanging; direct subcommands run without a deadline.
 Storage migrations resume naturally after an abort.
 
