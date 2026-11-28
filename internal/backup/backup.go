@@ -19,6 +19,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/wgomg/edub-kushim/internal/config"
@@ -69,9 +70,9 @@ type BackupResult struct {
 	Manifest    *Manifest `json:"manifest"`
 }
 
-// Create builds one archive in a temp directory and moves it into
-// backupDir: a pg_dump of the schema and data (documents-only mode
-// skips), the storage files per mode, and the sanitized manifest.
+// Create builds one archive in backupDir: an SQL dump of the schema and data (documents-only mode skips),
+// the storage files per mode, and the sanitized manifest are staged in a temporary directory inside
+// backupDir and streamed into the archive; it refuses to start when backupDir lacks estimated space.
 func Create(ctx context.Context, db *sql.DB, schemaFS embed.FS, mode BackupMode, backupDir, configPath, storageDir string) (*BackupResult, error) {
 	if mode == "" {
 		mode = BackupModeFull
@@ -82,7 +83,10 @@ func Create(ctx context.Context, db *sql.DB, schemaFS embed.FS, mode BackupMode,
 	if mode != BackupModeDocuments && db == nil {
 		return nil, fmt.Errorf("database connection is nil")
 	}
-	tmpDir, err := os.MkdirTemp("", "edub-backup-*")
+	if err := checkBackupDiskSpace(backupDir, mode); err != nil {
+		return nil, fmt.Errorf("check disk space: %w", err)
+	}
+	tmpDir, err := os.MkdirTemp(backupDir, "edub-backup-staging-*")
 	if err != nil {
 		return nil, fmt.Errorf("create temp dir: %w", err)
 	}
@@ -184,26 +188,76 @@ func writeSQLDump(ctx context.Context, db *sql.DB, schemaFS embed.FS, sqlPath st
 	return nil
 }
 
-// ApplyRetention prunes the backup directory for one mode down to keep
-// archives, oldest first; zero keep is a no-op.
-func ApplyRetention(backupDir string, mode BackupMode, keep int) error {
-	if keep <= 0 {
-		return nil
+const (
+	gib                int64 = 1024 * 1024 * 1024
+	backupSpaceMargin        = 1.05
+	defaultBackupSpace int64 = 2 * gib
+)
+
+// checkBackupDiskSpace fails when backupDir cannot hold the next backup of mode: the requirement is
+// estimated from the newest archive of the same mode, or the fixed floor when no archive is usable.
+func checkBackupDiskSpace(backupDir string, mode BackupMode) error {
+	required, err := requiredBackupBytes(backupDir, mode)
+	if err != nil {
+		return err
 	}
+
+	var st syscall.Statfs_t
+	if err := syscall.Statfs(backupDir, &st); err != nil {
+		return fmt.Errorf("statfs %s: %w", backupDir, err)
+	}
+	free := st.Bavail * uint64(st.Bsize)
+	if free < uint64(required) {
+		return fmt.Errorf("insufficient disk space on %s: backup needs ~%.1f GB, %.1f GB available — "+
+			"free space in the output directory", backupDir, float64(required)/float64(gib),
+			float64(free)/float64(gib))
+	}
+	return nil
+}
+
+// requiredBackupBytes estimates the space the next backup of mode needs in backupDir: the dump size
+// recorded by the newest same-mode archive plus that archive's file size, scaled by the restore margin.
+// An archive that cannot be read falls back to the floor instead of failing the backup it sizes.
+func requiredBackupBytes(backupDir string, mode BackupMode) (int64, error) {
+	archives, err := backupArchives(backupDir, mode)
+	if err != nil {
+		return 0, err
+	}
+	if len(archives) == 0 {
+		return defaultBackupSpace, nil
+	}
+
+	previous := archives[len(archives)-1]
+	manifest, err := ValidateArchive(previous)
+	if err != nil {
+		return defaultBackupSpace, nil
+	}
+	info, err := os.Stat(previous)
+	if err != nil {
+		return defaultBackupSpace, nil
+	}
+	required := manifest.DbSizeBytes + info.Size()
+	if required <= 0 {
+		required = defaultBackupSpace
+	}
+	return int64(float64(required) * backupSpaceMargin), nil
+}
+
+// backupArchives lists the archive paths of one mode in backupDir, oldest first, selected by the name
+// rules retention applies: regular files only, a .tar.gz suffix, the mode prefix, and the legacy untagged
+// full-backup names.
+func backupArchives(backupDir string, mode BackupMode) ([]string, error) {
 	if mode == "" {
 		mode = BackupModeFull
 	}
-
 	prefix := fmt.Sprintf("edub-backup-%s-", mode)
-	// Older archives have no mode segment and were always full backups;
-	// without matching them under full mode, retention never prunes them.
 	legacyPrefix := ""
 	if mode == BackupModeFull {
 		legacyPrefix = "edub-backup-"
 	}
 	entries, err := os.ReadDir(backupDir)
 	if err != nil {
-		return fmt.Errorf("read backup dir: %w", err)
+		return nil, fmt.Errorf("read backup dir: %w", err)
 	}
 
 	var backups []string
@@ -218,9 +272,8 @@ func ApplyRetention(backupDir string, mode BackupMode, keep int) error {
 			backups = append(backups, filepath.Join(backupDir, e.Name()))
 			continue
 		}
-		// Older archives have no mode segment and are always full backups;
-		// the next char after the prefix must be a digit (a year) so the
-		// match doesn't sweep up edub-backup-database-* or edub-backup-documents-*.
+		// older archives have no mode segment and were always full backups; the prefix must be followed by
+		// a digit (a year) so the match does not sweep up the mode-tagged archives
 		if legacyPrefix != "" && strings.HasPrefix(e.Name(), legacyPrefix) {
 			rest := e.Name()[len(legacyPrefix):]
 			if len(rest) > 0 && rest[0] >= '0' && rest[0] <= '9' {
@@ -228,12 +281,24 @@ func ApplyRetention(backupDir string, mode BackupMode, keep int) error {
 			}
 		}
 	}
+	slices.Sort(backups)
+	return backups, nil
+}
 
-	if len(backups) <= keep {
+// ApplyRetention prunes the backup directory for one mode down to keep archives, oldest first; zero
+// keep is a no-op.
+func ApplyRetention(backupDir string, mode BackupMode, keep int) error {
+	if keep <= 0 {
 		return nil
 	}
 
-	slices.Sort(backups)
+	backups, err := backupArchives(backupDir, mode)
+	if err != nil {
+		return err
+	}
+	if len(backups) <= keep {
+		return nil
+	}
 
 	toRemove := backups[:len(backups)-keep]
 	for _, p := range toRemove {
@@ -279,6 +344,14 @@ func createTarGz(dstPath, tmpDir, storageDir string, mode BackupMode) (err error
 	entries, err := os.ReadDir(tmpDir)
 	if err != nil {
 		return fmt.Errorf("read tmp dir: %w", err)
+	}
+
+	// the manifest is placed first so archive validation reads it without decompressing the dump contents
+	for i, entry := range entries {
+		if entry.Name() == "manifest.json" {
+			entries[0], entries[i] = entries[i], entries[0]
+			break
+		}
 	}
 
 	for _, entry := range entries {

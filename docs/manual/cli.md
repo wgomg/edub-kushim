@@ -607,7 +607,9 @@ kushim backup --mode documents --path /mnt/nas/documents
 Produces a timestamped `edub-backup-<mode>-<timestamp>.tar.gz` containing `config.yaml` plus
 `edub.sql` (database/full) and/or `storage/` (documents/full), with a `manifest.json` recording
 the mode. Manual backups never apply retention — only scheduled backups prune, using the
-schedule's `keep` for that mode.
+schedule's `keep` for that mode. Before starting, the run checks free space in the output
+directory and refuses when it is below an estimate taken from the newest backup of the same
+mode, or 2 GiB when none exists.
 
 The command acquires the `maintenance` and `storage` locks (waiting out running backup, mirror,
 migration or tag passes) and waits for in-flight consume/enrich/thumbnail tasks to drain;

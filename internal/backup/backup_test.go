@@ -479,3 +479,111 @@ func TestCreateTarGzReportsCloseFailure(t *testing.T) {
 		t.Fatalf("expected the open to succeed, got %q", err)
 	}
 }
+
+func TestCreate_UnusableTMPDIR(t *testing.T) {
+	db := testDB(t)
+	t.Cleanup(func() { database.ResetTestDatabase(db) })
+
+	dir := t.TempDir()
+	configPath := filepath.Join(dir, "config.yaml")
+	testutil.CreateTestFile(t, configPath, "test: true\n")
+
+	backupDir := filepath.Join(dir, "backups")
+	os.MkdirAll(backupDir, 0755)
+
+	// set after the temp dirs are created so only the backup's staging is affected
+	t.Setenv("TMPDIR", filepath.Join(dir, "missing-tmp"))
+
+	result, err := Create(context.Background(), db, database.SchemaFS, BackupModeDatabase, backupDir, configPath, filepath.Join(dir, "storage"))
+	if err != nil {
+		t.Fatalf("Create with unusable TMPDIR: %v", err)
+	}
+
+	entries, err := os.ReadDir(backupDir)
+	if err != nil {
+		t.Fatalf("read backup dir: %v", err)
+	}
+	if len(entries) != 1 || !strings.HasSuffix(entries[0].Name(), ".tar.gz") {
+		t.Errorf("backup dir entries = %v, want only the archive", entries)
+	}
+	if result.Path != filepath.Join(backupDir, entries[0].Name()) {
+		t.Errorf("result.Path = %q, want %q", result.Path, filepath.Join(backupDir, entries[0].Name()))
+	}
+}
+
+func TestCreate_RemovesStagingOnFailure(t *testing.T) {
+	db := testDB(t)
+	t.Cleanup(func() { database.ResetTestDatabase(db) })
+
+	dir := t.TempDir()
+	configPath := filepath.Join(dir, "config.yaml")
+	testutil.CreateTestFile(t, configPath, "test: true\n")
+
+	backupDir := filepath.Join(dir, "backups")
+	os.MkdirAll(backupDir, 0755)
+
+	_, err := Create(context.Background(), db, database.SchemaFS, BackupModeDatabase, backupDir,
+		filepath.Join(dir, "missing-config.yaml"), filepath.Join(dir, "storage"))
+	if err == nil || !strings.Contains(err.Error(), "hash config") {
+		t.Fatalf("Create error = %v, want a hash config failure after the dump", err)
+	}
+
+	entries, err := os.ReadDir(backupDir)
+	if err != nil {
+		t.Fatalf("read backup dir: %v", err)
+	}
+	if len(entries) != 0 {
+		t.Errorf("backup dir entries after failure = %v, want none", entries)
+	}
+}
+
+func TestRequiredBackupBytes(t *testing.T) {
+	t.Run("first backup uses floor", func(t *testing.T) {
+		got, err := requiredBackupBytes(t.TempDir(), BackupModeFull)
+		if err != nil {
+			t.Fatalf("requiredBackupBytes: %v", err)
+		}
+		if got != defaultBackupSpace {
+			t.Errorf("required = %d, want %d", got, defaultBackupSpace)
+		}
+	})
+
+	t.Run("previous archive sets requirement", func(t *testing.T) {
+		db := testDB(t)
+		t.Cleanup(func() { database.ResetTestDatabase(db) })
+
+		dir := t.TempDir()
+		configPath := filepath.Join(dir, "config.yaml")
+		testutil.CreateTestFile(t, configPath, "test: true\n")
+
+		backupDir := filepath.Join(dir, "backups")
+		os.MkdirAll(backupDir, 0755)
+
+		result, err := Create(context.Background(), db, database.SchemaFS, BackupModeDatabase, backupDir, configPath, filepath.Join(dir, "storage"))
+		if err != nil {
+			t.Fatalf("Create: %v", err)
+		}
+
+		got, err := requiredBackupBytes(backupDir, BackupModeDatabase)
+		if err != nil {
+			t.Fatalf("requiredBackupBytes: %v", err)
+		}
+		want := int64(float64(result.DbSizeBytes+result.SizeBytes) * backupSpaceMargin)
+		if got != want {
+			t.Errorf("required = %d, want %d", got, want)
+		}
+	})
+
+	t.Run("unreadable archive falls back to floor", func(t *testing.T) {
+		dir := t.TempDir()
+		testutil.CreateTestFile(t, filepath.Join(dir, "edub-backup-full-2026-06-30T02-00-00.tar.gz"), "not an archive")
+
+		got, err := requiredBackupBytes(dir, BackupModeFull)
+		if err != nil {
+			t.Fatalf("requiredBackupBytes: %v", err)
+		}
+		if got != defaultBackupSpace {
+			t.Errorf("required = %d, want %d", got, defaultBackupSpace)
+		}
+	})
+}
