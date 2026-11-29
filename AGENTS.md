@@ -101,7 +101,7 @@ export TEST_DATABASE_URL="postgres://edub:edub@localhost:5432/edub?sslmode=disab
 ```
 
 ```bash
-make test          # 14 packages, no database needed, CGO_ENABLED=0
+make test          # no database needed, CGO_ENABLED=0
 make test-verbose  # same with -v
 make test-db       # database-backed tests, requires PostgreSQL via TEST_DATABASE_URL
 make test-backup   # backup package, requires PostgreSQL via TEST_DATABASE_URL

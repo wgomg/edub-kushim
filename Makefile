@@ -270,18 +270,23 @@ test-short:
 		./internal/matcher/ \
 		./internal/documents/mime/ \
 		./internal/documents/storage/ \
+		./internal/documents/converter/ \
+		./internal/documents/pdfoptimizer/ \
 		./internal/auth/ \
 		./internal/api/ \
 		./internal/api/wizard/ \
 		./cmd/apidocs/ \
 		./internal/llm/analyzer/ \
+		./internal/llm/autofill/ \
 		./internal/errs/ \
 		./internal/task/ \
 		./internal/backup/ \
 		./internal/types/ \
 		./internal/tags/ \
+		./internal/tags/policy/ \
 		./internal/ops/flags/ \
 		./internal/ops/container/ \
+		./internal/ops/tagmaintenance/ \
 
 # Default test target (same as test-short for now).
 test: test-short
@@ -298,18 +303,23 @@ test-verbose:
 		./internal/matcher/ \
 		./internal/documents/mime/ \
 		./internal/documents/storage/ \
+		./internal/documents/converter/ \
+		./internal/documents/pdfoptimizer/ \
 		./internal/auth/ \
 		./internal/api/ \
 		./internal/api/wizard/ \
 		./cmd/apidocs/ \
 		./internal/llm/analyzer/ \
+		./internal/llm/autofill/ \
 		./internal/errs/ \
 		./internal/task/ \
 		./internal/backup/ \
 		./internal/types/ \
 		./internal/tags/ \
+		./internal/tags/policy/ \
 		./internal/ops/flags/ \
 		./internal/ops/container/ \
+		./internal/ops/tagmaintenance/ \
 
 # Database-dependent tests (requires PostgreSQL 16+).
 .PHONY: test-db
@@ -397,6 +407,7 @@ test-cgo:
 		./internal/ops/consume/ \
 		./internal/ops/queue/ \
 		./internal/ops/setup/ \
+		./internal/ops/tagmaintenance/ \
 		./internal/enrichment/ \
 		./internal/tags/ \
 		./internal/tags/admission/ \

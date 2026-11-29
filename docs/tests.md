@@ -193,10 +193,10 @@ instructions) instead of requiring `psql` on the host PATH.
 These packages' tests require `CGO_ENABLED=1` to compile because their source files
 are tagged `//go:build cgo` (or, for `internal/llm/analyzer`,
 `internal/ops/cli`, `internal/ops/consume`, `internal/ops/queue`,
-`internal/tools`, `internal/enrichment`, `internal/api`,
-`internal/api/wizard`, `internal/ops/container`, `internal/tags`,
-`internal/tags/admission`, `internal/documents/textextractor` and
-`internal/tags/reconcile`, the packages import or link the cgo-gated adapters).
+`internal/ops/tagmaintenance`, `internal/tools`, `internal/enrichment`,
+`internal/api`, `internal/api/wizard`, `internal/ops/container`,
+`internal/tags`, `internal/tags/admission`, `internal/documents/textextractor`
+and `internal/tags/reconcile`, the packages import or link the cgo-gated adapters).
 Most use only pure-Go code; only the MuPDF tests and the command handlers
 exercise actual CGo function calls.
 
@@ -226,6 +226,7 @@ make test-cgo-musl     # podman: kushim-musl-builder
 | `internal/ops/cli` | No (pure Go tests; package links the cgo adapters transitively) |
 | `internal/ops/consume` | No (pure Go tests; package links the cgo adapters transitively) |
 | `internal/ops/queue` | No (pure Go tests + DB-gated tests; package links the cgo adapters transitively) |
+| `internal/ops/tagmaintenance` | No (pure Go tests; package links the cgo adapters transitively) |
 | `internal/enrichment` | No (pure Go tests + one DB-gated test; package links the cgo adapters transitively) |
 | `internal/tags` | No (pure Go tests + DB-gated tests; package links the cgo adapters transitively) |
 | `internal/tags/admission` | No (pure Go tests; package links the cgo adapters transitively) |
