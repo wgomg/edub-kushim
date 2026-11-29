@@ -1079,14 +1079,16 @@ type AvailableFileType struct {
 
 // ServerConfigResponse is the server section's API view.
 type ServerConfigResponse struct {
-	Host                 string `json:"host"`
-	Port                 int    `json:"port"`
-	MaxUploadSize        int64  `json:"max_upload_size"`
-	MaxDownloadFiles     int    `json:"max_download_files"`
-	MaxDownloadSizeMB    int64  `json:"max_download_size_mb"`
-	MaxConcurrentBatches int    `json:"max_concurrent_batches"`
-	MaxBatchDelete       int    `json:"max_batch_delete"`
-	AuthEnabled          bool   `json:"auth_enabled"`
+	Host                 string  `json:"host"`
+	Port                 int     `json:"port"`
+	MaxUploadSize        int64   `json:"max_upload_size"`
+	MaxDownloadFiles     int     `json:"max_download_files"`
+	MaxDownloadSizeMB    int64   `json:"max_download_size_mb"`
+	MaxConcurrentBatches int     `json:"max_concurrent_batches"`
+	MaxBatchDelete       int     `json:"max_batch_delete"`
+	RateLimitRPS         float64 `json:"rate_limit_rps"`
+	RateLimitBurst       int     `json:"rate_limit_burst"`
+	AuthEnabled          bool    `json:"auth_enabled"`
 }
 
 // PollingWindowResponse is one polling window.
@@ -1508,6 +1510,8 @@ func ConfigResponseFrom(cfg *config.Config) ConfigResponse {
 	resp.Server.MaxDownloadSizeMB = cfg.Srv.MaxDownloadSizeMB
 	resp.Server.MaxConcurrentBatches = cfg.Srv.MaxConcurrentBatches
 	resp.Server.MaxBatchDelete = cfg.Srv.MaxBatchDelete
+	resp.Server.RateLimitRPS = cfg.Srv.RateLimitRPS
+	resp.Server.RateLimitBurst = cfg.Srv.RateLimitBurst
 	resp.Backup.Enabled = cfg.Backup.Enabled
 	resp.Backup.Path = cfg.Backup.Path
 	resp.Backup.Schedules = make([]BackupScheduleResponse, len(cfg.Backup.Schedules))

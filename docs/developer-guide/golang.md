@@ -1115,11 +1115,12 @@ in `NewServer`.
 Middleware is `func(http.Handler) http.Handler`. Role gating is a middleware
 *factory* — `RequireRole(allowed ...auth.Role)` closes over the allowed roles
 and returns the middleware (`internal/api/permission.go:9`). The chain is
-built inside-out at the single call site (`internal/api/server.go:152`):
+built inside-out at the single call site (`internal/api/server.go:168`):
 
 ```go
 handler := requestMiddleware(s.logger,
-	AuthMiddleware(parambagMiddleware(mux), getSecret, getAuthEnabled, validateAPIKey, getUserByID))
+	AuthMiddleware(rateLimitMiddleware(s.rateLimiter, parambagMiddleware(mux)), s.rateLimiter,
+		getSecret, getAuthEnabled, validateAPIKey, getUserByID))
 ```
 
 `requestMiddleware` injects a request ID and logs each request

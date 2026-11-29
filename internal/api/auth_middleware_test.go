@@ -8,12 +8,19 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	"golang.org/x/time/rate"
+
 	"github.com/wgomg/edub-kushim/internal/auth"
 	"github.com/wgomg/edub-kushim/internal/database"
 	"github.com/wgomg/edub-kushim/internal/errs"
 )
 
 const testSecret = "test-middleware-secret"
+
+// testLimiter returns a disabled limiter so the middleware tests keep their pre-rate-limiting behavior.
+func testLimiter() *rateLimiter {
+	return newRateLimiter(func() (rate.Limit, int) { return 0, 0 })
+}
 
 var testUser = &database.User{
 	ID:       99,
@@ -50,7 +57,7 @@ func mockGetUserByID(user *database.User, err error) func(ctx context.Context, i
 }
 
 func TestAuthMiddleware_PublicPaths_BypassAuth(t *testing.T) {
-	middleware := AuthMiddleware(authHandler(), func() string { return testSecret }, func() bool { return true }, mockValidateAPIKey(nil, errors.New("should not be called")), mockGetUserByID(nil, errors.New("should not be called")))
+	middleware := AuthMiddleware(authHandler(), testLimiter(), func() string { return testSecret }, func() bool { return true }, mockValidateAPIKey(nil, errors.New("should not be called")), mockGetUserByID(nil, errors.New("should not be called")))
 	publicPaths := []string{
 		"/health",
 		"/wizard/bootstrap",
@@ -72,7 +79,7 @@ func TestAuthMiddleware_PublicPaths_BypassAuth(t *testing.T) {
 }
 
 func TestAuthMiddleware_WizardBootstrapPublic_RestOfWizardProtected(t *testing.T) {
-	middleware := AuthMiddleware(authHandler(), func() string { return testSecret }, func() bool { return true }, mockValidateAPIKey(nil, errors.New("should not be called")), mockGetUserByID(nil, errors.New("should not be called")))
+	middleware := AuthMiddleware(authHandler(), testLimiter(), func() string { return testSecret }, func() bool { return true }, mockValidateAPIKey(nil, errors.New("should not be called")), mockGetUserByID(nil, errors.New("should not be called")))
 
 	r := httptest.NewRequest("GET", "/wizard/bootstrap", nil)
 	w := httptest.NewRecorder()
@@ -100,7 +107,7 @@ func TestAuthMiddleware_WizardBootstrapPublic_RestOfWizardProtected(t *testing.T
 }
 
 func TestAuthMiddleware_ProtectedPath_NoToken(t *testing.T) {
-	middleware := AuthMiddleware(authHandler(), func() string { return testSecret }, func() bool { return true }, mockValidateAPIKey(nil, errors.New("should not be called")), mockGetUserByID(nil, errors.New("should not be called")))
+	middleware := AuthMiddleware(authHandler(), testLimiter(), func() string { return testSecret }, func() bool { return true }, mockValidateAPIKey(nil, errors.New("should not be called")), mockGetUserByID(nil, errors.New("should not be called")))
 	r := httptest.NewRequest("GET", "/api/v1/documents", nil)
 	w := httptest.NewRecorder()
 	middleware.ServeHTTP(w, r)
@@ -110,7 +117,7 @@ func TestAuthMiddleware_ProtectedPath_NoToken(t *testing.T) {
 }
 
 func TestAuthMiddleware_ProtectedPath_InvalidToken(t *testing.T) {
-	middleware := AuthMiddleware(authHandler(), func() string { return testSecret }, func() bool { return true }, mockValidateAPIKey(nil, errors.New("should not be called")), mockGetUserByID(nil, errors.New("should not be called")))
+	middleware := AuthMiddleware(authHandler(), testLimiter(), func() string { return testSecret }, func() bool { return true }, mockValidateAPIKey(nil, errors.New("should not be called")), mockGetUserByID(nil, errors.New("should not be called")))
 	r := httptest.NewRequest("GET", "/api/v1/documents", nil)
 	r.Header.Set("Authorization", "Bearer invalid.jwt.token")
 	w := httptest.NewRecorder()
@@ -122,7 +129,7 @@ func TestAuthMiddleware_ProtectedPath_InvalidToken(t *testing.T) {
 
 func TestAuthMiddleware_ProtectedPath_WrongSecret(t *testing.T) {
 	token, _ := auth.GenerateToken(1, "user", "viewer", "other-secret")
-	middleware := AuthMiddleware(authHandler(), func() string { return testSecret }, func() bool { return true }, mockValidateAPIKey(nil, errors.New("should not be called")), mockGetUserByID(nil, errors.New("should not be called")))
+	middleware := AuthMiddleware(authHandler(), testLimiter(), func() string { return testSecret }, func() bool { return true }, mockValidateAPIKey(nil, errors.New("should not be called")), mockGetUserByID(nil, errors.New("should not be called")))
 	r := httptest.NewRequest("GET", "/api/v1/documents", nil)
 	r.Header.Set("Authorization", "Bearer "+token)
 	w := httptest.NewRecorder()
@@ -138,7 +145,7 @@ func TestAuthMiddleware_ProtectedPath_ValidToken(t *testing.T) {
 		t.Fatalf("GenerateToken: %v", err)
 	}
 	jwtUser := &database.User{ID: 42, Username: "alice", Role: "viewer"}
-	middleware := AuthMiddleware(authHandler(), func() string { return testSecret }, func() bool { return true }, mockValidateAPIKey(nil, errors.New("should not be called")), mockGetUserByID(jwtUser, nil))
+	middleware := AuthMiddleware(authHandler(), testLimiter(), func() string { return testSecret }, func() bool { return true }, mockValidateAPIKey(nil, errors.New("should not be called")), mockGetUserByID(jwtUser, nil))
 	r := httptest.NewRequest("GET", "/api/v1/documents", nil)
 	r.Header.Set("Authorization", "Bearer "+token)
 	w := httptest.NewRecorder()
@@ -169,7 +176,7 @@ func TestAuthMiddleware_ProtectedPath_ValidToken(t *testing.T) {
 
 func TestAuthMiddleware_MissingBearerPrefix(t *testing.T) {
 	token, _ := auth.GenerateToken(1, "user", "viewer", testSecret)
-	middleware := AuthMiddleware(authHandler(), func() string { return testSecret }, func() bool { return true }, mockValidateAPIKey(nil, errors.New("should not be called")), mockGetUserByID(nil, errors.New("should not be called")))
+	middleware := AuthMiddleware(authHandler(), testLimiter(), func() string { return testSecret }, func() bool { return true }, mockValidateAPIKey(nil, errors.New("should not be called")), mockGetUserByID(nil, errors.New("should not be called")))
 	r := httptest.NewRequest("GET", "/api/v1/documents", nil)
 	r.Header.Set("Authorization", token)
 	w := httptest.NewRecorder()
@@ -180,7 +187,7 @@ func TestAuthMiddleware_MissingBearerPrefix(t *testing.T) {
 }
 
 func TestAuthMiddleware_EmptyAuthorizationHeader(t *testing.T) {
-	middleware := AuthMiddleware(authHandler(), func() string { return testSecret }, func() bool { return true }, mockValidateAPIKey(nil, errors.New("should not be called")), mockGetUserByID(nil, errors.New("should not be called")))
+	middleware := AuthMiddleware(authHandler(), testLimiter(), func() string { return testSecret }, func() bool { return true }, mockValidateAPIKey(nil, errors.New("should not be called")), mockGetUserByID(nil, errors.New("should not be called")))
 	r := httptest.NewRequest("GET", "/api/v1/documents", nil)
 	r.Header.Set("Authorization", "")
 	w := httptest.NewRecorder()
@@ -191,7 +198,7 @@ func TestAuthMiddleware_EmptyAuthorizationHeader(t *testing.T) {
 }
 
 func TestAuthMiddleware_Disabled_PassesAllRequests(t *testing.T) {
-	middleware := AuthMiddleware(authHandler(), func() string { return testSecret }, func() bool { return false }, mockValidateAPIKey(nil, errors.New("should not be called")), mockGetUserByID(nil, errors.New("should not be called")))
+	middleware := AuthMiddleware(authHandler(), testLimiter(), func() string { return testSecret }, func() bool { return false }, mockValidateAPIKey(nil, errors.New("should not be called")), mockGetUserByID(nil, errors.New("should not be called")))
 	protectedPaths := []string{
 		"/api/v1/documents",
 		"/api/v1/tags",
@@ -228,7 +235,7 @@ func TestAuthMiddleware_Disabled_PassesAllRequests(t *testing.T) {
 }
 
 func TestAuthMiddleware_ValidAPIKey(t *testing.T) {
-	middleware := AuthMiddleware(authHandler(), func() string { return testSecret }, func() bool { return true }, mockValidateAPIKey(testUser, nil), mockGetUserByID(nil, errors.New("should not be called")))
+	middleware := AuthMiddleware(authHandler(), testLimiter(), func() string { return testSecret }, func() bool { return true }, mockValidateAPIKey(testUser, nil), mockGetUserByID(nil, errors.New("should not be called")))
 	r := httptest.NewRequest("GET", "/api/v1/documents", nil)
 	r.Header.Set("Authorization", "Bearer ek_abcdef1234567890abcdef1234567890abcdef1234567890abcdef1234567890")
 	w := httptest.NewRecorder()
@@ -258,7 +265,7 @@ func TestAuthMiddleware_ValidAPIKey(t *testing.T) {
 }
 
 func TestAuthMiddleware_InvalidAPIKey(t *testing.T) {
-	middleware := AuthMiddleware(authHandler(), func() string { return testSecret }, func() bool { return true }, mockValidateAPIKey(nil, errs.ENotFound("validate api key", errors.New("invalid api key"))), mockGetUserByID(nil, errors.New("should not be called")))
+	middleware := AuthMiddleware(authHandler(), testLimiter(), func() string { return testSecret }, func() bool { return true }, mockValidateAPIKey(nil, errs.ENotFound("validate api key", errors.New("invalid api key"))), mockGetUserByID(nil, errors.New("should not be called")))
 	r := httptest.NewRequest("GET", "/api/v1/documents", nil)
 	r.Header.Set("Authorization", "Bearer ek_boguskey1234567890abcdef1234567890abcdef1234567890abcdef1234567890")
 	w := httptest.NewRecorder()
@@ -269,7 +276,7 @@ func TestAuthMiddleware_InvalidAPIKey(t *testing.T) {
 }
 
 func TestAuthMiddleware_APIKeyWrongPrefix_FallsThrough(t *testing.T) {
-	middleware := AuthMiddleware(authHandler(), func() string { return testSecret }, func() bool { return true }, mockValidateAPIKey(nil, errors.New("should not be called")), mockGetUserByID(nil, errors.New("should not be called")))
+	middleware := AuthMiddleware(authHandler(), testLimiter(), func() string { return testSecret }, func() bool { return true }, mockValidateAPIKey(nil, errors.New("should not be called")), mockGetUserByID(nil, errors.New("should not be called")))
 	r := httptest.NewRequest("GET", "/api/v1/documents", nil)
 	r.Header.Set("Authorization", "Bearer not_ek_prefix")
 	w := httptest.NewRecorder()
@@ -280,7 +287,7 @@ func TestAuthMiddleware_APIKeyWrongPrefix_FallsThrough(t *testing.T) {
 }
 
 func TestAuthMiddleware_APIKeyAuthDisabled_Bypasses(t *testing.T) {
-	middleware := AuthMiddleware(authHandler(), func() string { return testSecret }, func() bool { return false }, mockValidateAPIKey(nil, errors.New("should not be called")), mockGetUserByID(nil, errors.New("should not be called")))
+	middleware := AuthMiddleware(authHandler(), testLimiter(), func() string { return testSecret }, func() bool { return false }, mockValidateAPIKey(nil, errors.New("should not be called")), mockGetUserByID(nil, errors.New("should not be called")))
 	r := httptest.NewRequest("GET", "/api/v1/documents", nil)
 	r.Header.Set("Authorization", "Bearer ek_abcdef1234567890abcdef1234567890abcdef1234567890abcdef1234567890")
 	w := httptest.NewRecorder()
@@ -306,7 +313,7 @@ func TestAuthMiddleware_APIKeyAuthDisabled_Bypasses(t *testing.T) {
 }
 
 func TestAuthMiddleware_APIKeyInternalError(t *testing.T) {
-	middleware := AuthMiddleware(authHandler(), func() string { return testSecret }, func() bool { return true }, mockValidateAPIKey(nil, errs.EInternal("validate api key", errors.New("db connection failed"))), mockGetUserByID(nil, errors.New("should not be called")))
+	middleware := AuthMiddleware(authHandler(), testLimiter(), func() string { return testSecret }, func() bool { return true }, mockValidateAPIKey(nil, errs.EInternal("validate api key", errors.New("db connection failed"))), mockGetUserByID(nil, errors.New("should not be called")))
 	r := httptest.NewRequest("GET", "/api/v1/documents", nil)
 	r.Header.Set("Authorization", "Bearer ek_abcdef1234567890abcdef1234567890abcdef1234567890abcdef1234567890")
 	w := httptest.NewRecorder()
@@ -322,7 +329,7 @@ func TestAuthMiddleware_ProtectedPath_ValidCookie(t *testing.T) {
 		t.Fatalf("GenerateToken: %v", err)
 	}
 	jwtUser := &database.User{ID: 42, Username: "alice", Role: "viewer"}
-	middleware := AuthMiddleware(authHandler(), func() string { return testSecret }, func() bool { return true }, mockValidateAPIKey(nil, errors.New("should not be called")), mockGetUserByID(jwtUser, nil))
+	middleware := AuthMiddleware(authHandler(), testLimiter(), func() string { return testSecret }, func() bool { return true }, mockValidateAPIKey(nil, errors.New("should not be called")), mockGetUserByID(jwtUser, nil))
 	r := httptest.NewRequest("GET", "/api/v1/documents", nil)
 	r.AddCookie(&http.Cookie{Name: "edub_token", Value: token})
 	w := httptest.NewRecorder()
@@ -348,7 +355,7 @@ func TestAuthMiddleware_ProtectedPath_ValidCookie(t *testing.T) {
 }
 
 func TestAuthMiddleware_ProtectedPath_InvalidCookie(t *testing.T) {
-	middleware := AuthMiddleware(authHandler(), func() string { return testSecret }, func() bool { return true }, mockValidateAPIKey(nil, errors.New("should not be called")), mockGetUserByID(nil, errors.New("should not be called")))
+	middleware := AuthMiddleware(authHandler(), testLimiter(), func() string { return testSecret }, func() bool { return true }, mockValidateAPIKey(nil, errors.New("should not be called")), mockGetUserByID(nil, errors.New("should not be called")))
 	r := httptest.NewRequest("GET", "/api/v1/documents", nil)
 	r.AddCookie(&http.Cookie{Name: "edub_token", Value: "invalid.jwt.token"})
 	w := httptest.NewRecorder()
@@ -364,7 +371,7 @@ func TestAuthMiddleware_HeaderTakesPriorityOverCookie(t *testing.T) {
 
 	headerUser := &database.User{ID: 10, Username: "header-user", Role: "viewer"}
 	// Only resolve ID 10; if cookie token (ID 20) were used, getUserByID would fail.
-	middleware := AuthMiddleware(authHandler(), func() string { return testSecret }, func() bool { return true },
+	middleware := AuthMiddleware(authHandler(), testLimiter(), func() string { return testSecret }, func() bool { return true },
 		mockValidateAPIKey(nil, errors.New("should not be called")),
 		mockGetUserByID(headerUser, nil))
 
@@ -382,5 +389,38 @@ func TestAuthMiddleware_HeaderTakesPriorityOverCookie(t *testing.T) {
 	json.NewDecoder(w.Body).Decode(&resp)
 	if resp.UserID != 10 {
 		t.Errorf("expected user_id 10 from header token, got %d", resp.UserID)
+	}
+}
+
+func TestAuthMiddleware_APIKeyPreCharge_BlocksBeforeValidation(t *testing.T) {
+	calls := 0
+	validate := func(ctx context.Context, rawKey string) (*database.User, error) {
+		calls++
+		return testUser, nil
+	}
+	lim := newRateLimiter(func() (rate.Limit, int) { return rate.Limit(1000), 1 })
+	middleware := AuthMiddleware(authHandler(), lim, func() string { return testSecret }, func() bool { return true }, validate, mockGetUserByID(nil, errors.New("should not be called")))
+	authHeader := "Bearer ek_abcdef1234567890abcdef1234567890abcdef1234567890abcdef1234567890"
+
+	r := httptest.NewRequest("GET", "/api/v1/documents", nil)
+	r.Header.Set("Authorization", authHeader)
+	w := httptest.NewRecorder()
+	middleware.ServeHTTP(w, r)
+	if w.Code != http.StatusOK {
+		t.Fatalf("first request: expected 200, got %d", w.Code)
+	}
+	if calls != 1 {
+		t.Fatalf("first request: validateAPIKey called %d times, want 1", calls)
+	}
+
+	r = httptest.NewRequest("GET", "/api/v1/documents", nil)
+	r.Header.Set("Authorization", authHeader)
+	w = httptest.NewRecorder()
+	middleware.ServeHTTP(w, r)
+	if w.Code != http.StatusTooManyRequests {
+		t.Fatalf("second request: expected 429, got %d", w.Code)
+	}
+	if calls != 1 {
+		t.Errorf("rate-limited request should not reach validateAPIKey, got %d calls", calls)
 	}
 }

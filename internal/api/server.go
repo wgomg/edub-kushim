@@ -14,6 +14,8 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"golang.org/x/time/rate"
+
 	"github.com/wgomg/edub-kushim/internal/api/handlers"
 	"github.com/wgomg/edub-kushim/internal/auth"
 	"github.com/wgomg/edub-kushim/internal/config"
@@ -43,6 +45,7 @@ type Server struct {
 	addr          string
 	cfg           atomic.Pointer[config.Config]
 	matcherClient *matcher.MatcherClient
+	rateLimiter   *rateLimiter
 	services      *service.CrudServices
 	tag           *curation.Tag
 	tagIdentity   *curation.TagIdentity
@@ -80,6 +83,11 @@ func NewServer(cfg config.Config, logger *log.Logger, db *sql.DB) *Server {
 		client:        database.NewClient(db),
 	}
 	s.cfg.Store(initial)
+
+	s.rateLimiter = newRateLimiter(func() (rate.Limit, int) {
+		srv := s.cfg.Load().Srv
+		return rate.Limit(srv.RateLimitRPS), srv.RateLimitBurst
+	})
 
 	s.rebuild(s.client)
 
@@ -157,7 +165,7 @@ func (s *Server) rebuild(client *database.Client) {
 		}
 		return &u, nil
 	}
-	handler := requestMiddleware(s.logger, AuthMiddleware(parambagMiddleware(mux), getSecret, getAuthEnabled, validateAPIKey, getUserByID))
+	handler := requestMiddleware(s.logger, AuthMiddleware(rateLimitMiddleware(s.rateLimiter, parambagMiddleware(mux)), s.rateLimiter, getSecret, getAuthEnabled, validateAPIKey, getUserByID))
 
 	if s.httpServer == nil {
 		s.httpServer = &http.Server{

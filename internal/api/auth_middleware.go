@@ -11,14 +11,15 @@ import (
 	"github.com/wgomg/edub-kushim/internal/errs"
 )
 
-// AuthMiddleware gates the API and the wizard: without authentication
-// everything runs as admin; with it, bearer tokens and API keys identify
-// the caller while the health check, the wizard bootstrap GET and the
-// auth endpoints stay public, and everything outside /api and /wizard
-// (the SPA itself) passes through. The resolved role and user land in
-// the request context for RequireRole and the handlers.
+// AuthMiddleware gates the API and the wizard: without authentication everything runs as admin; with it,
+// bearer tokens and API keys identify the caller while the health check, the wizard bootstrap GET and the
+// auth endpoints stay public, and everything outside /api and /wizard (the SPA itself) passes through.
+// The resolved role and user land in the request context for RequireRole and the handlers. API-key validation
+// attempts are charged to the client IP bucket before the lookup runs, so garbage-key floods cannot reach
+// the database unthrottled.
 func AuthMiddleware(
 	next http.Handler,
+	limiter *rateLimiter,
 	getSecret func() string,
 	getAuthEnabled func() bool,
 	validateAPIKey func(ctx context.Context, rawKey string) (*database.User, error),
@@ -60,6 +61,11 @@ func AuthMiddleware(
 		tokenString := strings.TrimPrefix(authHeader, "Bearer ")
 
 		if strings.HasPrefix(tokenString, auth.APIKeyPrefix) {
+			// validation costs a database lookup, so charge the attempt against the client IP bucket first
+			if !limiter.chargeIP(w, r) {
+				return
+			}
+
 			user, err := validateAPIKey(r.Context(), tokenString)
 			if err != nil {
 				w.Header().Set("Content-Type", "application/json")

@@ -3160,6 +3160,8 @@ ServerConfigResponse is the server section's API view.
 | `max_download_size_mb` | integer | yes |
 | `max_upload_size` | integer | yes |
 | `port` | integer | yes |
+| `rate_limit_burst` | integer | yes |
+| `rate_limit_rps` | number | yes |
 
 ### SiblingListResponse
 

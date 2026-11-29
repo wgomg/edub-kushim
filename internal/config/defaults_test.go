@@ -76,3 +76,55 @@ func TestDefaultIdentityCandidateSimilarity(t *testing.T) {
 		}
 	}
 }
+
+func TestDefaultConfig_RateLimitDefaults(t *testing.T) {
+	cfg := DefaultConfig(t.TempDir())
+	if cfg.Srv.RateLimitRPS != 20 {
+		t.Errorf("RateLimitRPS = %v, want 20", cfg.Srv.RateLimitRPS)
+	}
+	if cfg.Srv.RateLimitBurst != 40 {
+		t.Errorf("RateLimitBurst = %d, want 40", cfg.Srv.RateLimitBurst)
+	}
+}
+
+func TestParseConfig_EmptyDataKeepsRateLimitDefaults(t *testing.T) {
+	cfg, err := parseConfig(t.TempDir(), nil)
+	if err != nil {
+		t.Fatalf("parseConfig: %v", err)
+	}
+	if cfg.Srv.RateLimitRPS != 20 {
+		t.Errorf("RateLimitRPS = %v, want 20", cfg.Srv.RateLimitRPS)
+	}
+	if cfg.Srv.RateLimitBurst != 40 {
+		t.Errorf("RateLimitBurst = %d, want 40", cfg.Srv.RateLimitBurst)
+	}
+}
+
+func TestParseConfig_ExplicitZeroDisablesRateLimit(t *testing.T) {
+	data := []byte(`
+server:
+  rate_limit_rps: 0
+  rate_limit_burst: 0
+`)
+	cfg, err := parseConfig(t.TempDir(), data)
+	if err != nil {
+		t.Fatalf("parseConfig: %v", err)
+	}
+	if cfg.Srv.RateLimitRPS != 0 {
+		t.Errorf("RateLimitRPS = %v, want 0", cfg.Srv.RateLimitRPS)
+	}
+	if cfg.Srv.RateLimitBurst != 0 {
+		t.Errorf("RateLimitBurst = %d, want 0", cfg.Srv.RateLimitBurst)
+	}
+}
+
+func TestParseConfig_NegativeRateLimitRejected(t *testing.T) {
+	data := []byte(`
+server:
+  rate_limit_rps: -1
+`)
+	_, err := parseConfig(t.TempDir(), data)
+	if err == nil {
+		t.Fatal("expected error for negative rate_limit_rps")
+	}
+}

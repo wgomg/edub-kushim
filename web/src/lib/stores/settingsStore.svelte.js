@@ -203,6 +203,8 @@ function bodyFromConfig() {
 		'server.max_download_files': Number(cfg.server.max_download_files),
 		'server.max_download_size_mb': Number(cfg.server.max_download_size_mb),
 		'server.max_concurrent_batches': Number(cfg.server.max_concurrent_batches),
+		'server.rate_limit_rps': Number(cfg.server.rate_limit_rps),
+		'server.rate_limit_burst': Number(cfg.server.rate_limit_burst),
 		'server.max_batch_delete': Number(cfg.server.max_batch_delete),
 		'server.auth_enabled': cfg.server.auth_enabled,
 		'consumer.ocr.engine': cfg.consumer.ocr.engine,

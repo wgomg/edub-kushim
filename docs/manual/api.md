@@ -91,6 +91,10 @@ duplicate the matrix. What a script author additionally needs:
   (`404` absent, `409` conflict, `503` dependency down) is in the
   [generated intro](../api.md#errors); client-side, check `Content-Type` before parsing,
   because some handlers answer through `text/plain`.
+- **Rate limiting**: exceeding the per-key bucket answers `429` with a `Retry-After` header
+  in whole seconds and the usual JSON `{"error": …}` body; back off for at least that long
+  before retrying. The limits and their keying are configured by `rate_limit_rps` and
+  `rate_limit_burst` ([configuration.md](configuration.md#server)).
 - **Pagination**: listing endpoints take `limit` and `offset` (defaults per endpoint in the
   generated reference). The behavior generation cannot state is on search endpoints: an
   `offset` at or past the last result returns an empty page with the correct `total` instead

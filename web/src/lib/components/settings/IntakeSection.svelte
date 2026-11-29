@@ -82,6 +82,27 @@
 					bind:value={cfg.server.max_concurrent_batches}
 				/>
 				<UnitField
+					id="server-rate-limit-rps"
+					label="Rate limit"
+					unit="req/s"
+					type="number"
+					inputmode="numeric"
+					min="0"
+					step="0.1"
+					hint="Requests per second per user or client IP; 0 = off."
+					bind:value={cfg.server.rate_limit_rps}
+				/>
+				<UnitField
+					id="server-rate-limit-burst"
+					label="Rate limit burst"
+					unit="req"
+					type="number"
+					inputmode="numeric"
+					min="0"
+					hint="Burst capacity per key; 0 = off."
+					bind:value={cfg.server.rate_limit_burst}
+				/>
+				<UnitField
 					id="server-max-batch-delete"
 					label="Max batch delete"
 					unit="docs"

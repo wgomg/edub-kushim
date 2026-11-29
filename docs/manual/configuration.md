@@ -40,8 +40,14 @@ Writes are validated before they replace the file (an invalid value leaves it un
 | `max_download_files` | `50` | Max documents in one batch download |
 | `max_download_size_mb` | `500` | Max total batch-download size, MB |
 | `max_batch_delete` | `50` | Max documents in one batch delete |
+| `rate_limit_rps` | `20` | Per-key request rate, requests per second; `0` disables inbound rate limiting |
+| `rate_limit_burst` | `40` | Per-key burst capacity; `0` disables inbound rate limiting |
 | `session_secret` | *(empty)* | 64-char hex key for JWT signing; auto-generated when empty (logged as a warning) |
 | `auth_enabled` | `true` | Setup writes `false` on first run. When `false`, every request is treated as an authenticated admin and there is no login screen ([api.md](api.md#roles-public-endpoints-and-auth-disabled-mode)) |
+
+`rate_limit_rps` and `rate_limit_burst` apply per key: the authenticated user or API key
+when the request carries one, otherwise the caller's IP address. Behind a reverse proxy,
+unauthenticated requests share the proxy's address and therefore one bucket.
 
 ## `database`
 

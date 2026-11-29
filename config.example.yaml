@@ -18,6 +18,8 @@ server:
   max_download_files: 50 # max files in a single batch download
   max_download_size_mb: 500 # max total size in MB for batch download
   max_batch_delete: 50 # max documents in a single batch delete
+  rate_limit_rps: 20 # requests per second per user or client IP; 0 disables inbound rate limiting
+  rate_limit_burst: 40 # burst capacity per key; 0 disables inbound rate limiting
   session_secret: '' # 64-char hex key for JWT signing; auto-generated if empty (logged as WARNING on startup)
   auth_enabled: true # setup writes false on first run; when false, API endpoints bypass JWT auth
 

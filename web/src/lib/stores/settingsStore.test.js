@@ -44,6 +44,8 @@ const fullCfg = () => ({
 		max_download_files: 50,
 		max_download_size_mb: 1024,
 		max_concurrent_batches: 4,
+		rate_limit_rps: 20,
+		rate_limit_burst: 40,
 		max_batch_delete: 10,
 		auth_enabled: false
 	},

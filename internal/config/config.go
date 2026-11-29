@@ -47,20 +47,22 @@ type AppConfig struct {
 }
 
 // ServerConfig is the API server section: bind address, timeouts in seconds, upload and download limits,
-// batch limits, and the authentication toggle and secret.
+// batch and rate limits, and the authentication toggle and secret.
 type ServerConfig struct {
-	Host                 string `mapstructure:"host" yaml:"host" json:"host"`
-	Port                 int    `mapstructure:"port" yaml:"port" json:"port"`
-	ReadTimeout          int    `mapstructure:"read_timeout" yaml:"read_timeout" json:"read_timeout"`
-	WriteTimeout         int    `mapstructure:"write_timeout" yaml:"write_timeout" json:"write_timeout"`
-	IdleTimeout          int    `mapstructure:"idle_timeout" yaml:"idle_timeout" json:"idle_timeout"`
-	MaxUploadSize        int64  `mapstructure:"max_upload_size" yaml:"max_upload_size" json:"max_upload_size"`
-	MaxConcurrentBatches int    `mapstructure:"max_concurrent_batches" yaml:"max_concurrent_batches" json:"max_concurrent_batches"`
-	MaxDownloadFiles     int    `mapstructure:"max_download_files" yaml:"max_download_files" json:"max_download_files"`
-	MaxDownloadSizeMB    int64  `mapstructure:"max_download_size_mb" yaml:"max_download_size_mb" json:"max_download_size_mb"`
-	MaxBatchDelete       int    `mapstructure:"max_batch_delete" yaml:"max_batch_delete" json:"max_batch_delete"`
-	AuthEnabled          bool   `mapstructure:"auth_enabled" yaml:"auth_enabled" json:"auth_enabled"`
-	SessionSecret        string `mapstructure:"session_secret" yaml:"session_secret" json:"session_secret"`
+	Host                 string  `mapstructure:"host" yaml:"host" json:"host"`
+	Port                 int     `mapstructure:"port" yaml:"port" json:"port"`
+	ReadTimeout          int     `mapstructure:"read_timeout" yaml:"read_timeout" json:"read_timeout"`
+	WriteTimeout         int     `mapstructure:"write_timeout" yaml:"write_timeout" json:"write_timeout"`
+	IdleTimeout          int     `mapstructure:"idle_timeout" yaml:"idle_timeout" json:"idle_timeout"`
+	MaxUploadSize        int64   `mapstructure:"max_upload_size" yaml:"max_upload_size" json:"max_upload_size"`
+	MaxConcurrentBatches int     `mapstructure:"max_concurrent_batches" yaml:"max_concurrent_batches" json:"max_concurrent_batches"`
+	MaxDownloadFiles     int     `mapstructure:"max_download_files" yaml:"max_download_files" json:"max_download_files"`
+	MaxDownloadSizeMB    int64   `mapstructure:"max_download_size_mb" yaml:"max_download_size_mb" json:"max_download_size_mb"`
+	MaxBatchDelete       int     `mapstructure:"max_batch_delete" yaml:"max_batch_delete" json:"max_batch_delete"`
+	RateLimitRPS         float64 `mapstructure:"rate_limit_rps" yaml:"rate_limit_rps" json:"rate_limit_rps"`
+	RateLimitBurst       int     `mapstructure:"rate_limit_burst" yaml:"rate_limit_burst" json:"rate_limit_burst"`
+	AuthEnabled          bool    `mapstructure:"auth_enabled" yaml:"auth_enabled" json:"auth_enabled"`
+	SessionSecret        string  `mapstructure:"session_secret" yaml:"session_secret" json:"session_secret"`
 }
 
 // DatabaseConfig is the PostgreSQL section: a discrete connection or a
@@ -643,6 +645,8 @@ func DefaultConfig(configDir string) *Config {
 			MaxDownloadFiles:     50,
 			MaxDownloadSizeMB:    500,
 			MaxBatchDelete:       50,
+			RateLimitRPS:         20,
+			RateLimitBurst:       40,
 			AuthEnabled:          true,
 		},
 		Db: DatabaseConfig{
@@ -875,6 +879,9 @@ func finalizeConfig(cfg *Config, configDir string) error {
 	}
 	if cfg.Srv.ReadTimeout < 0 || cfg.Srv.WriteTimeout < 0 || cfg.Srv.IdleTimeout < 0 {
 		return fmt.Errorf("server.read_timeout, server.write_timeout and server.idle_timeout must be >= 0")
+	}
+	if cfg.Srv.RateLimitRPS < 0 || cfg.Srv.RateLimitBurst < 0 {
+		return fmt.Errorf("server.rate_limit_rps and server.rate_limit_burst must be >= 0")
 	}
 
 	if err := ValidateDatabaseRuntime(cfg.Db.Runtime, cfg.Db.Container); err != nil {

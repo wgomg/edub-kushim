@@ -7973,6 +7973,10 @@ components:
           type: integer
         port:
           type: integer
+        rate_limit_burst:
+          type: integer
+        rate_limit_rps:
+          type: number
       required:
         - host
         - port
@@ -7981,6 +7985,8 @@ components:
         - max_download_size_mb
         - max_concurrent_batches
         - max_batch_delete
+        - rate_limit_rps
+        - rate_limit_burst
         - auth_enabled
     SiblingListResponse:
       type: object
