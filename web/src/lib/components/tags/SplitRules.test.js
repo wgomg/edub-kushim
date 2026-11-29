@@ -83,4 +83,34 @@ describe('SplitRules', () => {
 		await waitFor(() => expect(confirmMock).toHaveBeenCalledTimes(1));
 		expect(revertSplitRule).not.toHaveBeenCalled();
 	});
+
+	it('pages forward and back with the pager buttons', async () => {
+		splitRulesList.mockImplementation(({ offset }) =>
+			Promise.resolve({
+				results: [{ ...rule, candidate: offset === 0 ? 'first rule' : 'second rule' }],
+				total: 11
+			})
+		);
+
+		render(SplitRules);
+		expect(await screen.findByText('first rule')).toBeTruthy();
+		expect(screen.getByRole('button', { name: 'Prev' }).disabled).toBe(true);
+		expect(screen.getByRole('combobox', { name: /per page/i }).value).toBe('10');
+
+		await fireEvent.click(screen.getByRole('button', { name: 'Next' }));
+
+		expect(await screen.findByText('second rule')).toBeTruthy();
+		expect(splitRulesList).toHaveBeenLastCalledWith(expect.objectContaining({ offset: 10 }));
+		expect(
+			screen.getByRole('button', { name: 'Prev' }).disabled,
+			'Prev must enable on page 2'
+		).toBe(false);
+		expect(screen.getByText(/page 2 of 2/)).toBeTruthy();
+
+		await fireEvent.click(screen.getByRole('button', { name: 'Prev' }));
+
+		expect(await screen.findByText('first rule')).toBeTruthy();
+		expect(splitRulesList).toHaveBeenLastCalledWith(expect.objectContaining({ offset: 0 }));
+		expect(screen.getByRole('button', { name: 'Prev' }).disabled).toBe(true);
+	});
 });

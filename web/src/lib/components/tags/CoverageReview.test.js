@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen } from '@testing-library/svelte';
+import { render, screen, fireEvent } from '@testing-library/svelte';
 import CoverageReview from './CoverageReview.svelte';
 
 const { auditFlags } = vi.hoisted(() => ({ auditFlags: vi.fn() }));
@@ -52,5 +52,40 @@ describe('CoverageReview', () => {
 
 		const link = await screen.findByRole('link', { name: 'Coverage doc' });
 		expect(link.getAttribute('href')).toBe('/documents/doc-uuid-1234');
+	});
+
+	it('pages forward and back with the pager buttons', async () => {
+		auditFlags.mockImplementation((_limit, offset) =>
+			Promise.resolve({
+				results: [
+					flag({
+						id: offset === 0 ? 101 : 102,
+						document_title: offset === 0 ? 'first flagged doc' : 'second flagged doc'
+					})
+				],
+				total: 51
+			})
+		);
+
+		render(CoverageReview);
+		expect(await screen.findByRole('link', { name: 'first flagged doc' })).toBeTruthy();
+		expect(screen.getByRole('button', { name: 'Prev' }).disabled).toBe(true);
+		expect(screen.getByRole('combobox', { name: /per page/i }).value).toBe('25');
+
+		await fireEvent.click(screen.getByRole('button', { name: 'Next' }));
+
+		expect(await screen.findByRole('link', { name: 'second flagged doc' })).toBeTruthy();
+		expect(auditFlags).toHaveBeenLastCalledWith(25, 25, expect.anything());
+		expect(
+			screen.getByRole('button', { name: 'Prev' }).disabled,
+			'Prev must enable on page 2'
+		).toBe(false);
+		expect(screen.getByText(/page 2 of 3/)).toBeTruthy();
+
+		await fireEvent.click(screen.getByRole('button', { name: 'Prev' }));
+
+		expect(await screen.findByRole('link', { name: 'first flagged doc' })).toBeTruthy();
+		expect(auditFlags).toHaveBeenLastCalledWith(25, 0, expect.anything());
+		expect(screen.getByRole('button', { name: 'Prev' }).disabled).toBe(true);
 	});
 });

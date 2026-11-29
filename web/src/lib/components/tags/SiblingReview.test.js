@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen } from '@testing-library/svelte';
+import { render, screen, fireEvent } from '@testing-library/svelte';
 import SiblingReview from './SiblingReview.svelte';
 
 const { siblings } = vi.hoisted(() => ({ siblings: vi.fn() }));
@@ -64,5 +64,49 @@ describe('SiblingReview', () => {
 		render(SiblingReview);
 
 		expect(await screen.findByText(/No measurement run yet/)).toBeTruthy();
+	});
+
+	it('pages forward and back with the pager buttons', async () => {
+		siblings.mockImplementation((_limit, offset) =>
+			Promise.resolve({
+				absent: false,
+				run_id: 'run-1',
+				total: 51,
+				results: [pair({ a: offset === 0 ? 'first broad' : 'second broad' })]
+			})
+		);
+
+		render(SiblingReview);
+		expect(
+			await screen.findByText(
+				(_content, element) => element?.textContent === 'first broad ⊇ narrow topic'
+			)
+		).toBeTruthy();
+		expect(screen.getByRole('button', { name: 'Prev' }).disabled).toBe(true);
+		expect(screen.getByRole('combobox', { name: /per page/i }).value).toBe('25');
+
+		await fireEvent.click(screen.getByRole('button', { name: 'Next' }));
+
+		expect(
+			await screen.findByText(
+				(_content, element) => element?.textContent === 'second broad ⊇ narrow topic'
+			)
+		).toBeTruthy();
+		expect(siblings).toHaveBeenLastCalledWith(25, 25, expect.anything());
+		expect(
+			screen.getByRole('button', { name: 'Prev' }).disabled,
+			'Prev must enable on page 2'
+		).toBe(false);
+		expect(screen.getByText(/page 2 of 3/)).toBeTruthy();
+
+		await fireEvent.click(screen.getByRole('button', { name: 'Prev' }));
+
+		expect(
+			await screen.findByText(
+				(_content, element) => element?.textContent === 'first broad ⊇ narrow topic'
+			)
+		).toBeTruthy();
+		expect(siblings).toHaveBeenLastCalledWith(25, 0, expect.anything());
+		expect(screen.getByRole('button', { name: 'Prev' }).disabled).toBe(true);
 	});
 });

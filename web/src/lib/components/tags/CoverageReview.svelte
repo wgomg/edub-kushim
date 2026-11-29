@@ -181,8 +181,8 @@
 	total={flags.total}
 	loading={flags.loading}
 	error={flags.error}
-	page={flags.page}
-	pageSize={flags.pageSize}
+	page={flags.query.page}
+	pageSize={flags.query.pageSize}
 	pageSizes={[25, 50, 100]}
 	keyField="id"
 	onPage={(next) => flags.update({ page: next })}

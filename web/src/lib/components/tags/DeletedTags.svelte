@@ -97,8 +97,8 @@
 	total={deleted.total}
 	loading={deleted.loading}
 	error={deleted.error}
-	page={deleted.page}
-	pageSize={deleted.pageSize}
+	page={deleted.query.page}
+	pageSize={deleted.query.pageSize}
 	pageSizes={[10, 25, 50]}
 	keyField="name"
 	onPage={(next) => deleted.update({ page: next })}

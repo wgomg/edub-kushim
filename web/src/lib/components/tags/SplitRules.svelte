@@ -93,8 +93,8 @@
 	total={rules.total}
 	loading={rules.loading}
 	error={rules.error}
-	page={rules.page}
-	pageSize={rules.pageSize}
+	page={rules.query.page}
+	pageSize={rules.query.pageSize}
 	pageSizes={[10, 25, 50]}
 	keyField="candidate"
 	onPage={(next) => rules.update({ page: next })}

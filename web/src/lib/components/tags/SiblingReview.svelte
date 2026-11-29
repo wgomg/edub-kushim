@@ -67,8 +67,8 @@
 		total={siblings.total}
 		loading={siblings.loading}
 		error={siblings.error}
-		page={siblings.page}
-		pageSize={siblings.pageSize}
+		page={siblings.query.page}
+		pageSize={siblings.query.pageSize}
 		pageSizes={[25, 50, 100]}
 		keyField="id"
 		onPage={(next) => siblings.update({ page: next })}

@@ -123,4 +123,34 @@ describe('DeletedTags list', () => {
 		expect(screen.getByText('newer')).toBeTruthy();
 		expect(screen.queryByText('stale')).toBeNull();
 	});
+
+	it('pages forward and back with the pager buttons', async () => {
+		apiMocks.deletedList.mockImplementation(({ offset }) =>
+			Promise.resolve({
+				results: [{ name: offset === 0 ? 'first blocked' : 'second blocked' }],
+				total: 11
+			})
+		);
+
+		render(DeletedTags);
+		expect(await screen.findByText('first blocked')).toBeTruthy();
+		expect(screen.getByRole('button', { name: 'Prev' }).disabled).toBe(true);
+		expect(screen.getByRole('combobox', { name: /per page/i }).value).toBe('10');
+
+		await fireEvent.click(screen.getByRole('button', { name: 'Next' }));
+
+		expect(await screen.findByText('second blocked')).toBeTruthy();
+		expect(apiMocks.deletedList).toHaveBeenLastCalledWith(expect.objectContaining({ offset: 10 }));
+		expect(
+			screen.getByRole('button', { name: 'Prev' }).disabled,
+			'Prev must enable on page 2'
+		).toBe(false);
+		expect(screen.getByText(/page 2 of 2/)).toBeTruthy();
+
+		await fireEvent.click(screen.getByRole('button', { name: 'Prev' }));
+
+		expect(await screen.findByText('first blocked')).toBeTruthy();
+		expect(apiMocks.deletedList).toHaveBeenLastCalledWith(expect.objectContaining({ offset: 0 }));
+		expect(screen.getByRole('button', { name: 'Prev' }).disabled).toBe(true);
+	});
 });
