@@ -89,7 +89,7 @@ func TestListOpenTagCoverageFlags(t *testing.T) {
 	if flags[0].TagName != "zqauditdim" || flags[0].DocumentTitle == "" {
 		t.Errorf("flag = %+v, want the dimension with its document title", flags[0])
 	}
-	total, err := q.CountOpenTagCoverageFlags(ctx)
+	total, err := q.CountOpenTagCoverageFlags(ctx, "")
 	assertNoError(t, err, "count open flags")
 	if total != 1 {
 		t.Errorf("total = %d, want 1", total)

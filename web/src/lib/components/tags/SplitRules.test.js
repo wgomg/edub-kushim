@@ -113,4 +113,17 @@ describe('SplitRules', () => {
 		expect(splitRulesList).toHaveBeenLastCalledWith(expect.objectContaining({ offset: 0 }));
 		expect(screen.getByRole('button', { name: 'Prev' }).disabled).toBe(true);
 	});
+
+	it('forwards the filter input to the list API', async () => {
+		splitRulesList.mockResolvedValue({ results: [rule], total: 1 });
+
+		render(SplitRules);
+		const input = await screen.findByPlaceholderText('Filter split rules…');
+		await fireEvent.input(input, { target: { value: 'machine' } });
+		await fireEvent.blur(input);
+
+		await waitFor(() =>
+			expect(splitRulesList).toHaveBeenLastCalledWith(expect.objectContaining({ q: 'machine' }))
+		);
+	});
 });

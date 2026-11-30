@@ -13,10 +13,11 @@ import (
 
 const countTagOperatorSplits = `-- name: CountTagOperatorSplits :one
 SELECT COUNT(*) FROM tag_operator_split
+WHERE ($1::text = '' OR candidate ILIKE $1::text)
 `
 
-func (q *Queries) CountTagOperatorSplits(ctx context.Context) (int64, error) {
-	row := q.db.QueryRowContext(ctx, countTagOperatorSplits)
+func (q *Queries) CountTagOperatorSplits(ctx context.Context, namePattern string) (int64, error) {
+	row := q.db.QueryRowContext(ctx, countTagOperatorSplits, namePattern)
 	var count int64
 	err := row.Scan(&count)
 	return count, err
@@ -37,17 +38,19 @@ func (q *Queries) DeleteTagOperatorSplit(ctx context.Context, candidate string) 
 const listTagOperatorSplits = `-- name: ListTagOperatorSplits :many
 SELECT candidate, parts, created_at
 FROM tag_operator_split
+WHERE ($1::text = '' OR candidate ILIKE $1::text)
 ORDER BY candidate
-LIMIT $2 OFFSET $1
+LIMIT $3 OFFSET $2
 `
 
 type ListTagOperatorSplitsParams struct {
-	PageOffset int32
-	PageLimit  int32
+	NamePattern string
+	PageOffset  int32
+	PageLimit   int32
 }
 
 func (q *Queries) ListTagOperatorSplits(ctx context.Context, arg ListTagOperatorSplitsParams) ([]TagOperatorSplit, error) {
-	rows, err := q.db.QueryContext(ctx, listTagOperatorSplits, arg.PageOffset, arg.PageLimit)
+	rows, err := q.db.QueryContext(ctx, listTagOperatorSplits, arg.NamePattern, arg.PageOffset, arg.PageLimit)
 	if err != nil {
 		return nil, err
 	}

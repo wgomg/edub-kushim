@@ -428,10 +428,11 @@ The canonical keeps its documents, so the promoted name starts empty.
 
 #### `GET /api/v1/tags/audit/flags`
 
-ListAuditFlags serves the paged open coverage flags.
+ListAuditFlags serves the paged open coverage flags, filtered by tag name through the optional q.
 
 | Parameter | In | Type | Required | Default |
 |---|---|---|---|---|
+| `q` | query | string | no | "" |
 | `limit` | query | integer | no | `50` |
 | `offset` | query | integer | no | `0` |
 
@@ -636,10 +637,11 @@ RestoreVerdictDemoted restores one bounded page of rule-driven demotions and enq
 
 ListSiblings serves the latest measurement run's near-contained tag pairs for review.
 
-Containment carries no automatic action, so the endpoint is read-only: nothing merges, holds, or demotes from these readings.
+The optional q narrows the pairs whose names contain it. Containment carries no automatic action, so the endpoint is read-only: nothing merges, holds, or demotes from these readings.
 
 | Parameter | In | Type | Required | Default |
 |---|---|---|---|---|
+| `q` | query | string | no | "" |
 | `limit` | query | integer | no | `50` |
 | `offset` | query | integer | no | `0` |
 
@@ -670,10 +672,11 @@ Request body (required) (`application/json`): [SplitTagRequest](#splittagrequest
 
 #### `GET /api/v1/tags/split-rules`
 
-ListSplitRules lists one page of the standing operator split rules the emission gate applies.
+ListSplitRules lists one page of the standing operator split rules the emission gate applies, filtered by compound name through the optional q.
 
 | Parameter | In | Type | Required | Default |
 |---|---|---|---|---|
+| `q` | query | string | no | "" |
 | `limit` | query | integer | no | `50` |
 | `offset` | query | integer | no | `0` |
 

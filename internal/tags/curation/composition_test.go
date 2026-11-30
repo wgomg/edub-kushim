@@ -273,7 +273,7 @@ func TestTag_OperatorSplitRuleLifecycle(t *testing.T) {
 	assertRule := func(t *testing.T, name string, wantParts []string) {
 		t.Helper()
 		candidate := tags.StoredName(name)
-		rules, _, err := svc.ListOperatorSplits(ctx, 100, 0)
+		rules, _, err := svc.ListOperatorSplits(ctx, "", 100, 0)
 		testutil.AssertNoError(t, err, "list rules")
 		for _, rule := range rules {
 			if rule.Candidate != candidate {
@@ -294,7 +294,7 @@ func TestTag_OperatorSplitRuleLifecycle(t *testing.T) {
 	assertNoRule := func(t *testing.T, name string) {
 		t.Helper()
 		candidate := tags.StoredName(name)
-		rules, _, err := svc.ListOperatorSplits(ctx, 100, 0)
+		rules, _, err := svc.ListOperatorSplits(ctx, "", 100, 0)
 		testutil.AssertNoError(t, err, "list rules")
 		for _, rule := range rules {
 			if rule.Candidate == candidate {
@@ -347,4 +347,48 @@ func TestTag_OperatorSplitRuleLifecycle(t *testing.T) {
 		testutil.AssertNoError(t, err, "revert")
 		testutil.AssertEqual(t, status, types.CompositionNotFound, "status")
 	})
+}
+
+func TestListOperatorSplitsFiltersByCandidate(t *testing.T) {
+	svc, client := newTestTag(t)
+	ctx := context.Background()
+
+	mustInsert := func(candidate string) {
+		t.Helper()
+		err := client.Queries.UpsertTagOperatorSplit(ctx, database.UpsertTagOperatorSplitParams{
+			Candidate: candidate,
+			Parts:     []string{"part", "other"},
+		})
+		testutil.AssertNoError(t, err, "insert split rule")
+	}
+	mustInsert("alpha compound")
+	mustInsert("beta compound")
+
+	rules, total, err := svc.ListOperatorSplits(ctx, "alpha", 10, 0)
+	testutil.AssertNoError(t, err, "list filtered by alpha")
+	testutil.AssertEqual(t, total, int64(1), "total filtered count")
+	if len(rules) != 1 || rules[0].Candidate != "alpha compound" {
+		t.Errorf("got rules %+v, want alpha compound", rules)
+	}
+
+	rules, total, err = svc.ListOperatorSplits(ctx, "COMPOUND", 10, 0)
+	testutil.AssertNoError(t, err, "list filtered case-insensitively")
+	testutil.AssertEqual(t, total, int64(2), "total case-insensitive count")
+	if len(rules) != 2 {
+		t.Errorf("got %d rules, want 2", len(rules))
+	}
+
+	rules, total, err = svc.ListOperatorSplits(ctx, "nomatch", 10, 0)
+	testutil.AssertNoError(t, err, "list with no match")
+	testutil.AssertEqual(t, total, int64(0), "total no-match count")
+	if len(rules) != 0 {
+		t.Errorf("got %d rules, want 0", len(rules))
+	}
+
+	rules, total, err = svc.ListOperatorSplits(ctx, "", 10, 0)
+	testutil.AssertNoError(t, err, "list unfiltered")
+	testutil.AssertEqual(t, total, int64(2), "total unfiltered count")
+	if len(rules) != 2 {
+		t.Errorf("got %d rules, want 2", len(rules))
+	}
 }

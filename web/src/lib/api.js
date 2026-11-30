@@ -298,8 +298,9 @@ export const api = {
 		},
 		restoreDeleted: (name) =>
 			requestRaw(`/api/v1/tags/deleted/${encodeURIComponent(name)}`, { method: 'DELETE' }),
-		splitRulesList: ({ limit = 50, offset = 0, signal } = {}) => {
+		splitRulesList: ({ q = '', limit = 50, offset = 0, signal } = {}) => {
 			const params = new URLSearchParams({ limit: String(limit), offset: String(offset) });
+			if (q) params.set('q', q);
 			return request(`/api/v1/tags/split-rules?${params.toString()}`, { signal }).then(
 				(data) => data ?? { results: [], total: 0 }
 			);
@@ -361,8 +362,9 @@ export const api = {
 			}),
 		reevaluateIdentity: () => requestRaw('/api/v1/tags/identity/reevaluate', { method: 'POST' }),
 		reevaluateAudit: () => requestRaw('/api/v1/tags/audit/reevaluate', { method: 'POST' }),
-		auditFlags: (limit = 50, offset = 0, signal) => {
+		auditFlags: (limit = 50, offset = 0, q = '', signal) => {
 			const params = new URLSearchParams({ limit: String(limit), offset: String(offset) });
+			if (q) params.set('q', q);
 			return request(`/api/v1/tags/audit/flags?${params.toString()}`, { signal }).then(
 				(data) => data ?? { results: [], total: 0 }
 			);
@@ -385,8 +387,9 @@ export const api = {
 				headers: { 'Content-Type': 'application/json' },
 				body: JSON.stringify(body)
 			}),
-		siblings: (limit = 50, offset = 0, signal) => {
+		siblings: (limit = 50, offset = 0, q = '', signal) => {
 			const params = new URLSearchParams({ limit: String(limit), offset: String(offset) });
+			if (q) params.set('q', q);
 			return request(`/api/v1/tags/siblings?${params.toString()}`, { signal }).then(
 				(data) => data ?? { results: [], total: 0 }
 			);

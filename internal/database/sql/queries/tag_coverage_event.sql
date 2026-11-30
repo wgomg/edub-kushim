@@ -63,6 +63,7 @@ SELECT e.id, e.document_id, e.tag_name, e.class, e.source, e.verdict, e.verdict_
 FROM tag_coverage_event e
 JOIN document d ON d.id = e.document_id
 WHERE e.action IN ('flag', 'proposal') AND e.review_outcome IS NULL
+  AND (@name_pattern::text = '' OR e.tag_name ILIKE @name_pattern::text)
   AND NOT EXISTS (
       SELECT 1 FROM tag_coverage_event newer
       WHERE newer.document_id = e.document_id AND newer.tag_name = e.tag_name AND newer.id > e.id
@@ -74,6 +75,7 @@ LIMIT @page_limit OFFSET @page_offset;
 SELECT COUNT(*)
 FROM tag_coverage_event e
 WHERE e.action IN ('flag', 'proposal') AND e.review_outcome IS NULL
+  AND (@name_pattern::text = '' OR e.tag_name ILIKE @name_pattern::text)
   AND NOT EXISTS (
       SELECT 1 FROM tag_coverage_event newer
       WHERE newer.document_id = e.document_id AND newer.tag_name = e.tag_name AND newer.id > e.id

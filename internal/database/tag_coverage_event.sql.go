@@ -18,14 +18,15 @@ const countOpenTagCoverageFlags = `-- name: CountOpenTagCoverageFlags :one
 SELECT COUNT(*)
 FROM tag_coverage_event e
 WHERE e.action IN ('flag', 'proposal') AND e.review_outcome IS NULL
+  AND ($1::text = '' OR e.tag_name ILIKE $1::text)
   AND NOT EXISTS (
       SELECT 1 FROM tag_coverage_event newer
       WHERE newer.document_id = e.document_id AND newer.tag_name = e.tag_name AND newer.id > e.id
   )
 `
 
-func (q *Queries) CountOpenTagCoverageFlags(ctx context.Context) (int64, error) {
-	row := q.db.QueryRowContext(ctx, countOpenTagCoverageFlags)
+func (q *Queries) CountOpenTagCoverageFlags(ctx context.Context, namePattern string) (int64, error) {
+	row := q.db.QueryRowContext(ctx, countOpenTagCoverageFlags, namePattern)
 	var count int64
 	err := row.Scan(&count)
 	return count, err
@@ -265,17 +266,19 @@ SELECT e.id, e.document_id, e.tag_name, e.class, e.source, e.verdict, e.verdict_
 FROM tag_coverage_event e
 JOIN document d ON d.id = e.document_id
 WHERE e.action IN ('flag', 'proposal') AND e.review_outcome IS NULL
+  AND ($1::text = '' OR e.tag_name ILIKE $1::text)
   AND NOT EXISTS (
       SELECT 1 FROM tag_coverage_event newer
       WHERE newer.document_id = e.document_id AND newer.tag_name = e.tag_name AND newer.id > e.id
   )
 ORDER BY e.created_at DESC
-LIMIT $2 OFFSET $1
+LIMIT $3 OFFSET $2
 `
 
 type ListOpenTagCoverageFlagsParams struct {
-	PageOffset int32
-	PageLimit  int32
+	NamePattern string
+	PageOffset  int32
+	PageLimit   int32
 }
 
 type ListOpenTagCoverageFlagsRow struct {
@@ -298,7 +301,7 @@ type ListOpenTagCoverageFlagsRow struct {
 }
 
 func (q *Queries) ListOpenTagCoverageFlags(ctx context.Context, arg ListOpenTagCoverageFlagsParams) ([]ListOpenTagCoverageFlagsRow, error) {
-	rows, err := q.db.QueryContext(ctx, listOpenTagCoverageFlags, arg.PageOffset, arg.PageLimit)
+	rows, err := q.db.QueryContext(ctx, listOpenTagCoverageFlags, arg.NamePattern, arg.PageOffset, arg.PageLimit)
 	if err != nil {
 		return nil, err
 	}

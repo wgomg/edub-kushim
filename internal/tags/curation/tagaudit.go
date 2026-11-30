@@ -70,13 +70,19 @@ func (s *TagAudit) Enqueue(ctx context.Context, spec task.BatchSpec) (batchID st
 	return result.BatchID, false, nil
 }
 
-// ListFlags returns the open coverage flags, newest first, with the total count.
-func (s *TagAudit) ListFlags(ctx context.Context, limit, offset int32) ([]CoverageFlag, int64, error) {
-	rows, err := s.queries.ListOpenTagCoverageFlags(ctx, database.ListOpenTagCoverageFlagsParams{PageLimit: limit, PageOffset: offset})
+// ListFlags returns the open coverage flags, newest first, with the total count. The filter text narrows
+// the list to tag names that contain it, case-insensitively, with LIKE wildcards matched literally.
+func (s *TagAudit) ListFlags(ctx context.Context, text string, limit, offset int32) ([]CoverageFlag, int64, error) {
+	pattern := nameFilterPattern(text)
+	rows, err := s.queries.ListOpenTagCoverageFlags(ctx, database.ListOpenTagCoverageFlagsParams{
+		NamePattern: pattern,
+		PageLimit:   limit,
+		PageOffset:  offset,
+	})
 	if err != nil {
 		return nil, 0, errs.FromDB(err, "list open coverage flags")
 	}
-	total, err := s.queries.CountOpenTagCoverageFlags(ctx)
+	total, err := s.queries.CountOpenTagCoverageFlags(ctx, pattern)
 	if err != nil {
 		return nil, 0, errs.FromDB(err, "count open coverage flags")
 	}

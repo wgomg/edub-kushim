@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, fireEvent } from '@testing-library/svelte';
+import { render, screen, fireEvent, waitFor } from '@testing-library/svelte';
 import SiblingReview from './SiblingReview.svelte';
 
 const { siblings } = vi.hoisted(() => ({ siblings: vi.fn() }));
@@ -92,7 +92,7 @@ describe('SiblingReview', () => {
 				(_content, element) => element?.textContent === 'second broad ⊇ narrow topic'
 			)
 		).toBeTruthy();
-		expect(siblings).toHaveBeenLastCalledWith(25, 25, expect.anything());
+		expect(siblings).toHaveBeenLastCalledWith(25, 25, '', expect.anything());
 		expect(
 			screen.getByRole('button', { name: 'Prev' }).disabled,
 			'Prev must enable on page 2'
@@ -106,7 +106,20 @@ describe('SiblingReview', () => {
 				(_content, element) => element?.textContent === 'first broad ⊇ narrow topic'
 			)
 		).toBeTruthy();
-		expect(siblings).toHaveBeenLastCalledWith(25, 0, expect.anything());
+		expect(siblings).toHaveBeenLastCalledWith(25, 0, '', expect.anything());
 		expect(screen.getByRole('button', { name: 'Prev' }).disabled).toBe(true);
+	});
+
+	it('forwards the filter input to the siblings API', async () => {
+		siblings.mockResolvedValue({ absent: false, run_id: 'run-1', total: 1, results: [pair()] });
+
+		render(SiblingReview);
+		const input = await screen.findByPlaceholderText('Filter overlap pairs…');
+		await fireEvent.input(input, { target: { value: 'narrow' } });
+		await fireEvent.blur(input);
+
+		await waitFor(() =>
+			expect(siblings).toHaveBeenLastCalledWith(25, 0, 'narrow', expect.anything())
+		);
 	});
 });

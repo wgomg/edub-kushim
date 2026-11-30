@@ -196,18 +196,22 @@ func (s *Tag) recordOperatorSplit(ctx context.Context, candidate string, parts [
 	})
 }
 
-// ListOperatorSplits returns one page of standing operator split rules ordered by compound name, plus the
-// total rule count: the durable decisions the emission gate applies as substitutions. It is the read the
-// review surface lists, so an operator can revert a split after the compound row is gone.
-func (s *Tag) ListOperatorSplits(ctx context.Context, limit, offset int32) ([]database.TagOperatorSplit, int64, error) {
+// ListOperatorSplits returns one page of standing operator split rules ordered by compound name, plus
+// the total rule count: the durable decisions the emission gate applies as substitutions. The filter
+// text narrows the list to compound names that contain it, case-insensitively, with LIKE wildcards matched
+// literally; it is the read the review surface lists, so an operator can revert a split after the compound
+// row is gone.
+func (s *Tag) ListOperatorSplits(ctx context.Context, text string, limit, offset int32) ([]database.TagOperatorSplit, int64, error) {
+	pattern := nameFilterPattern(text)
 	rows, err := s.client.Queries.ListTagOperatorSplits(ctx, database.ListTagOperatorSplitsParams{
-		PageLimit:  limit,
-		PageOffset: offset,
+		NamePattern: pattern,
+		PageLimit:   limit,
+		PageOffset:  offset,
 	})
 	if err != nil {
 		return nil, 0, errs.FromDB(err, "list operator split rules")
 	}
-	total, err := s.client.Queries.CountTagOperatorSplits(ctx)
+	total, err := s.client.Queries.CountTagOperatorSplits(ctx, pattern)
 	if err != nil {
 		return nil, 0, errs.FromDB(err, "count operator split rules")
 	}

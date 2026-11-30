@@ -16,8 +16,10 @@ WHERE candidate = ANY(@candidates::text[]);
 -- name: ListTagOperatorSplits :many
 SELECT candidate, parts, created_at
 FROM tag_operator_split
+WHERE (@name_pattern::text = '' OR candidate ILIKE @name_pattern::text)
 ORDER BY candidate
 LIMIT @page_limit OFFSET @page_offset;
 
 -- name: CountTagOperatorSplits :one
-SELECT COUNT(*) FROM tag_operator_split;
+SELECT COUNT(*) FROM tag_operator_split
+WHERE (@name_pattern::text = '' OR candidate ILIKE @name_pattern::text);

@@ -3868,9 +3868,14 @@ paths:
                     type: string
   /api/v1/tags/audit/flags:
     get:
-      summary: ListAuditFlags serves the paged open coverage flags.
+      summary: ListAuditFlags serves the paged open coverage flags, filtered by tag name through the optional q.
       operationId: getApiV1TagsAuditFlags
       parameters:
+        - name: q
+          in: query
+          schema:
+            type: string
+            default: ""
         - name: limit
           in: query
           schema:
@@ -4569,10 +4574,16 @@ paths:
     get:
       summary: ListSiblings serves the latest measurement run's near-contained tag pairs for review.
       description: |-
-        Containment carries
-        no automatic action, so the endpoint is read-only: nothing merges, holds, or demotes from these readings.
+        The optional q
+        narrows the pairs whose names contain it. Containment carries no automatic action, so the endpoint is
+        read-only: nothing merges, holds, or demotes from these readings.
       operationId: getApiV1TagsSiblings
       parameters:
+        - name: q
+          in: query
+          schema:
+            type: string
+            default: ""
         - name: limit
           in: query
           schema:
@@ -4685,9 +4696,14 @@ paths:
                 type: string
   /api/v1/tags/split-rules:
     get:
-      summary: ListSplitRules lists one page of the standing operator split rules the emission gate applies.
+      summary: ListSplitRules lists one page of the standing operator split rules the emission gate applies, filtered by compound name through the optional q.
       operationId: getApiV1TagsSplitRules
       parameters:
+        - name: q
+          in: query
+          schema:
+            type: string
+            default: ""
         - name: limit
           in: query
           schema:

@@ -3711,6 +3711,16 @@ func TestTagSiblingsEndpoint(t *testing.T) {
 	testutil.AssertEqual(t, len(page.Results), 1, "one pair per page")
 	testutil.AssertEqual(t, page.Results[0].B, "inner 2", "the second pair leads the page")
 	testutil.AssertEqual(t, page.Results[0].Gray, true, "the pair carries its review band")
+
+	filtered := get("/api/v1/tags/siblings?q=inner%202")
+	testutil.AssertEqual(t, filtered.Absent, false, "run still present after filter")
+	testutil.AssertEqual(t, filtered.Total, int64(1), "q filters to one pair")
+	if len(filtered.Results) != 1 || filtered.Results[0].B != "inner 2" {
+		t.Errorf("got %+v, want inner 2", filtered.Results)
+	}
+
+	all := get("/api/v1/tags/siblings")
+	testutil.AssertEqual(t, all.Total, int64(3), "empty q returns every pair")
 }
 
 // TestResumeSurfaces pins the single resume surface: the retry intent is the retry_failed parameter, and

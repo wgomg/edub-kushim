@@ -1148,8 +1148,9 @@ func (h *TagHandler) ReevaluateAudit(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// ListSiblings serves the latest measurement run's near-contained tag pairs for review. Containment carries
-// no automatic action, so the endpoint is read-only: nothing merges, holds, or demotes from these readings.
+// ListSiblings serves the latest measurement run's near-contained tag pairs for review. The optional q
+// narrows the pairs whose names contain it. Containment carries no automatic action, so the endpoint is
+// read-only: nothing merges, holds, or demotes from these readings.
 func (h *TagHandler) ListSiblings(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	reqID := log.ReqIDFrom(ctx)
@@ -1159,10 +1160,11 @@ func (h *TagHandler) ListSiblings(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Internal server error", http.StatusInternalServerError)
 		return
 	}
+	q := pb.Get("q", "")
 	limit := pb.GetInt64("limit", 50, 1, 100)
 	offset := pb.GetInt64("offset", 0, 0, 100000)
 
-	snapshot, err := h.tag.ListSiblings(ctx)
+	snapshot, err := h.tag.ListSiblings(ctx, q)
 	if err != nil {
 		writeServiceError(w, h.logger, reqID, "list sibling readings", err)
 		return
@@ -1195,7 +1197,7 @@ func (h *TagHandler) ListSiblings(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// ListAuditFlags serves the paged open coverage flags.
+// ListAuditFlags serves the paged open coverage flags, filtered by tag name through the optional q.
 func (h *TagHandler) ListAuditFlags(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	reqID := log.ReqIDFrom(ctx)
@@ -1206,10 +1208,11 @@ func (h *TagHandler) ListAuditFlags(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	q := pb.Get("q", "")
 	limit := pb.GetInt64("limit", 50, 1, 100)
 	offset := pb.GetInt64("offset", 0, 0, 100000)
 
-	flags, total, err := h.audit.ListFlags(ctx, int32(limit), int32(offset))
+	flags, total, err := h.audit.ListFlags(ctx, q, int32(limit), int32(offset))
 	if err != nil {
 		writeServiceError(w, h.logger, reqID, "list coverage flags", err)
 		return
@@ -1355,7 +1358,8 @@ func (h *TagHandler) RestoreDeleted(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"name": row.Name, "kind": row.Kind})
 }
 
-// ListSplitRules lists one page of the standing operator split rules the emission gate applies.
+// ListSplitRules lists one page of the standing operator split rules the emission gate applies, filtered
+// by compound name through the optional q.
 func (h *TagHandler) ListSplitRules(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	reqID := log.ReqIDFrom(ctx)
@@ -1365,10 +1369,11 @@ func (h *TagHandler) ListSplitRules(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Internal server error", http.StatusInternalServerError)
 		return
 	}
+	q := pb.Get("q", "")
 	limit := pb.GetInt64("limit", 50, 1, 100)
 	offset := pb.GetInt64("offset", 0, 0, 100000)
 
-	rows, total, err := h.tag.ListOperatorSplits(ctx, int32(limit), int32(offset))
+	rows, total, err := h.tag.ListOperatorSplits(ctx, q, int32(limit), int32(offset))
 	if err != nil {
 		writeServiceError(w, h.logger, reqID, "list split rules", err)
 		return

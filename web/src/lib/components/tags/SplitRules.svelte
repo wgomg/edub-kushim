@@ -8,6 +8,7 @@
 	import Icon from '#lib/components/Icon.svelte';
 	import ListTable from '#lib/components/ListTable.svelte';
 	import { createListQuery } from '#lib/list/listQuery.svelte.js';
+	import { QueryDraft } from '#lib/list/queryDraft.svelte.js';
 	import { confirmStore } from '#lib/stores/confirmStore.svelte.js';
 	import { toastStore } from '#lib/stores/toastStore.svelte.js';
 	import * as authStore from '#lib/stores/authStore.svelte.js';
@@ -15,17 +16,19 @@
 
 	let { onchanged = null } = $props();
 
-	async function fetchRules({ limit, offset, signal }) {
-		const data = await api.tags.splitRulesList({ limit, offset, signal });
+	async function fetchRules({ limit, offset, query, signal }) {
+		const data = await api.tags.splitRulesList({ q: query.q, limit, offset, signal });
 		if (!data) throw new Error('Failed to load split rules');
 		return { items: data.results ?? [], total: data.total ?? null };
 	}
 
 	const rules = createListQuery({
 		fetcher: fetchRules,
-		defaults: { page: 0, pageSize: 10, sortBy: '', sortOrder: 'desc' },
+		defaults: { q: '', page: 0, pageSize: 10, sortBy: '', sortOrder: 'desc' },
 		keyField: 'candidate'
 	});
+
+	const draft = new QueryDraft(rules);
 
 	const columns = [
 		{ key: 'candidate', label: 'Name', sortable: false, width: '100%' },
@@ -85,6 +88,22 @@
 	replace it. Reverting a rule leaves the components and the documents already moved onto them
 	untouched.
 </p>
+
+<div class="mb-4 flex flex-wrap items-center gap-3">
+	<label for="split-rules-filter" class="sr-only">Filter split rules</label>
+	<input
+		id="split-rules-filter"
+		name="split-rules-filter"
+		type="text"
+		bind:value={draft.value}
+		oninput={draft.markEdited}
+		onfocus={draft.focus}
+		onblur={draft.blur}
+		autocomplete="off"
+		placeholder="Filter split rules…"
+		class="w-full max-w-xs rounded-md border border-clay-700 bg-clay-900 px-3 py-1.5 text-sm text-parchment-200 placeholder-parchment-600 focus-visible:ring-2 focus-visible:ring-gold-500 focus-visible:outline-none"
+	/>
+</div>
 
 <ListTable
 	{columns}

@@ -1144,7 +1144,7 @@ func TestListSiblings(t *testing.T) {
 		t.Fatalf("clear measurement journal: %v", err)
 	}
 
-	absent, err := svc.ListSiblings(ctx)
+	absent, err := svc.ListSiblings(ctx, "")
 	testutil.AssertNoError(t, err, "list before any run")
 	testutil.AssertEqual(t, absent.Absent, true, "absent before any run")
 	testutil.AssertEqual(t, len(absent.Readings), 0, "no readings before any run")
@@ -1180,7 +1180,7 @@ func TestListSiblings(t *testing.T) {
 		t.Fatalf("insert run: %v", err)
 	}
 
-	snapshot, err := svc.ListSiblings(ctx)
+	snapshot, err := svc.ListSiblings(ctx, "")
 	testutil.AssertNoError(t, err, "list after a run")
 	testutil.AssertEqual(t, snapshot.Absent, false, "run present")
 	testutil.AssertEqual(t, snapshot.RunID, runID.String(), "run identity")
@@ -1190,6 +1190,24 @@ func TestListSiblings(t *testing.T) {
 	testutil.AssertEqual(t, snapshot.Readings[0].Containment, 0.7, "the contained ratio is carried")
 	testutil.AssertEqual(t, snapshot.Readings[0].MassA, int64(6), "the container's mass follows its name")
 	testutil.AssertEqual(t, snapshot.Readings[1].Gray, false, "the firm pair follows")
+
+	t.Run("filters by tag name", func(t *testing.T) {
+		filtered, err := svc.ListSiblings(ctx, "inner a")
+		testutil.AssertNoError(t, err, "filter by inner a")
+		testutil.AssertEqual(t, len(filtered.Readings), 1, "one pair matches")
+		testutil.AssertEqual(t, filtered.Readings[0].B, "inner a", "matched pair stays second")
+
+		filtered, err = svc.ListSiblings(ctx, "BROAD")
+		testutil.AssertNoError(t, err, "filter case-insensitively")
+		testutil.AssertEqual(t, len(filtered.Readings), 2, "both pairs match broad")
+	})
+
+	t.Run("no match returns empty list", func(t *testing.T) {
+		filtered, err := svc.ListSiblings(ctx, "nomatch")
+		testutil.AssertNoError(t, err, "filter with no match")
+		testutil.AssertEqual(t, len(filtered.Readings), 0, "no pairs match")
+		testutil.AssertEqual(t, filtered.Absent, false, "run still present")
+	})
 }
 
 // TestTag_Fold pins the operator fold: the loser's documents move onto the canonical value, the loser

@@ -4,6 +4,7 @@
 	import Icon from '#lib/components/Icon.svelte';
 	import ListTable from '#lib/components/ListTable.svelte';
 	import { createListQuery } from '#lib/list/listQuery.svelte.js';
+	import { QueryDraft } from '#lib/list/queryDraft.svelte.js';
 	import { confirmStore } from '#lib/stores/confirmStore.svelte.js';
 	import { toastStore } from '#lib/stores/toastStore.svelte.js';
 	import * as authStore from '#lib/stores/authStore.svelte.js';
@@ -18,17 +19,19 @@
 	const dismissClass =
 		'rounded-md p-1.5 text-parchment-400 hover:bg-clay-800 hover:text-terracotta-500 focus-visible:ring-2 focus-visible:ring-gold-500 focus-visible:outline-none';
 
-	async function fetchFlags({ limit, offset, signal }) {
-		const data = await api.tags.auditFlags(limit, offset, signal);
+	async function fetchFlags({ limit, offset, query, signal }) {
+		const data = await api.tags.auditFlags(limit, offset, query.q, signal);
 		if (!data) throw new Error('Failed to load coverage flags');
 		return { items: data.results ?? [], total: data.total ?? null };
 	}
 
 	const flags = createListQuery({
 		fetcher: fetchFlags,
-		defaults: { page: 0, pageSize: 25, sortBy: '', sortOrder: 'desc' },
+		defaults: { q: '', page: 0, pageSize: 25, sortBy: '', sortOrder: 'desc' },
 		keyField: 'id'
 	});
+
+	const draft = new QueryDraft(flags);
 
 	const columns = [
 		{ key: 'document_title', label: 'Document', sortable: false, width: '45%' },
@@ -173,6 +176,22 @@
 		</dd>
 	</div>
 </dl>
+
+<div class="mb-4 flex flex-wrap items-center gap-3">
+	<label for="coverage-filter" class="sr-only">Filter coverage flags</label>
+	<input
+		id="coverage-filter"
+		name="coverage-filter"
+		type="text"
+		bind:value={draft.value}
+		oninput={draft.markEdited}
+		onfocus={draft.focus}
+		onblur={draft.blur}
+		autocomplete="off"
+		placeholder="Filter coverage flags…"
+		class="w-full max-w-xs rounded-md border border-clay-700 bg-clay-900 px-3 py-1.5 text-sm text-parchment-200 placeholder-parchment-600 focus-visible:ring-2 focus-visible:ring-gold-500 focus-visible:outline-none"
+	/>
+</div>
 
 <ListTable
 	{columns}

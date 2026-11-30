@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, fireEvent } from '@testing-library/svelte';
+import { render, screen, fireEvent, waitFor } from '@testing-library/svelte';
 import CoverageReview from './CoverageReview.svelte';
 
 const { auditFlags } = vi.hoisted(() => ({ auditFlags: vi.fn() }));
@@ -75,7 +75,7 @@ describe('CoverageReview', () => {
 		await fireEvent.click(screen.getByRole('button', { name: 'Next' }));
 
 		expect(await screen.findByRole('link', { name: 'second flagged doc' })).toBeTruthy();
-		expect(auditFlags).toHaveBeenLastCalledWith(25, 25, expect.anything());
+		expect(auditFlags).toHaveBeenLastCalledWith(25, 25, '', expect.anything());
 		expect(
 			screen.getByRole('button', { name: 'Prev' }).disabled,
 			'Prev must enable on page 2'
@@ -85,7 +85,20 @@ describe('CoverageReview', () => {
 		await fireEvent.click(screen.getByRole('button', { name: 'Prev' }));
 
 		expect(await screen.findByRole('link', { name: 'first flagged doc' })).toBeTruthy();
-		expect(auditFlags).toHaveBeenLastCalledWith(25, 0, expect.anything());
+		expect(auditFlags).toHaveBeenLastCalledWith(25, 0, '', expect.anything());
 		expect(screen.getByRole('button', { name: 'Prev' }).disabled).toBe(true);
+	});
+
+	it('forwards the filter input to the audit API', async () => {
+		auditFlags.mockResolvedValue({ results: [flag()], total: 1 });
+
+		render(CoverageReview);
+		const input = await screen.findByPlaceholderText('Filter coverage flags…');
+		await fireEvent.input(input, { target: { value: 'missing' } });
+		await fireEvent.blur(input);
+
+		await waitFor(() =>
+			expect(auditFlags).toHaveBeenLastCalledWith(25, 0, 'missing', expect.anything())
+		);
 	});
 });

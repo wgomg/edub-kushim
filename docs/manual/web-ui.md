@@ -177,6 +177,10 @@ The vocabulary workspace with six tabs, deep-linkable by hash (`/tags#provisiona
 | **Coverage** | Open coverage flags from the audit pass — titles link to their documents; apply, dismiss, or register a missing name |
 | **Overlap** (siblings) | Near-containment pairs from the latest measurement; `gray` marks the review band |
 
+The Split rules, Coverage and Overlap tabs each carry a name filter above its table: typing narrows
+the rows to tag names containing the text, case-insensitively, and clearing the field restores the
+full list.
+
 Moderation actions require the editor role; the queue and reports are readable by viewers.
 What the badges mean, what each action does, and how tags move between provisional and promoted
 standing are explained in [tags.md](tags.md); the queue's **Help** button opens the same reference

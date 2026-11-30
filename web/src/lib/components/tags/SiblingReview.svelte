@@ -2,10 +2,11 @@
 	import { api } from '#lib/api.js';
 	import ListTable from '#lib/components/ListTable.svelte';
 	import { createListQuery } from '#lib/list/listQuery.svelte.js';
+	import { QueryDraft } from '#lib/list/queryDraft.svelte.js';
 	import { formatNumber } from '#lib/utils/html.js';
 
-	async function fetchSiblings({ limit, offset, signal }) {
-		const data = await api.tags.siblings(limit, offset, signal);
+	async function fetchSiblings({ limit, offset, query, signal }) {
+		const data = await api.tags.siblings(limit, offset, query.q, signal);
 		if (!data) throw new Error('Failed to load overlap readings');
 		return {
 			items: (data.results ?? []).map((row) => ({ ...row, id: `${row.a} ⊇ ${row.b}` })),
@@ -16,9 +17,11 @@
 
 	const siblings = createListQuery({
 		fetcher: fetchSiblings,
-		defaults: { page: 0, pageSize: 25, sortBy: '', sortOrder: 'desc' },
+		defaults: { q: '', page: 0, pageSize: 25, sortBy: '', sortOrder: 'desc' },
 		keyField: 'id'
 	});
+
+	const draft = new QueryDraft(siblings);
 
 	const columns = [
 		{ key: 'a', label: 'Tag pair', sortable: false },
@@ -60,6 +63,22 @@
 		No measurement run yet. Run the tag measurement sweep to check for overlapping tags.
 	</p>
 {:else}
+	<div class="mb-4 flex flex-wrap items-center gap-3">
+		<label for="overlap-filter" class="sr-only">Filter overlap pairs</label>
+		<input
+			id="overlap-filter"
+			name="overlap-filter"
+			type="text"
+			bind:value={draft.value}
+			oninput={draft.markEdited}
+			onfocus={draft.focus}
+			onblur={draft.blur}
+			autocomplete="off"
+			placeholder="Filter overlap pairs…"
+			class="w-full max-w-xs rounded-md border border-clay-700 bg-clay-900 px-3 py-1.5 text-sm text-parchment-200 placeholder-parchment-600 focus-visible:ring-2 focus-visible:ring-gold-500 focus-visible:outline-none"
+		/>
+	</div>
+
 	<ListTable
 		{columns}
 		{cell}
