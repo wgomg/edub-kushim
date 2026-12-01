@@ -809,21 +809,32 @@ func (q *Queries) ListPromotedTagsForDemotion(ctx context.Context) ([]ListPromot
 }
 
 const listProvisionalTagsOlderThan = `-- name: ListProvisionalTagsOlderThan :many
-SELECT t.id, t.name, t.created_at, t.accepted_at FROM tag t
+SELECT t.id, t.name, t.created_at, t.accepted_at, t.demoted_at FROM tag t
 WHERE t.promoted_at IS NULL
-  AND t.created_at < $1::timestamptz
+  AND t.demoted_reason IS DISTINCT FROM $1::text
+  AND (t.created_at < $2::timestamptz
+       OR t.demoted_at IS NOT NULL)
 ORDER BY t.created_at
 `
+
+type ListProvisionalTagsOlderThanParams struct {
+	OperatorReason string
+	Cutoff         time.Time
+}
 
 type ListProvisionalTagsOlderThanRow struct {
 	ID         int64
 	Name       string
 	CreatedAt  sql.NullTime
 	AcceptedAt sql.NullTime
+	DemotedAt  sql.NullTime
 }
 
-func (q *Queries) ListProvisionalTagsOlderThan(ctx context.Context, cutoff time.Time) ([]ListProvisionalTagsOlderThanRow, error) {
-	rows, err := q.db.QueryContext(ctx, listProvisionalTagsOlderThan, cutoff)
+// Demoted rows skip the age gate: the grace lets newborn candidates accumulate recurrence evidence before
+// the sweep re-checks them, and a demoted value already held standing. Operator demotions stay out of the
+// automatic promotion worklist.
+func (q *Queries) ListProvisionalTagsOlderThan(ctx context.Context, arg ListProvisionalTagsOlderThanParams) ([]ListProvisionalTagsOlderThanRow, error) {
+	rows, err := q.db.QueryContext(ctx, listProvisionalTagsOlderThan, arg.OperatorReason, arg.Cutoff)
 	if err != nil {
 		return nil, err
 	}
@@ -836,6 +847,7 @@ func (q *Queries) ListProvisionalTagsOlderThan(ctx context.Context, cutoff time.
 			&i.Name,
 			&i.CreatedAt,
 			&i.AcceptedAt,
+			&i.DemotedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -1592,12 +1604,19 @@ const provisionalTagProbe = `-- name: ProvisionalTagProbe :one
 SELECT EXISTS (
     SELECT 1 FROM tag t
     WHERE t.promoted_at IS NULL
-      AND t.created_at < $1::timestamptz
+      AND t.demoted_reason IS DISTINCT FROM $1::text
+      AND (t.created_at < $2::timestamptz
+           OR t.demoted_at IS NOT NULL)
 )
 `
 
-func (q *Queries) ProvisionalTagProbe(ctx context.Context, cutoff time.Time) (bool, error) {
-	row := q.db.QueryRowContext(ctx, provisionalTagProbe, cutoff)
+type ProvisionalTagProbeParams struct {
+	OperatorReason string
+	Cutoff         time.Time
+}
+
+func (q *Queries) ProvisionalTagProbe(ctx context.Context, arg ProvisionalTagProbeParams) (bool, error) {
+	row := q.db.QueryRowContext(ctx, provisionalTagProbe, arg.OperatorReason, arg.Cutoff)
 	var exists bool
 	err := row.Scan(&exists)
 	return exists, err

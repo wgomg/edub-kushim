@@ -513,7 +513,8 @@ scan can resume from cache). A failed hold, alias, settled, or mass lookup abort
 twin arm for the run rather than degrading its safety gates.
 
 **Provisional hygiene** — the same run re-checks provisional tags older than
-`provisional_grace_days` (default 30), oldest first. A stored verdict the decision
+`provisional_grace_days` (default 30), oldest first. Demoted rows skip that age gate and follow the
+same floor rule; operator demotions never enter the promotion worklist. A stored verdict the decision
 re-derives as admit plus at least the configured `recurrence_floor` (default 10) live
 documents promotes the name with no judge call; defer
 and reject verdicts stay queued for review, except a defer an operator has accepted, which
@@ -534,7 +535,8 @@ composition-held names, a missing judge, and a failed lookup leave the value pro
 An operator-granted standing is re-judged for evidence but never revoked by the verdict:
 the fresh verdict is recorded, the value stays promoted, and the run reports the kept
 disagreement; only mass decay still applies. A rule-driven demotion is reversible through
-the restore action (§7). Each demotion goes through `Tag.Demote`, which clears
+the restore action (§7) and, when live mass returns to the floor with an admitting verdict,
+through the provisional arm; operator demotions stay. Each demotion goes through `Tag.Demote`, which clears
 `promoted_at`, records the reason, and removes the name from the embedding store.
 
 **Dead-tag hygiene** — the same run sweeps tags with no live document: a tag whose

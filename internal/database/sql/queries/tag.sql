@@ -448,9 +448,14 @@ FROM (
 ) v;
 
 -- name: ListProvisionalTagsOlderThan :many
-SELECT t.id, t.name, t.created_at, t.accepted_at FROM tag t
+-- Demoted rows skip the age gate: the grace lets newborn candidates accumulate recurrence evidence before
+-- the sweep re-checks them, and a demoted value already held standing. Operator demotions stay out of the
+-- automatic promotion worklist.
+SELECT t.id, t.name, t.created_at, t.accepted_at, t.demoted_at FROM tag t
 WHERE t.promoted_at IS NULL
-  AND t.created_at < @cutoff::timestamptz
+  AND t.demoted_reason IS DISTINCT FROM @operator_reason::text
+  AND (t.created_at < @cutoff::timestamptz
+       OR t.demoted_at IS NOT NULL)
 ORDER BY t.created_at;
 
 -- name: ListTagsByOrigin :many
@@ -579,7 +584,9 @@ SELECT EXISTS (
 SELECT EXISTS (
     SELECT 1 FROM tag t
     WHERE t.promoted_at IS NULL
-      AND t.created_at < @cutoff::timestamptz
+      AND t.demoted_reason IS DISTINCT FROM @operator_reason::text
+      AND (t.created_at < @cutoff::timestamptz
+           OR t.demoted_at IS NOT NULL)
 );
 
 -- name: PromotedTagMassDecayProbe :one

@@ -201,7 +201,8 @@ The classification pipeline. `workers` (default `1`) runs enrich tasks concurren
   days a decided non-value must stand before the sweep removes it), `reask_defer_days`
   (`7` — days a cached split-gate abstention must stand before the re-ask pass judges it
   again; high-volume stores lower it), `recurrence_floor` (`10` — live documents a tag
-  needs to be promoted, and below which a promoted tag is demoted), `demotion_grace_days`
+  needs to be promoted, below which a promoted tag is demoted, and which a demoted value
+  needs to regain standing), `demotion_grace_days`
   (`0` — days since creation before the mass-decay demotion may hit a tag; `0` disables
   the protection).
 - `tag_measure` — `keep_runs` (`10` measurement runs retained after every run's prune; `0`

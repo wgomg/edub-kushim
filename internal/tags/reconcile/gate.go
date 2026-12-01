@@ -111,7 +111,10 @@ func (r *Reconciler) hasDueWork(ctx context.Context, cfg *config.Config) (bool, 
 		return true, nil
 	}
 
-	provisional, err := q.ProvisionalTagProbe(ctx, time.Now().Add(-graceWindow(cfg.Enricher.TagReconcile.ProvisionalGraceDays)))
+	provisional, err := q.ProvisionalTagProbe(ctx, database.ProvisionalTagProbeParams{
+		OperatorReason: tags.DemotionOperator,
+		Cutoff:         time.Now().Add(-graceWindow(cfg.Enricher.TagReconcile.ProvisionalGraceDays)),
+	})
 	if err != nil {
 		return false, fmt.Errorf("probe provisional tags: %w", err)
 	}

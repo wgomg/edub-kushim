@@ -946,6 +946,322 @@ func TestSweepProvisionalTags_Acceptance(t *testing.T) {
 	assertPromoted("unaccepted at the floor", unaccepted, false)
 }
 
+// TestSweepProvisionalTags_RepromotesDemotedAtFloor pins the re-promotion contract: a demoted value whose
+// live mass returns to the floor re-promotes through its stored admit verdict no matter how young the row
+// is, the demotion stamps clear, and the report counts it as a re-promotion; below the floor the demotion
+// stands.
+func TestSweepProvisionalTags_RepromotesDemotedAtFloor(t *testing.T) {
+	if os.Getenv("TEST_DATABASE_URL") == "" {
+		t.Skip("TEST_DATABASE_URL not set")
+	}
+
+	ctx := context.Background()
+	client := database.NewTestClient(t)
+	database.ResetTestDatabase(client.DB())
+	t.Cleanup(func() { client.DB().Close() })
+	logger := testutil.NewTestLogger()
+
+	const admitCriteria = `{"subject_matter":true,"dimension":true,"person_class":"not_person","atomic":true,"not_form_genre":true}`
+	seed := func(t *testing.T, name string, docs int) int64 {
+		t.Helper()
+		id := database.MustCreateTag(t, client.Queries, name)
+		if _, err := client.DB().ExecContext(ctx, `UPDATE tag SET created_at = now() - interval '1 day',
+			demoted_at = now(), demoted_reason = 'mass_decay' WHERE id = $1`, id); err != nil {
+			t.Fatalf("stamp the demotion: %v", err)
+		}
+		verdictDoc := database.CreateUniqueDocument(t, client.Queries, name)
+		database.MustAddDocumentTag(t, client.Queries, verdictDoc, id)
+		for i := 1; i < docs; i++ {
+			database.MustAddDocumentTag(t, client.Queries,
+				database.CreateUniqueDocument(t, client.Queries, fmt.Sprintf("%s doc %d", name, i)), id)
+		}
+		database.MustInsertTagQualityEvent(t, client.Queries, verdictDoc, name, admitCriteria,
+			"admit", analyzer.TagQualityVersion)
+		return id
+	}
+
+	atFloor := seed(t, "repromote demote at floor", 10)
+	belowFloor := seed(t, "repromote demote below floor", 1)
+
+	cfg := &config.Config{
+		Enricher: config.EnricherConfig{
+			TagReconcile: config.TagReconcileConfig{ProvisionalGraceDays: 30, RecurrenceFloor: 10},
+		},
+	}
+	r := &Reconciler{
+		client: client,
+		tag:    curation.NewTag(client, logger, testutil.NewMockEmbedder()),
+		logger: logger,
+	}
+	report := &Report{}
+	r.sweepProvisionalTags(ctx, cfg, report)
+
+	testutil.AssertEqual(t, report.Provisional.Worklist, 2, "both demoted rows skip the age gate")
+	testutil.AssertEqual(t, report.Provisional.Promoted, 1, "only the row at the floor re-promotes")
+	testutil.AssertEqual(t, report.Provisional.Repromoted, 1, "the promotion is counted as a re-promotion")
+	testutil.AssertEqual(t, report.Provisional.Rejudged, 0, "the stored admit verdict decides without a judge")
+
+	var promoted, demoted bool
+	var reason, standing string
+	testutil.AssertNoError(t,
+		client.DB().QueryRowContext(ctx,
+			`SELECT promoted_at IS NOT NULL, demoted_at IS NOT NULL, coalesce(demoted_reason, ''), standing_source
+			 FROM tag WHERE id = $1`, atFloor).Scan(&promoted, &demoted, &reason, &standing),
+		"read the at-floor row")
+	if !promoted || demoted || reason != "" {
+		t.Errorf("the floor-recovered value re-promotes with its stamps cleared: promoted=%t demoted=%t reason=%q",
+			promoted, demoted, reason)
+	}
+	testutil.AssertEqual(t, standing, tags.StandingAuto, "an automatic re-promotion stays re-judgeable")
+
+	testutil.AssertNoError(t,
+		client.DB().QueryRowContext(ctx,
+			`SELECT promoted_at IS NOT NULL, demoted_at IS NOT NULL, coalesce(demoted_reason, '')
+			 FROM tag WHERE id = $1`, belowFloor).Scan(&promoted, &demoted, &reason),
+		"read the below-floor row")
+	if promoted || !demoted || reason != tags.DemotionMassDecay {
+		t.Errorf("the sub-floor demotion stands: promoted=%t demoted=%t reason=%q", promoted, demoted, reason)
+	}
+}
+
+// TestSweepProvisionalTags_OperatorDemotionNeverRepromotes pins the operator-precedence rule on the
+// re-promotion path: a demotion an editor granted is never undone by the sweep, whatever the row's age,
+// verdict, or mass.
+func TestSweepProvisionalTags_OperatorDemotionNeverRepromotes(t *testing.T) {
+	if os.Getenv("TEST_DATABASE_URL") == "" {
+		t.Skip("TEST_DATABASE_URL not set")
+	}
+
+	ctx := context.Background()
+	client := database.NewTestClient(t)
+	database.ResetTestDatabase(client.DB())
+	t.Cleanup(func() { client.DB().Close() })
+	logger := testutil.NewTestLogger()
+
+	const admitCriteria = `{"subject_matter":true,"dimension":true,"person_class":"not_person","atomic":true,"not_form_genre":true}`
+	seed := func(t *testing.T, name, age string) int64 {
+		t.Helper()
+		id := database.MustCreateTag(t, client.Queries, name)
+		if _, err := client.DB().ExecContext(ctx,
+			fmt.Sprintf(`UPDATE tag SET created_at = now() - interval '%s',
+				demoted_at = now(), demoted_reason = 'operator' WHERE id = $1`, age), id); err != nil {
+			t.Fatalf("stamp the demotion: %v", err)
+		}
+		verdictDoc := database.CreateUniqueDocument(t, client.Queries, name)
+		database.MustAddDocumentTag(t, client.Queries, verdictDoc, id)
+		for i := 1; i < 10; i++ {
+			database.MustAddDocumentTag(t, client.Queries,
+				database.CreateUniqueDocument(t, client.Queries, fmt.Sprintf("%s doc %d", name, i)), id)
+		}
+		database.MustInsertTagQualityEvent(t, client.Queries, verdictDoc, name, admitCriteria,
+			"admit", analyzer.TagQualityVersion)
+		return id
+	}
+
+	young := seed(t, "operator demote young", "1 day")
+	old := seed(t, "operator demote old", "90 days")
+
+	cfg := &config.Config{
+		Enricher: config.EnricherConfig{
+			TagReconcile: config.TagReconcileConfig{ProvisionalGraceDays: 30, RecurrenceFloor: 10},
+		},
+	}
+	r := &Reconciler{
+		client: client,
+		tag:    curation.NewTag(client, logger, testutil.NewMockEmbedder()),
+		logger: logger,
+	}
+	report := &Report{}
+	r.sweepProvisionalTags(ctx, cfg, report)
+
+	testutil.AssertEqual(t, report.Provisional.Worklist, 0, "operator demotions never reach the worklist")
+	testutil.AssertEqual(t, report.Provisional.Promoted, 0, "the editor's demotion is not undone")
+	testutil.AssertEqual(t, report.Provisional.Repromoted, 0, "no re-promotion is counted")
+
+	for _, id := range []int64{young, old} {
+		var promoted, demoted bool
+		var reason string
+		testutil.AssertNoError(t,
+			client.DB().QueryRowContext(ctx,
+				`SELECT promoted_at IS NOT NULL, demoted_at IS NOT NULL, coalesce(demoted_reason, '')
+				 FROM tag WHERE id = $1`, id).Scan(&promoted, &demoted, &reason),
+			"read the operator-demoted row")
+		if promoted || !demoted || reason != tags.DemotionOperator {
+			t.Errorf("the operator demotion stands untouched: promoted=%t demoted=%t reason=%q",
+				promoted, demoted, reason)
+		}
+	}
+}
+
+// TestSweepProvisionalTags_AcceptedDemotionRepromotes pins the accepted path: an acceptance survives a
+// demotion, and once the mass returns to the floor the deferred value promotes with the operator standing
+// its waiver grants, without waiting out the newborn grace.
+func TestSweepProvisionalTags_AcceptedDemotionRepromotes(t *testing.T) {
+	if os.Getenv("TEST_DATABASE_URL") == "" {
+		t.Skip("TEST_DATABASE_URL not set")
+	}
+
+	ctx := context.Background()
+	client := database.NewTestClient(t)
+	database.ResetTestDatabase(client.DB())
+	t.Cleanup(func() { client.DB().Close() })
+	logger := testutil.NewTestLogger()
+
+	const deferCriteria = `{"subject_matter":true,"dimension":true,"person_class":"not_person","atomic":true,"not_form_genre":false}`
+	id := database.MustCreateTag(t, client.Queries, "accepted demote re-promote")
+	if _, err := client.DB().ExecContext(ctx, `UPDATE tag SET created_at = now() - interval '1 day',
+		demoted_at = now(), demoted_reason = 'mass_decay', accepted_at = now() WHERE id = $1`, id); err != nil {
+		t.Fatalf("stamp the demotion and acceptance: %v", err)
+	}
+	verdictDoc := database.CreateUniqueDocument(t, client.Queries, "accepted demote re-promote")
+	database.MustAddDocumentTag(t, client.Queries, verdictDoc, id)
+	for i := 1; i < 10; i++ {
+		database.MustAddDocumentTag(t, client.Queries,
+			database.CreateUniqueDocument(t, client.Queries, fmt.Sprintf("accepted demote doc %d", i)), id)
+	}
+	database.MustInsertTagQualityEvent(t, client.Queries, verdictDoc, "accepted demote re-promote",
+		deferCriteria, "defer", analyzer.TagQualityVersion)
+
+	cfg := &config.Config{
+		Enricher: config.EnricherConfig{
+			TagReconcile: config.TagReconcileConfig{ProvisionalGraceDays: 30, RecurrenceFloor: 10},
+		},
+	}
+	r := &Reconciler{
+		client: client,
+		tag:    curation.NewTag(client, logger, testutil.NewMockEmbedder()),
+		logger: logger,
+	}
+	report := &Report{}
+	r.sweepProvisionalTags(ctx, cfg, report)
+
+	testutil.AssertEqual(t, report.Provisional.Worklist, 1, "the demoted row skips the age gate")
+	testutil.AssertEqual(t, report.Provisional.Promoted, 1, "the acceptance waives the deferral at the floor")
+	testutil.AssertEqual(t, report.Provisional.Repromoted, 1, "the promotion is counted as a re-promotion")
+	testutil.AssertEqual(t, report.Provisional.Rejudged, 0, "the stored defer decides without a judge")
+
+	var promoted, demoted bool
+	var standing string
+	testutil.AssertNoError(t,
+		client.DB().QueryRowContext(ctx,
+			`SELECT promoted_at IS NOT NULL, demoted_at IS NOT NULL, standing_source
+			 FROM tag WHERE id = $1`, id).Scan(&promoted, &demoted, &standing),
+		"read the row")
+	if !promoted || demoted {
+		t.Error("the accepted value re-promotes with its stamps cleared")
+	}
+	testutil.AssertEqual(t, standing, tags.StandingOperator, "the acceptance grants operator standing")
+}
+
+// TestSweepProvisionalTags_DemotedDeferStaysForReview pins the deferred path's boundary: the recurrence
+// floor alone never re-promotes a demoted deferral — that re-examination belongs to a later change.
+func TestSweepProvisionalTags_DemotedDeferStaysForReview(t *testing.T) {
+	if os.Getenv("TEST_DATABASE_URL") == "" {
+		t.Skip("TEST_DATABASE_URL not set")
+	}
+
+	ctx := context.Background()
+	client := database.NewTestClient(t)
+	database.ResetTestDatabase(client.DB())
+	t.Cleanup(func() { client.DB().Close() })
+	logger := testutil.NewTestLogger()
+
+	const deferCriteria = `{"subject_matter":true,"dimension":true,"person_class":"not_person","atomic":true,"not_form_genre":false}`
+	id := database.MustCreateTag(t, client.Queries, "demoted defer re-promote")
+	if _, err := client.DB().ExecContext(ctx, `UPDATE tag SET created_at = now() - interval '1 day',
+		demoted_at = now(), demoted_reason = 'mass_decay' WHERE id = $1`, id); err != nil {
+		t.Fatalf("stamp the demotion: %v", err)
+	}
+	verdictDoc := database.CreateUniqueDocument(t, client.Queries, "demoted defer re-promote")
+	database.MustAddDocumentTag(t, client.Queries, verdictDoc, id)
+	for i := 1; i < 10; i++ {
+		database.MustAddDocumentTag(t, client.Queries,
+			database.CreateUniqueDocument(t, client.Queries, fmt.Sprintf("demoted defer doc %d", i)), id)
+	}
+	database.MustInsertTagQualityEvent(t, client.Queries, verdictDoc, "demoted defer re-promote",
+		deferCriteria, "defer", analyzer.TagQualityVersion)
+
+	cfg := &config.Config{
+		Enricher: config.EnricherConfig{
+			TagReconcile: config.TagReconcileConfig{ProvisionalGraceDays: 30, RecurrenceFloor: 10},
+		},
+	}
+	r := &Reconciler{
+		client: client,
+		tag:    curation.NewTag(client, logger, testutil.NewMockEmbedder()),
+		logger: logger,
+	}
+	report := &Report{}
+	r.sweepProvisionalTags(ctx, cfg, report)
+
+	testutil.AssertEqual(t, report.Provisional.Worklist, 1, "the demoted row skips the age gate")
+	testutil.AssertEqual(t, report.Provisional.Promoted, 0, "the floor alone never promotes a deferral")
+	testutil.AssertEqual(t, report.Provisional.Repromoted, 0, "no re-promotion is counted")
+	testutil.AssertEqual(t, report.Provisional.Rejudged, 0, "a stored verdict is never re-judged")
+
+	var promoted, demoted bool
+	var reason string
+	testutil.AssertNoError(t,
+		client.DB().QueryRowContext(ctx,
+			`SELECT promoted_at IS NOT NULL, demoted_at IS NOT NULL, coalesce(demoted_reason, '')
+			 FROM tag WHERE id = $1`, id).Scan(&promoted, &demoted, &reason),
+		"read the row")
+	if promoted || !demoted || reason != tags.DemotionMassDecay {
+		t.Errorf("the demotion stands for review: promoted=%t demoted=%t reason=%q", promoted, demoted, reason)
+	}
+}
+
+// TestSweepProvisionalTags_VerdictlessDemotionRepromotesThroughRejudge pins the judge path: a demoted row
+// with no verdict is re-judged like any provisional candidate, and a fresh admit at the floor re-promotes
+// it under the re-promotion audit reason.
+func TestSweepProvisionalTags_VerdictlessDemotionRepromotesThroughRejudge(t *testing.T) {
+	if os.Getenv("TEST_DATABASE_URL") == "" {
+		t.Skip("TEST_DATABASE_URL not set")
+	}
+
+	ctx := context.Background()
+	client := database.NewTestClient(t)
+	database.ResetTestDatabase(client.DB())
+	t.Cleanup(func() { client.DB().Close() })
+
+	id := database.MustCreateTag(t, client.Queries, "verdictless demote re-promote")
+	if _, err := client.DB().ExecContext(ctx, `UPDATE tag SET created_at = now() - interval '1 day',
+		demoted_at = now(), demoted_reason = 'mass_decay' WHERE id = $1`, id); err != nil {
+		t.Fatalf("stamp the demotion: %v", err)
+	}
+	for i := range 10 {
+		database.MustAddDocumentTag(t, client.Queries,
+			database.CreateUniqueDocument(t, client.Queries, fmt.Sprintf("verdictless demote doc %d", i)), id)
+	}
+
+	judge := &fakeQualityJudge{quality: []analyzer.TagQualityResult{{
+		Index: 0, SubjectMatter: true, Dimension: true, PersonClass: types.PersonClassNotPerson,
+		Atomic: true, NotFormGenre: true,
+	}}}
+	r := newQualityJudgeReconciler(t, client, judge)
+	cfg := &config.Config{Enricher: config.EnricherConfig{
+		TagQuality:   config.TagQualityConfig{Enabled: true},
+		TagReconcile: config.TagReconcileConfig{ProvisionalGraceDays: 30, RecurrenceFloor: 10, MaxRejudge: 10},
+	}}
+	report := &Report{}
+	r.sweepProvisionalTags(ctx, cfg, report)
+
+	testutil.AssertEqual(t, report.Provisional.Worklist, 1, "the demoted row skips the age gate")
+	testutil.AssertEqual(t, report.Provisional.Rejudged, 1, "the missing verdict is judged fresh")
+	testutil.AssertEqual(t, report.Provisional.Promoted, 1, "the fresh admit re-promotes at the floor")
+	testutil.AssertEqual(t, report.Provisional.Repromoted, 1, "the promotion is counted as a re-promotion")
+
+	var promoted, demoted bool
+	testutil.AssertNoError(t,
+		client.DB().QueryRowContext(ctx,
+			"SELECT promoted_at IS NOT NULL, demoted_at IS NOT NULL FROM tag WHERE id = $1", id).
+			Scan(&promoted, &demoted),
+		"read the row")
+	if !promoted || demoted {
+		t.Error("the judged value re-promotes with its stamps cleared")
+	}
+}
+
 func TestBuildCompoundWorklist_DecidedDropQueuesDemotion(t *testing.T) {
 	if os.Getenv("TEST_DATABASE_URL") == "" {
 		t.Skip("TEST_DATABASE_URL not set")

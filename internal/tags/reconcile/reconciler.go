@@ -152,13 +152,14 @@ type MeasurementRun struct {
 	Absent     bool      `json:"absent,omitempty"`
 }
 
-// ProvisionalCounts tallies what the run did with provisional tags:
-// worklist hits, zero-assignment outcomes, promotions, rejudgements,
-// deferrals, notified acceptance disagreements, judge misses, skips and failures.
+// ProvisionalCounts tallies what the run did with provisional tags: worklist hits, zero-assignment outcomes,
+// promotions, the promotions that cleared a demotion stamp, rejudgements, deferrals, notified acceptance
+// disagreements, judge misses, skips and failures.
 type ProvisionalCounts struct {
 	Worklist   int `json:"worklist"`
 	ZeroAssign int `json:"zero_assignment"`
 	Promoted   int `json:"promoted"`
+	Repromoted int `json:"repromoted"`
 	Rejudged   int `json:"rejudged"`
 	Deferred   int `json:"deferred"`
 	Notified   int `json:"notified"`

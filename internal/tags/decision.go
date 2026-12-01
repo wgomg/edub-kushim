@@ -242,36 +242,43 @@ func DecideComposition(f CompositionFeatures) CompositionDecision {
 
 // DecisionRuleSetVersion pins the admission, promotion, and demotion rules; the promote and demote log
 // lines carry it so rule changes are traceable. Nothing stores it: every rule is pure and re-runs over
-// stored criteria. v2 adds not_form_genre to the feature set the pinned rules read, and v3 rides the
-// criteria-v3 generation — the feature set and the pinned combination rules are unchanged, and the bump
-// keeps the promote log's stamp rule_set=decision-%s traceable to the judging generation. v4 rides the
-// criteria-v4 generation the same way. v5 rides the parts-v3/quality-v5 generation, the parts pass owning
-// the dimension question and the language guard, the feature set and the pinned combination rules stay
-// unchanged. v6 rides the quality-v6 generation: the not_person_place_work feature becomes not_person,
-// the place and work components leaving the rubric, the combination rules unchanged. v7 adds the demotion
-// rules to the set: a decayed live mass below the configured recurrence floor, a decided no-dimension drop,
-// and a fresh reject or defer under the current versions revoke influence, the admission rules unchanged.
-// v8 adds the retention rules to the set: a current-version decided drop or reject standing past the
-// retention window removes the stored row, the admission and demotion rules unchanged. v9 structures
-// the admission rules: a candidate judged neither subject matter nor a dimension rejects with its own
-// no_dimension reason, and a rejection requires at least one judge-owned failing signal — a failure set of
-// deterministic signals alone defers as deterministic_only — the demotion and retention rules unchanged.
-// v10 adds the operator acceptance: a review deferral waived by an editor admits the value to the ordinary
-// promotion paths, the admission, demotion and retention rules unchanged. v11 releases the reconstructible
-// named-unit composition keep from the promotion hold: the compound is a final keep that promotes at the
-// recurrence floor and demotes on mass decay like any provisional candidate, the admission, demotion and
-// retention rules unchanged. v12 supersedes D53's facet-veto rejection for the person question: the
-// not_person boolean leaves the feature set for the five-class person_class answer, a documented individual
-// rejects as person_facet independent of subject_matter, the non-real and undecided classes (and an absent
-// class) defer as person_review before the corroborated ladder, and only a tag naming no person continues
-// to it — the demotion and retention rules unchanged. v13 adds the operator-precedence rules: a sweep
-// records fresh verdicts as evidence and notifies, but never revokes a promotion an operator granted
-// (standing_source 'operator') and never re-opens an acceptance; retention never removes an accepted row;
-// and an operator separation is terminal for its (candidate, anchor) pair across rule-set versions.
-// v14 adds the composition-owned dimension: a compound the composition gate decided to keep whole owns the
-// dimension question, so its parts-pass whole-phrase verdict is neither a counted signal nor merged into
-// the judge's abstention; every other candidate keeps the v13 ladder.
-const DecisionRuleSetVersion = "v14"
+// stored criteria. The history names only what each version changed; every rule an entry does not name
+// stands as its predecessor left it.
+//
+//   - v2 adds not_form_genre to the feature set the pinned rules read.
+//   - v3–v5 ride the criteria-v3, criteria-v4 and parts-v3/quality-v5 generations with the pinned rules
+//     unchanged; v5 leaves the dimension question and the language guard with the parts pass. Each bump
+//     keeps the promote log's stamp rule_set=decision-%s traceable to the judging generation.
+//   - v6 renames the not_person_place_work feature to not_person, the place and work components leaving
+//     the rubric; the combination rules are unchanged.
+//   - v7 adds the demotion rules: a decayed live mass below the recurrence floor, a decided no-dimension
+//     drop, and a fresh reject or defer under the current versions revoke influence.
+//   - v8 adds the retention rules: a current-version decided drop or reject standing past the retention
+//     window removes the stored row.
+//   - v9 structures admission: a candidate judged neither subject matter nor a dimension rejects with its
+//     own no_dimension reason, and a rejection requires at least one judge-owned failing signal — a
+//     failure set of deterministic signals alone defers as deterministic_only.
+//   - v10 adds the operator acceptance: a review deferral waived by an editor admits the value to the
+//     ordinary promotion paths.
+//   - v11 releases the reconstructible named-unit composition keep from the promotion hold: the compound
+//     promotes at the recurrence floor and demotes on mass decay like any provisional candidate.
+//   - v12 supersedes D53's facet-veto rejection for the person question: the not_person boolean leaves
+//     the feature set for the five-class person_class answer, a documented individual rejects as
+//     person_facet independent of subject_matter, the non-real and undecided classes (and an absent
+//     class) defer as person_review before the corroborated ladder, and only a tag naming no person
+//     continues to it.
+//   - v13 adds the operator-precedence rules: a sweep records fresh verdicts as evidence and notifies but
+//     never revokes a promotion an operator granted (standing_source 'operator') and never re-opens an
+//     acceptance; retention never removes an accepted row; an operator separation is terminal for its
+//     (candidate, anchor) pair across rule-set versions.
+//   - v14 adds the composition-owned dimension: a compound the composition gate decided to keep whole
+//     owns the dimension question, so its parts-pass whole-phrase verdict is neither a counted signal nor
+//     merged into the judge's abstention.
+//   - v15 re-opens automatic promotion for floor-recovered demotions: the provisional sweep lists demoted
+//     values at any age, an accepted defer promotes through the waiver, an admit verdict promotes at the
+//     floor, a verdict-less row is re-judged before promoting, and operator demotions leave the automatic
+//     promotion worklist.
+const DecisionRuleSetVersion = "v15"
 
 // DecidePromotion reports whether an admitted candidate at or above the configured floor promotes.
 func DecidePromotion(outcome AdmissionOutcome, liveMass int64, floor int64) bool {
@@ -307,6 +314,7 @@ const (
 	PromoteReasonHumanApprove    = "human-approve"
 	PromoteReasonSweep           = "sweep"
 	PromoteReasonSweepAccepted   = "sweep-accepted"
+	PromoteReasonSweepRepromote  = "sweep-repromote"
 	PromoteReasonRejudge         = "rejudge"
 	PromoteReasonRejudgeAccepted = "rejudge-accepted"
 )

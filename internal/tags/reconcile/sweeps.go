@@ -239,6 +239,20 @@ type provisionalEntry struct {
 	name       string
 	docs       int64
 	acceptedAt time.Time
+	demoted    bool
+}
+
+// sweepPromoteReason maps a provisional row's demotion state and its decision reason to the audit reason
+// the promotion records. An operator acceptance outranks the re-promotion path, so an accepted row keeps
+// the operator standing its waiver grants.
+func sweepPromoteReason(demoted bool, decisionReason string) string {
+	if decisionReason == tags.ReasonOperatorAccept {
+		return tags.PromoteReasonSweepAccepted
+	}
+	if demoted {
+		return tags.PromoteReasonSweepRepromote
+	}
+	return tags.PromoteReasonSweep
 }
 
 // notifyKept records one operator decision the current criteria disagree with: the caller's tally and one
@@ -268,7 +282,10 @@ func (r *Reconciler) sweepProvisionalTags(ctx context.Context, cfg *config.Confi
 	floor := int64(cfg.Enricher.TagReconcile.RecurrenceFloor)
 	cutoff := time.Now().Add(-time.Duration(graceDays) * 24 * time.Hour)
 
-	worklist, err := r.client.ListProvisionalTagsOlderThan(ctx, cutoff)
+	worklist, err := r.client.ListProvisionalTagsOlderThan(ctx, database.ListProvisionalTagsOlderThanParams{
+		OperatorReason: tags.DemotionOperator,
+		Cutoff:         cutoff,
+	})
 	if err != nil {
 		r.logger.Error("", "tag reconcile: list provisional tags: %v", err)
 		return
@@ -343,7 +360,10 @@ func (r *Reconciler) sweepProvisionalTags(ctx context.Context, cfg *config.Confi
 
 		row, ok := verdicts[t.Name]
 		if !ok {
-			rejudge = append(rejudge, &provisionalEntry{id: t.ID, name: t.Name, docs: docs, acceptedAt: t.AcceptedAt.Time})
+			rejudge = append(rejudge, &provisionalEntry{
+				id: t.ID, name: t.Name, docs: docs,
+				acceptedAt: t.AcceptedAt.Time, demoted: t.DemotedAt.Valid,
+			})
 			continue
 		}
 		decision := admission.DecisionFromStored(row.Criteria, row.Pass, tags.AdmissionFeatures{})
@@ -359,20 +379,27 @@ func (r *Reconciler) sweepProvisionalTags(ctx context.Context, cfg *config.Confi
 
 		if report.ReportOnly {
 			report.Provisional.Promoted++
-			r.logger.Info("", "tag reconcile (report-only): would promote %q (docs=%d model=%s rule_set=decision-%s floor=%d)",
-				t.Name, docs, verdictModelLabel(row.VerdictModel), tags.DecisionRuleSetVersion, floor)
+			verb := "promote"
+			if t.DemotedAt.Valid {
+				report.Provisional.Repromoted++
+				verb = "re-promote"
+			}
+			r.logger.Info("", "tag reconcile (report-only): would %s %q (docs=%d model=%s rule_set=decision-%s floor=%d)",
+				verb, t.Name, docs, verdictModelLabel(row.VerdictModel), tags.DecisionRuleSetVersion, floor)
 			continue
 		}
-		promoteReason := tags.PromoteReasonSweep
-		if decision.Reason == tags.ReasonOperatorAccept {
-			promoteReason = tags.PromoteReasonSweepAccepted
-		}
+		promoteReason := sweepPromoteReason(t.DemotedAt.Valid, decision.Reason)
 		if _, status, err := r.tag.Promote(ctx, t.ID, promoteReason); err != nil {
 			r.logger.Error("", "tag reconcile: promote provisional tag %q: %v", t.Name, err)
 		} else if status == types.PromotePromoted {
 			report.Provisional.Promoted++
-			r.logger.Info("", "tag reconcile: promoted %q (docs=%d model=%s rule_set=decision-%s floor=%d)",
-				t.Name, docs, verdictModelLabel(row.VerdictModel), tags.DecisionRuleSetVersion, floor)
+			verb := "promoted"
+			if t.DemotedAt.Valid {
+				report.Provisional.Repromoted++
+				verb = "re-promoted"
+			}
+			r.logger.Info("", "tag reconcile: %s %q (docs=%d model=%s rule_set=decision-%s floor=%d)",
+				verb, t.Name, docs, verdictModelLabel(row.VerdictModel), tags.DecisionRuleSetVersion, floor)
 		}
 	}
 
@@ -518,16 +545,18 @@ func (r *Reconciler) rejudgeProvisionalTags(ctx context.Context, cfg *config.Con
 			}
 			continue
 		}
-		promoteReason := tags.PromoteReasonSweep
-		if decision.Reason == tags.ReasonOperatorAccept {
-			promoteReason = tags.PromoteReasonSweepAccepted
-		}
+		promoteReason := sweepPromoteReason(e.demoted, decision.Reason)
 		if _, status, err := r.tag.Promote(ctx, e.id, promoteReason); err != nil {
 			r.logger.Error("", "tag reconcile: promote provisional tag %q: %v", e.name, err)
 		} else if status == types.PromotePromoted {
 			report.Provisional.Promoted++
-			r.logger.Info("", "tag reconcile: promoted %q (docs=%d model=%s rule_set=decision-%s floor=%d)",
-				e.name, e.docs, finalModel, tags.DecisionRuleSetVersion, floor)
+			verb := "promoted"
+			if e.demoted {
+				report.Provisional.Repromoted++
+				verb = "re-promoted"
+			}
+			r.logger.Info("", "tag reconcile: %s %q (docs=%d model=%s rule_set=decision-%s floor=%d)",
+				verb, e.name, e.docs, finalModel, tags.DecisionRuleSetVersion, floor)
 		}
 	}
 }

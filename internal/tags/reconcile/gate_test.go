@@ -285,3 +285,49 @@ func TestPromotedTagMassDecayProbe_AgeAndFloor(t *testing.T) {
 		t.Error("mass at or above the floor must never count, whatever the cutoff")
 	}
 }
+
+// TestProvisionalTagProbe_DemotedRowsMirrorTheWorklist pins the probe against the widened worklist: a
+// demoted non-operator row is due work at any age, a young never-demoted provisional row is not, and
+// operator demotions are invisible to the automatic promotion gate.
+func TestProvisionalTagProbe_DemotedRowsMirrorTheWorklist(t *testing.T) {
+	if os.Getenv("TEST_DATABASE_URL") == "" {
+		t.Skip("TEST_DATABASE_URL not set")
+	}
+
+	client := database.NewTestClient(t)
+	quietGateStore(t, client)
+	ctx := context.Background()
+
+	probe := func(t *testing.T) bool {
+		t.Helper()
+		got, err := client.Queries.ProvisionalTagProbe(ctx, database.ProvisionalTagProbeParams{
+			OperatorReason: tags.DemotionOperator,
+			Cutoff:         time.Now().Add(-30 * 24 * time.Hour),
+		})
+		if err != nil {
+			t.Fatalf("probe the provisional worklist: %v", err)
+		}
+		return got
+	}
+
+	id := database.MustCreateTag(t, client.Queries, "probe demoted row")
+	if probe(t) {
+		t.Error("a young never-demoted provisional row is not due work")
+	}
+
+	if _, err := client.DB().ExecContext(ctx,
+		"UPDATE tag SET demoted_at = now(), demoted_reason = 'mass_decay' WHERE id = $1", id); err != nil {
+		t.Fatalf("stamp the demotion: %v", err)
+	}
+	if !probe(t) {
+		t.Error("a demoted row is due work whatever its age")
+	}
+
+	if _, err := client.DB().ExecContext(ctx,
+		"UPDATE tag SET demoted_reason = 'operator' WHERE id = $1", id); err != nil {
+		t.Fatalf("re-stamp the demotion: %v", err)
+	}
+	if probe(t) {
+		t.Error("an operator demotion never counts as automatic promotion work")
+	}
+}
