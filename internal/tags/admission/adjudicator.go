@@ -18,6 +18,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"strings"
 
 	"github.com/wgomg/edub-kushim/internal/config"
@@ -114,8 +115,10 @@ type CompoundVerdict struct {
 // under the current criteria version decides it; an undecided or degraded candidate is re-judged when an
 // adjudicator is configured and skipped otherwise. An operator split rule replaces the name with its
 // recorded parts before classification and writes no composition row, with alias canonicalization left to
-// the identity plan. Without an adjudicator the conjunction fallback splits explicit coordination and keeps
-// the rest under judge_unavailable.
+// the identity plan; the same substitution applies to every name the gate derives afterwards — judged split
+// components, alongside parts and the composition rows' parts, which record the final applied names.
+// Without an adjudicator the conjunction fallback splits explicit coordination and keeps the rest under
+// judge_unavailable.
 //
 // storeKeys is the store's names plus alias keys; promotedNames the promoted Key→name view the fold
 // resolution and reconstructibility signal read; docId the emitting document stamped on fresh verdict rows
@@ -124,20 +127,14 @@ type CompoundVerdict struct {
 func (a *Adjudicator) DecomposeTags(ctx context.Context, names []string, storeKeys map[string]struct{}, promotedNames map[string]string, filter *analyzer.TagFilter, docId int64, reqID string) ([]string, []tags.CompositionRow, map[string][]string, error) {
 	// a recorded operator split is an application, not a judgment: it replaces the name before classification
 	// and reaches neither the store-existing skip nor the judges; the application writes no composition row
+	// the expansion runs to a fixpoint so a rule whose parts are themselves ruled resolves fully
+	expander := a.newRuleExpansion()
 	if len(names) > 0 {
-		rules, err := tags.OperatorSplitsForNames(ctx, a.queries, names)
+		expanded, err := expander.expand(ctx, names, reqID)
 		if err != nil {
 			return nil, nil, nil, err
 		}
-		if len(rules) > 0 {
-			for _, name := range names {
-				if parts, ruled := rules[tags.StoredName(name)]; ruled {
-					a.logger.Info(reqID, "tag split[%s]: apply operator rule %q → %q",
-						analyzer.TagSplitVersion, name, parts)
-				}
-			}
-			names = expandOperatorRules(names, rules)
-		}
+		names = expanded
 	}
 
 	var candidates []string
@@ -203,6 +200,10 @@ func (a *Adjudicator) DecomposeTags(ctx context.Context, names []string, storeKe
 		if err != nil {
 			return nil, nil, nil, err
 		}
+		expanded, err = expander.expandDerived(ctx, expanded, alongsideByCompound, rows, reqID)
+		if err != nil {
+			return nil, nil, nil, err
+		}
 		return withAlongside(expanded, alongsideByCompound), rows, alongsideByCompound, nil
 	}
 
@@ -224,7 +225,11 @@ func (a *Adjudicator) DecomposeTags(ctx context.Context, names []string, storeKe
 			}
 		}
 	}
-	return withAlongside(expandCandidates(names, components, dropped), alongsideByCompound), rows, alongsideByCompound, nil
+	expanded, err := expander.expandDerived(ctx, expandCandidates(names, components, dropped), alongsideByCompound, rows, reqID)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	return withAlongside(expanded, alongsideByCompound), rows, alongsideByCompound, nil
 }
 
 // JudgeCompounds is the compound judgment the emission gate's DecomposeTags and the stored-compound sweep
@@ -583,31 +588,165 @@ func compositionFeatures(parts []string, coverComplete bool, deferred map[string
 	return f, readingRecord
 }
 
-// expandOperatorRules rewrites a tag list under the recorded operator split rules: a ruled name is replaced
-// in place by its recorded parts, first-seen order and deduplicated, so the name leaves the list entirely and
-// its parts take its position. Order is preserved for every unruled name, and a part the list already carries
-// is not repeated.
-func expandOperatorRules(names []string, rules map[string][]string) []string {
-	out := make([]string, 0, len(names))
-	seen := make(map[string]bool, len(names))
-	for _, name := range names {
-		if parts, ruled := rules[tags.StoredName(name)]; ruled {
+// ruleExpansion applies the recorded operator split rules to name lists for one emission. It caches every
+// rule it has looked up, so a name is queried once however many lists it appears in, and it substitutes each
+// distinct name at most once per list expansion, so a rule chained through another rule's parts resolves to
+// its final parts while a cyclic rule degrades to the names reached before the cycle repeats instead of
+// looping.
+type ruleExpansion struct {
+	queries *database.Queries
+	logger  *log.Logger
+	rules   map[string][]string
+	queried map[string]bool
+}
+
+func (a *Adjudicator) newRuleExpansion() *ruleExpansion {
+	return &ruleExpansion{
+		queries: a.queries,
+		logger:  a.logger,
+		rules:   make(map[string][]string),
+		queried: make(map[string]bool),
+	}
+}
+
+// expand rewrites a name list under the recorded rules to a fixpoint: a ruled name is replaced in place by
+// its recorded parts, first-seen order and deduplicated, and the parts a substitution introduces are checked
+// again. Each distinct name is substituted at most once, which bounds the work. The input is returned
+// unchanged when no rule applies; a non-nil error is returned only when a rule lookup fails.
+func (e *ruleExpansion) expand(ctx context.Context, names []string, reqID string) ([]string, error) {
+	out := names
+	substituted := make(map[string]bool)
+	for {
+		if err := e.prefetch(ctx, out); err != nil {
+			return nil, err
+		}
+
+		next := make([]string, 0, len(out))
+		seen := make(map[string]bool, len(out))
+		changed := false
+		for _, name := range out {
+			key := tags.StoredName(name)
+			parts, ruled := e.rules[key]
+			if ruled && substituted[key] {
+				// a second occurrence of the same stored name is dropped rather than kept: the list must never carry
+				// a ruled name whose substitution already happened, or a variant spelling would survive
+				continue
+			}
+			if !ruled {
+				if !seen[name] {
+					seen[name] = true
+					next = append(next, name)
+				}
+				continue
+			}
+			substituted[key] = true
+			changed = true
+			e.logger.Info(reqID, "tag split[%s]: apply operator rule %q → %q",
+				analyzer.TagSplitVersion, name, parts)
 			for _, part := range parts {
 				if seen[part] {
 					continue
 				}
 				seen[part] = true
-				out = append(out, part)
+				next = append(next, part)
 			}
-			continue
 		}
-		if seen[name] {
-			continue
+		if !changed {
+			return out, nil
 		}
-		seen[name] = true
-		out = append(out, name)
+		out = next
 	}
-	return out
+}
+
+// prefetch looks up the recorded rules for every name not yet queried in one batch, so callers expanding
+// several lists pay one query per fixpoint wave instead of one per list.
+func (e *ruleExpansion) prefetch(ctx context.Context, names []string) error {
+	pending := make([]string, 0, len(names))
+	pendingKeys := make(map[string]bool, len(names))
+	for _, name := range names {
+		key := tags.StoredName(name)
+		if key == "" || e.queried[key] || pendingKeys[key] {
+			continue
+		}
+		pendingKeys[key] = true
+		pending = append(pending, name)
+	}
+	if len(pending) == 0 {
+		return nil
+	}
+	for _, name := range pending {
+		e.queried[tags.StoredName(name)] = true
+	}
+	rules, err := tags.OperatorSplitsForNames(ctx, e.queries, pending)
+	if err != nil {
+		return err
+	}
+	maps.Copy(e.rules, rules)
+	return nil
+}
+
+// expandDerived applies the recorded rules to the names the split gate derives after its entry pass: a
+// judged split's components, a kept compound's alongside parts, and the composition rows' parts are emitted
+// as the gate decided them, so a rule recorded for one of them would otherwise re-birth the ruled compound
+// whole. The alongside map and every row's parts are rewritten in place; the expanded flat list is returned.
+// The derived names share the entry pass's query cache and are prefetched together, so the query count does
+// not grow with the number of kept compounds. A non-nil error is returned only when a rule lookup fails.
+func (e *ruleExpansion) expandDerived(ctx context.Context, names []string, alongside map[string][]string, rows []tags.CompositionRow, reqID string) ([]string, error) {
+	derived := make([]string, 0, len(names))
+	derived = append(derived, names...)
+	for _, parts := range alongside {
+		derived = append(derived, parts...)
+	}
+	for _, row := range rows {
+		derived = append(derived, row.Parts...)
+	}
+	if err := e.prefetch(ctx, derived); err != nil {
+		return nil, err
+	}
+	expanded, err := e.expand(ctx, names, reqID)
+	if err != nil {
+		return nil, err
+	}
+	for compound, parts := range alongside {
+		expandedParts, err := e.expand(ctx, parts, reqID)
+		if err != nil {
+			return nil, err
+		}
+		alongside[compound] = expandedParts
+	}
+	for i := range rows {
+		expandedParts, err := e.expand(ctx, rows[i].Parts, reqID)
+		if err != nil {
+			return nil, err
+		}
+		rows[i].Parts = expandedParts
+	}
+	return expanded, nil
+}
+
+// RuledParts returns each ruled name's recorded operator split parts, keyed by the store's name recipe and
+// expanded to a fixpoint so a chained rule resolves fully. Names without a rule are absent from the result,
+// and a non-nil error is returned only when a rule lookup fails. It is the post-identity guard's entry
+// point, which must apply the split gate's rules to the names identity resolved; passing every candidate
+// name in one call resolves chains shared between names with a single set of rule lookups.
+func (a *Adjudicator) RuledParts(ctx context.Context, names []string, reqID string) (map[string][]string, error) {
+	expander := a.newRuleExpansion()
+	if err := expander.prefetch(ctx, names); err != nil {
+		return nil, err
+	}
+	landings := make([]string, 0, len(expander.rules))
+	for landing := range expander.rules {
+		landings = append(landings, landing)
+	}
+	partsByLanding := make(map[string][]string, len(landings))
+	for _, landing := range landings {
+		parts, err := expander.expand(ctx, []string{landing}, reqID)
+		if err != nil {
+			return nil, err
+		}
+		partsByLanding[landing] = parts
+	}
+	return partsByLanding, nil
 }
 
 // expandCandidates applies the split expansions and drops to the tag list in place, deduplicating; split

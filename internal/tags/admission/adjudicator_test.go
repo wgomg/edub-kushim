@@ -2494,6 +2494,118 @@ func TestDecomposeTags_OperatorRuleSubstitutesBeforeJudgment(t *testing.T) {
 	})
 }
 
+// TestDecomposeTags_ChainedRuleExpandsToFixpoint pins the fixpoint application of recorded rules: a rule
+// whose parts name another rule's candidate resolves through the whole chain in one emission, so the
+// intermediate compound the first rule's parts produce is never born whole.
+func TestDecomposeTags_ChainedRuleExpandsToFixpoint(t *testing.T) {
+	a, docID := newSplitAdjudicator(t, nil, nil)
+	seedOperatorRule(t, a, "it certification", []string{"certification", "it"})
+	seedOperatorRule(t, a, "it", []string{"information", "technology"})
+	filter := analyzer.NewTagFilter(nil, nil, nil)
+
+	got, _, _, err := a.DecomposeTags(context.Background(), []string{"it certification"}, nil, nil, filter, docID, "")
+	if err != nil {
+		t.Fatalf("DecomposeTags: %v", err)
+	}
+	if !reflect.DeepEqual(got, []string{"certification", "information", "technology"}) {
+		t.Errorf("DecomposeTags = %v, want the full chain resolution", got)
+	}
+}
+
+// TestDecomposeTags_RuleCycleTerminates pins the bounded substitution: two rules naming each other's
+// candidate cannot loop the fixpoint, so the emission degrades to the name the cycle last reached instead
+// of hanging or re-expanding forever.
+func TestDecomposeTags_RuleCycleTerminates(t *testing.T) {
+	a, docID := newSplitAdjudicator(t, nil, nil)
+	seedOperatorRule(t, a, "alpha", []string{"beta"})
+	seedOperatorRule(t, a, "beta", []string{"alpha"})
+	filter := analyzer.NewTagFilter(nil, nil, nil)
+
+	got, _, _, err := a.DecomposeTags(context.Background(), []string{"alpha"}, nil, nil, filter, docID, "")
+	if err != nil {
+		t.Fatalf("DecomposeTags: %v", err)
+	}
+	if !reflect.DeepEqual(got, []string{"alpha"}) {
+		t.Errorf("DecomposeTags = %v, want the cycle degraded to its residue", got)
+	}
+}
+
+// TestDecomposeTags_RuledSplitComponentExpands pins the derived-name substitution: a judged split's
+// components are re-checked against the recorded rules, so a ruled component is replaced in the emitted
+// list and the composition row's parts record the applied names the store will resolve to.
+func TestDecomposeTags_RuledSplitComponentExpands(t *testing.T) {
+	adj := &mockAdjudicator{
+		partFn:     partsDimensional,
+		compoundFn: compoundsStatus(analyzer.TagCompoundComposition),
+	}
+	a, docID := newSplitAdjudicator(t, adj, nil)
+	seedOperatorRule(t, a, "machine", []string{"device"})
+	filter := analyzer.NewTagFilter(nil, nil, nil)
+
+	got, rows, _, err := a.DecomposeTags(context.Background(), []string{"machine learning"}, nil, nil, filter, docID, "")
+	if err != nil {
+		t.Fatalf("DecomposeTags: %v", err)
+	}
+	if !reflect.DeepEqual(got, []string{"device", "learning"}) {
+		t.Errorf("DecomposeTags = %v, want the ruled component substituted", got)
+	}
+	adjAssertEqual(t, adj.partCall, 1, "part judge calls for the judged split")
+	adjAssertEqual(t, adj.compoundCall, 1, "compound judge calls for the judged split")
+	adjAssertEqual(t, len(rows), 1, "the judged split writes its row")
+	if !reflect.DeepEqual(rows[0].Parts, []string{"device", "learning"}) {
+		t.Errorf("split row parts = %v, want the applied names", rows[0].Parts)
+	}
+}
+
+// TestDecomposeTags_AlongsidePartCarryingRuleExpands pins the derived-part substitution on the
+// parts-alongside path: a kept store-existing compound's cached coverage parts are re-checked against the
+// recorded rules, so a ruled part is replaced by its applied names instead of being born whole.
+func TestDecomposeTags_AlongsidePartCarryingRuleExpands(t *testing.T) {
+	adj := &mockAdjudicator{partFn: partsDimensional, compoundFn: compoundsStatus(analyzer.TagCompoundComposition)}
+	a, docID := newSplitAdjudicator(t, adj, nil)
+	seedOperatorRule(t, a, "machine", []string{"device"})
+	filter := analyzer.NewTagFilter(nil, nil, nil)
+	storeKeys := map[string]struct{}{tags.Key("machine learning"): {}}
+	ctx := context.Background()
+
+	if err := a.queries.InsertTagCompositionEvent(ctx, database.InsertTagCompositionEventParams{
+		DocumentID:      sql.NullInt64{Int64: docID, Valid: true},
+		Candidate:       tags.StoredName("machine learning"),
+		Parts:           json.RawMessage("[]"),
+		Disposition:     string(tags.CompositionKeep),
+		Reason:          tags.CompositionReasonNamedUnit,
+		CriteriaVersion: analyzer.TagSplitVersion,
+	}); err != nil {
+		t.Fatalf("seed composition row: %v", err)
+	}
+	for _, value := range []string{"machine", "learning"} {
+		if _, err := a.queries.InsertTagPartDimensionEvent(ctx, database.InsertTagPartDimensionEventParams{
+			DocumentID:    sql.NullInt64{Int64: docID, Valid: true},
+			Value:         value,
+			Criteria:      json.RawMessage("{}"),
+			Dimensional:   true,
+			PolicyVersion: analyzer.TagPartDimensionVersion,
+		}); err != nil {
+			t.Fatalf("seed part verdict for %q: %v", value, err)
+		}
+	}
+
+	want := []string{"machine learning", "device", "learning"}
+	got, rows, alongside, err := a.DecomposeTags(ctx, []string{"machine learning"}, storeKeys, nil, filter, docID, "")
+	if err != nil {
+		t.Fatalf("DecomposeTags: %v", err)
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("DecomposeTags = %v, want the keep with its ruled coverage part substituted %v", got, want)
+	}
+	if wantAlongside := map[string][]string{"machine learning": {"device", "learning"}}; !reflect.DeepEqual(alongside, wantAlongside) {
+		t.Errorf("alongside = %v, want the expanded applied parts %v", alongside, wantAlongside)
+	}
+	adjAssertEqual(t, adj.partCall, 0, "coverage reads the part cache, never the judge")
+	adjAssertEqual(t, adj.compoundCall, 0, "a decided compound is never re-judged")
+	adjAssertEqual(t, len(rows), 0, "an application writes no composition row")
+}
+
 // TestDecomposeTags_StoreExistingReJudgedUntilDecided pins the evidence-aware skip: a store-present
 // compound is an application only once a current-version verdict exists, so one with no composition row
 // and one carrying only a degraded judge_unavailable keep both re-enter judgment on the next emission.

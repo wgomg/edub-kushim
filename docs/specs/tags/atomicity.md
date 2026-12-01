@@ -32,9 +32,10 @@ Already enforced elsewhere; listed so this spec does not restate them:
 - Normalized form: candidates arrive in the store's canonical shape (case folding and
   the canonical-form policy of [canonical-form](canonical-form.md) applied).
 - Single-word candidates carry no composition reading; they are not this spec's subject.
-- A name carrying a recorded operator split rule is substituted with its recorded components before
-  this mechanism runs: that is an application of an operator decision, not a disposition this spec
-  derives, and it writes no composition evidence.
+- A name carrying a recorded operator split rule is substituted with its recorded components wherever
+  it is emitted — on entry, as a part this mechanism derives, or through an identity landing — as an
+  application of an operator decision, not a disposition this spec derives, and it writes no composition
+  evidence (see [consolidation](../../developer-guide/consolidation.md) §3).
 - Rows in the store that violate the givens (another language, longer than three words)
   are handled by separate cleanup work.
 

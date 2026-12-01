@@ -204,10 +204,15 @@ things`, `black bloc`) stay whole, and a compound whose key already exists in th
   surface's split disposition) record the applied components in `tag_operator_split`. On every later
   emission a name carrying a rule is replaced by its recorded components before classification — no
   judge call, no composition evidence row, with the adjudicator disabled too — and the rule outlives
-  criteria-version bumps, since it is an operator decision rather than model evidence. An operator keep
+  criteria-version bumps, since it is an operator decision rather than model evidence. The same
+  substitution applies to the names the gate derives afterwards — judged split components, a kept
+  compound's alongside parts and the composition rows' parts — and to identity folds and aliases that
+  land on a ruled name after the gate, so a ruled name cannot be re-born through those paths. Recorded
+  components are themselves checked for rules, so a chained rule resolves to its final parts and a
+  cyclic rule degrades to the names reached before the cycle repeats. An operator keep
   revokes it; the split-rules revert endpoint (`DELETE /api/v1/tags/split-rules/{name}`) removes it and
-  journals the inverse keep, after which the next emission treats the name normally again. The only
-  conversion applied to recorded components is the identity plan's alias canonicalization.
+  journals the inverse keep, after which the next emission treats the name normally again. Resulting names
+  still undergo alias canonicalization.
 - **Evidence**: every judged compound appends one `tag_composition_event` verdict row —
   candidate, validated segments, disposition, reason, criteria version, judge model
   (NULL for cached verdicts and the conjunction fallback) — with a matching `tag

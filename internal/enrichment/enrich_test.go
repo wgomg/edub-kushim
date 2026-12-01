@@ -849,3 +849,79 @@ func TestEnrich_ReKeptCompoundIsJudgedInline(t *testing.T) {
 		})
 	}
 }
+
+// TestApplyRuleGuard_SubstitutesRuledLandings pins the post-identity guard: a plan landing that resolves
+// onto a compound carrying a recorded operator split rule — a store-anchored fold or an alias — is replaced
+// by plain registrations for the rule's parts, the landing leaves the emitted list, and the ruled
+// canonical's alias action is withdrawn. The plans model the registrations PlanIdentity mints for those
+// landings.
+func TestApplyRuleGuard_SubstitutesRuledLandings(t *testing.T) {
+	if os.Getenv("TEST_DATABASE_URL") == "" {
+		t.Skip("TEST_DATABASE_URL not set")
+	}
+	client := database.NewTestClient(t)
+	database.ResetTestDatabase(client.DB())
+	ctx := context.Background()
+	logger := log.NewDiscardLogger()
+	e := NewEnricher(&config.Config{}, logger, client, curation.NewTag(client, logger, testutil.NewMockEmbedder()), &barMatcher{})
+
+	if err := client.Queries.UpsertTagOperatorSplit(ctx, database.UpsertTagOperatorSplitParams{
+		Candidate: tags.StoredName("politics"),
+		Parts:     []string{"polity", "governance"},
+	}); err != nil {
+		t.Fatalf("seed operator rule: %v", err)
+	}
+	t.Cleanup(func() {
+		if _, err := client.Queries.DeleteTagOperatorSplit(ctx, tags.StoredName("politics")); err != nil {
+			t.Errorf("cleanup operator rule: %v", err)
+		}
+	})
+
+	tests := []struct {
+		name  string
+		names []string
+		plan  tags.Plan
+	}{
+		{
+			name:  "a fold landing onto the ruled name is substituted",
+			names: []string{"political"},
+			plan: tags.Plan{Registrations: []tags.Registration{{
+				Input: "political", Name: "political", Resolved: "politics", Disposition: tags.DispositionApply,
+			}}},
+		},
+		{
+			name:  "an alias onto the ruled name is withdrawn",
+			names: []string{"politics"},
+			plan: tags.Plan{
+				Registrations: []tags.Registration{{
+					Input: "loser", Resolved: "politics", Disposition: tags.DispositionAlias,
+				}},
+				Aliases: []tags.AliasAction{{AliasName: "loser", Canonical: "politics"}},
+			},
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			plan := tc.plan
+			got, err := e.applyRuleGuard(ctx, &plan, tc.names, "")
+			if err != nil {
+				t.Fatalf("applyRuleGuard: %v", err)
+			}
+			if want := []string{"polity", "governance"}; !reflect.DeepEqual(got, want) {
+				t.Errorf("guarded names = %v, want the ruled name's parts %v", got, want)
+			}
+			if len(plan.Registrations) != 2 {
+				t.Fatalf("registrations = %d, want one plain registration per applied part", len(plan.Registrations))
+			}
+			for i, want := range []string{"polity", "governance"} {
+				reg := plan.Registrations[i]
+				if reg.Input != want || reg.Name != want || reg.Disposition != tags.DispositionRegister {
+					t.Errorf("registration %d = %+v, want a plain registration for %q", i, reg, want)
+				}
+			}
+			if len(plan.Aliases) != 0 {
+				t.Errorf("aliases = %v, want the ruled canonical's action withdrawn", plan.Aliases)
+			}
+		})
+	}
+}

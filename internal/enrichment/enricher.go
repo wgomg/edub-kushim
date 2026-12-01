@@ -467,6 +467,11 @@ func (e *Enricher) Enrich(ctx context.Context, document database.Document, repor
 		analysis.Tags = planned
 		e.logger.Debug(logId, "identity planning: %d tags (%s)", len(planned), time.Since(identityStart))
 	}
+	guarded, err := e.applyRuleGuard(ctx, &identityPlan, analysis.Tags, logId)
+	if err != nil {
+		return nil, DocumentCounts{}, &task.Error{ReqID: logId, Err: fmt.Errorf("tag rule guard failed: %w", err)}
+	}
+	analysis.Tags = guarded
 	analysis.TagDetails = admission.RenameTagDetails(analysis.TagDetails, identityPlan)
 	// the quality gate keys rejections by the plan's output names, so the
 	// gate's pre-plan parts are resolved through the same mapping before
@@ -1133,6 +1138,110 @@ func (e *Enricher) applyPartialKeep(plan *tags.Plan, analysis *tools.ContentAnal
 		analysis.Tags = append(analysis.Tags, name)
 	}
 	return name
+}
+
+// applyRuleGuard re-checks the identity plan against the recorded operator split rules: a fold or alias can
+// land on a ruled compound after the split gate has run, and the ruled name would otherwise be born or
+// attached whole. A ruled landing is replaced the way the gate substitutes one — dropped from the emitted
+// list, its alias action withdrawn, and plain registrations for its recorded parts appended (the shape
+// applyPartialKeep appends) — with the parts expanded to a fixpoint so a chained rule resolves fully. The
+// plan and the emitted list are rewritten together, so the quality gate and persist see the same names.
+func (e *Enricher) applyRuleGuard(ctx context.Context, plan *tags.Plan, names []string, reqID string) ([]string, error) {
+	probes := make([]string, 0, len(plan.Registrations)+len(plan.Aliases))
+	for _, reg := range plan.Registrations {
+		probes = append(probes, reg.Name, reg.Resolved)
+	}
+	for _, action := range plan.Aliases {
+		probes = append(probes, action.Canonical)
+	}
+	partsByLanding, err := e.admission.RuledParts(ctx, probes, reqID)
+	if err != nil {
+		return nil, err
+	}
+	if len(partsByLanding) == 0 {
+		return names, nil
+	}
+
+	landingOf := func(reg tags.Registration) string {
+		for _, name := range []string{reg.Name, reg.Resolved} {
+			if key := tags.StoredName(name); key != "" {
+				if _, ruled := partsByLanding[key]; ruled {
+					return key
+				}
+			}
+		}
+		return ""
+	}
+	outputOf := func(reg tags.Registration) string {
+		if reg.Name != "" {
+			return reg.Name
+		}
+		return reg.Resolved
+	}
+
+	var parts []string
+	seenParts := make(map[string]bool)
+	droppedOutputs := make(map[string]bool)
+	registrations := make([]tags.Registration, 0, len(plan.Registrations))
+	for _, reg := range plan.Registrations {
+		landing := landingOf(reg)
+		if landing == "" {
+			registrations = append(registrations, reg)
+			continue
+		}
+		droppedOutputs[outputOf(reg)] = true
+		for _, part := range partsByLanding[landing] {
+			if seenParts[part] {
+				continue
+			}
+			seenParts[part] = true
+			parts = append(parts, part)
+		}
+		e.logger.Info(reqID, "tag split[%s]: substitute ruled identity landing %q → %q",
+			analyzer.TagSplitVersion, landing, partsByLanding[landing])
+	}
+	for _, part := range parts {
+		registrations = append(registrations, tags.Registration{
+			Input:       part,
+			Name:        tags.StoredName(part),
+			Disposition: tags.DispositionRegister,
+		})
+	}
+	plan.Registrations = registrations
+
+	aliases := plan.Aliases[:0]
+	for _, action := range plan.Aliases {
+		if _, ruled := partsByLanding[tags.StoredName(action.Canonical)]; ruled {
+			droppedOutputs[action.Canonical] = true
+			continue
+		}
+		aliases = append(aliases, action)
+	}
+	plan.Aliases = aliases
+
+	out := make([]string, 0, len(names)+len(parts))
+	seen := make(map[string]bool, len(names)+len(parts))
+	for _, name := range names {
+		if droppedOutputs[name] {
+			continue
+		}
+		if _, ruled := partsByLanding[tags.StoredName(name)]; ruled {
+			continue
+		}
+		if seen[name] {
+			continue
+		}
+		seen[name] = true
+		out = append(out, name)
+	}
+	for _, part := range parts {
+		if seen[part] {
+			continue
+		}
+		seen[part] = true
+		out = append(out, part)
+	}
+	return out, nil
 }
 
 func normalizedPeopleKey(p database.People) string {
