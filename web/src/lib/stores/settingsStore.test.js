@@ -411,14 +411,14 @@ describe('settingsStore tag matcher and audit keys', () => {
 		expect(settingsStore.cfg.enricher.tagmatcher.top_n).toBe(15);
 	});
 
-	it('saves top_n, tag_audit sample_size and the maintenance schedule, never max_tags', async () => {
+	it('saves top_n, tag_audit sample_size, tag_measure keep_runs and the maintenance schedule, never max_tags', async () => {
 		await loadSettings(fullCfg());
 
 		settingsStore.cfg.enricher.tagmatcher.top_n = 42;
 		settingsStore.cfg.enricher.tag_audit.sample_size = 75;
 		settingsStore.cfg.enricher.tag_maintenance.enabled = true;
 		settingsStore.cfg.enricher.tag_maintenance.interval = 3;
-		settingsStore.cfg.enricher.tag_measure.after_enrichment_batch = true;
+		settingsStore.cfg.enricher.tag_measure.keep_runs = 5;
 		await settingsStore.applyAll();
 
 		const body = apiMocks.configUpdate.mock.calls[0][0];
@@ -426,7 +426,7 @@ describe('settingsStore tag matcher and audit keys', () => {
 		expect(body['enricher.tag_audit.sample_size']).toBe(75);
 		expect(body['enricher.tag_maintenance.enabled']).toBe(true);
 		expect(body['enricher.tag_maintenance.interval']).toBe(3);
-		expect(body['enricher.tag_measure.after_enrichment_batch']).toBe(true);
+		expect(body['enricher.tag_measure.keep_runs']).toBe(5);
 		expect(body).not.toHaveProperty('enricher.contentanalyzer.max_tags');
 	});
 });

@@ -21,16 +21,20 @@ import (
 // derives the review worklists, and persists the readings in the same
 // transaction.
 type Runner struct {
-	client *database.Client
-	reader *ExtensionReader
+	client   *database.Client
+	reader   *ExtensionReader
+	keepRuns int
 }
 
 // NewRunner wires the measurement sweep; aliases resolves tag aliases so
-// every reading is recorded under canonical names.
-func NewRunner(client *database.Client, aliases AliasResolver) *Runner {
+// every reading is recorded under canonical names, and keepRuns bounds the
+// substrate by run count after every run, zero-work ones included (zero keeps
+// every run).
+func NewRunner(client *database.Client, aliases AliasResolver, keepRuns int) *Runner {
 	return &Runner{
-		client: client,
-		reader: NewExtensionReader(aliases),
+		client:   client,
+		reader:   NewExtensionReader(aliases),
+		keepRuns: keepRuns,
 	}
 }
 
@@ -64,9 +68,9 @@ func (h *MeasureTaskHandler) Handle(ctx context.Context, _ task.Task) (json.RawM
 	if err != nil {
 		return nil, fmt.Errorf("marshal tag measure report: %w", err)
 	}
-	h.logger.Info("", "tag measure run %s: snapshot=%s rule_set=%s tags=%d operators=%v states=%v skipped=%v worklists=%+v",
+	h.logger.Info("", "tag measure run %s: snapshot=%s rule_set=%s tags=%d pruned_rows=%d operators=%v states=%v skipped=%v worklists=%+v",
 		report.RunID, report.SnapshotAt.Format(time.RFC3339), report.RuleSetVersion, report.Tags,
-		report.Operators, report.States, report.Skipped, report.Worklists)
+		report.PrunedRows, report.Operators, report.States, report.Skipped, report.Worklists)
 	return raw, nil
 }
 
@@ -77,6 +81,7 @@ type Report struct {
 	RuleSetVersion string         `json:"rule_set_version"`
 	ZeroWork       bool           `json:"zero_work"`
 	Tags           int            `json:"tags"`
+	PrunedRows     int64          `json:"pruned_rows"`
 	Operators      map[string]int `json:"operators"`
 	States         map[string]int `json:"states"`
 	Skipped        map[string]int `json:"skipped"`
@@ -95,21 +100,45 @@ type WorklistCounts struct {
 }
 
 // Run records one measurement sweep, or reports ZeroWork when the store is unchanged since the last completed
-// run under the current rule set.
+// run under the current rule set. Both paths enforce the retention window, so a lowered keepRuns takes effect
+// without waiting for a store mutation.
 func (r *Runner) Run(ctx context.Context, runID uuid.UUID) (*Report, error) {
 	proceed, err := r.open(ctx)
 	if err != nil {
 		return nil, err
 	}
-	if !proceed {
-		return r.zeroWorkReport(ctx, runID)
-	}
 
-	report, err := r.sweep(ctx, runID)
+	var report *Report
+	if !proceed {
+		report, err = r.zeroWorkReport(ctx, runID)
+	} else {
+		report, err = r.sweep(ctx, runID)
+		if err != nil {
+			return nil, RearmStoreSignal(ctx, r.client, SignalMeasureChanged, err)
+		}
+	}
 	if err != nil {
-		return nil, RearmStoreSignal(ctx, r.client, SignalMeasureChanged, err)
+		return nil, err
+	}
+	if err := r.prune(ctx, report); err != nil {
+		return nil, err
 	}
 	return report, nil
+}
+
+// prune enforces keepRuns after the sweep's snapshot transaction has closed, so the retention delete never
+// extends it. A zero-work pass prunes as well: the bound belongs to the store, not to its activity. keepRuns
+// at or below zero disables pruning.
+func (r *Runner) prune(ctx context.Context, report *Report) error {
+	if r.keepRuns <= 0 {
+		return nil
+	}
+	pruned, err := r.client.Queries.PruneTagMeasurements(ctx, int32(r.keepRuns))
+	if err != nil {
+		return fmt.Errorf("prune measurement runs: %w", err)
+	}
+	report.PrunedRows = pruned
+	return nil
 }
 
 // open begins the measurement's opening gate: it reports whether the store changed since the last completed

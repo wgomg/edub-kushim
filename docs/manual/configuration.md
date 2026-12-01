@@ -204,15 +204,15 @@ The classification pipeline. `workers` (default `1`) runs enrich tasks concurren
   needs to be promoted, and below which a promoted tag is demoted), `demotion_grace_days`
   (`0` — days since creation before the mass-decay demotion may hit a tag; `0` disables
   the protection).
-- `tag_measure` — `enabled` (`false`), `interval` (days, `7`), `time` (`03:00`),
-  `after_enrichment_batch` (`false` — additionally measure after every consume/enrich batch
-  settles).
+- `tag_measure` — `keep_runs` (`10` measurement runs retained after every run's prune; `0`
+  keeps every run, and a negative value recovers the default). Measurement is system-managed:
+  the tag passes embed their own sweeps, so the section carries no schedule or trigger keys.
 - `tag_audit` — `enabled` (`false`), `interval` (days, `7`), `time` (`04:00`),
   `sample_size` (`150` documents per run).
-- `tag_maintenance` — the chained routine (split re-ask → reconcile → identity → audit →
-  measure): `enabled` (`false`), `interval` (days, `7`), `time` (`02:00`). While enabled, the
-  individual reconcile/measure/audit schedules idle; the daily identity and split re-ask
-  passes keep their own cadence.
+- `tag_maintenance` — the chained routine (measure → split re-ask → reconcile → identity →
+  audit → measure): `enabled` (`false`), `interval` (days, `7`), `time` (`02:00`). While
+  enabled, the individual reconcile and audit schedules idle; the daily identity and split
+  re-ask passes keep their own cadence.
 
 Behavior of the six tag passes (direct vs queued, gating, no-op conditions) is documented
 in [cli.md](cli.md#tag-passes); the concepts the settings below govern — provisional standing,

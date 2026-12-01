@@ -201,11 +201,8 @@ enricher:
   #   recurrence_floor: 10       # live documents a tag needs to be promoted, and to keep standing
   #   demotion_grace_days: 0     # days before the recurrence-floor demotion may hit a tag (0 disables)
 
-  # tag_measure:                 # scheduled tag extension measurement (versioned evidence records)
-  #   enabled: false             # disabled by default
-  #   interval: 7                # days between runs
-  #   time: "03:00"              # preferred time of day (HH:MM)
-  #   after_enrichment_batch: false # measure after every consume and reenrich batch settles
+  # tag_measure:                 # tag extension measurement (versioned evidence records)
+  #   keep_runs: 10              # measurement runs retained by the sweep's retention prune; 0 keeps every run
 
   # tag_audit:                   # scheduled tag coverage audit (verify and repair application recall)
   #   enabled: false             # disabled by default

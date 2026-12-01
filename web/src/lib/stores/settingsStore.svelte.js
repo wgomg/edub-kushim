@@ -129,10 +129,7 @@ function ensureTagMeasureBlock() {
 	if (!cfg.enricher) cfg.enricher = {};
 	if (cfg.enricher.tag_measure) return;
 	cfg.enricher.tag_measure = {
-		enabled: false,
-		interval: 7,
-		time: '03:00',
-		after_enrichment_batch: false
+		keep_runs: 10
 	};
 }
 
@@ -323,10 +320,7 @@ function bodyFromConfig() {
 		'enricher.tag_reconcile.demotion_grace_days': Number(
 			cfg.enricher.tag_reconcile.demotion_grace_days
 		),
-		'enricher.tag_measure.enabled': cfg.enricher.tag_measure.enabled,
-		'enricher.tag_measure.interval': Number(cfg.enricher.tag_measure.interval),
-		'enricher.tag_measure.time': cfg.enricher.tag_measure.time,
-		'enricher.tag_measure.after_enrichment_batch': cfg.enricher.tag_measure.after_enrichment_batch,
+		'enricher.tag_measure.keep_runs': Number(cfg.enricher.tag_measure.keep_runs),
 		'enricher.tag_audit.enabled': cfg.enricher.tag_audit.enabled,
 		'enricher.tag_audit.interval': Number(cfg.enricher.tag_audit.interval),
 		'enricher.tag_audit.time': cfg.enricher.tag_audit.time,

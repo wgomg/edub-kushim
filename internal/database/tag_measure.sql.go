@@ -104,6 +104,51 @@ func (q *Queries) ListTagsForMeasure(ctx context.Context) ([]ListTagsForMeasureR
 	return items, nil
 }
 
+const pruneTagMeasurements = `-- name: PruneTagMeasurements :execrows
+WITH runs AS (
+    SELECT run_id, MAX(snapshot_at) AS last_snapshot, MAX(id) AS last_id
+    FROM tag_measurement
+    GROUP BY run_id
+),
+worklist_run AS (
+    SELECT run_id FROM tag_measurement r
+    WHERE EXISTS (
+        SELECT 1 FROM tag_measurement x
+        WHERE x.run_id = r.run_id AND x.operator <> 'coverage'
+    )
+    ORDER BY snapshot_at DESC, id DESC
+    LIMIT 1
+),
+coverage_run AS (
+    SELECT run_id FROM tag_measurement
+    WHERE operator = 'coverage'
+    ORDER BY snapshot_at DESC, id DESC
+    LIMIT 1
+),
+victims AS (
+    (SELECT run_id FROM runs
+     ORDER BY last_snapshot DESC, last_id DESC
+     OFFSET $1::int)
+    EXCEPT
+    SELECT run_id FROM worklist_run
+    EXCEPT
+    SELECT run_id FROM coverage_run
+)
+DELETE FROM tag_measurement
+WHERE run_id IN (SELECT run_id FROM victims)
+`
+
+// Deletes every run outside the retention window: the newest @keep_runs runs by recency survive, and the
+// latest worklist run and latest coverage run survive unconditionally regardless of age. The worklist
+// predicate mirrors LatestTagWorklistRun and must change with it.
+func (q *Queries) PruneTagMeasurements(ctx context.Context, keepRuns int32) (int64, error) {
+	result, err := q.db.ExecContext(ctx, pruneTagMeasurements, keepRuns)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const snapshotNow = `-- name: SnapshotNow :one
 SELECT now()::timestamptz AS snapshot_at
 `

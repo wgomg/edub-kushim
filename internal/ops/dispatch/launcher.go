@@ -40,18 +40,19 @@ var batchExecutorPrecedence = []types.TaskType{
 	types.Task.Type.ThumbBackfill,
 }
 
-// tagGroupTypes lists the tag task types a maintenance batch chains. A batch made only of these types is
-// the routine, whose root work the tagmaintenance command owns; a batch carrying any other type keeps its
-// own resolution.
+// tagGroupTypes lists the tag task types a chained tag batch may carry: the routine's five passes plus the
+// re-judge, which closes with a measurement sweep. A batch made only of these types and carrying more than
+// one distinct type executes under the tagmaintenance command; a single-type batch keeps its own command.
 var tagGroupTypes = []types.TaskType{
 	types.Task.Type.TagSplitReask,
 	types.Task.Type.TagReconcile,
 	types.Task.Type.TagIdentity,
 	types.Task.Type.TagAudit,
 	types.Task.Type.TagMeasure,
+	types.Task.Type.TagRejudge,
 }
 
-// tagGroupExecutor is the command that executes a chained tag maintenance batch.
+// tagGroupExecutor is the command that executes a chained tag batch.
 var tagGroupExecutor = launchTarget{cli: "tagmaintenance", selector: "--from-batch"}
 
 // IsExecutorVerb reports whether verb is a command the launcher forks in executor mode: a task type's
@@ -61,10 +62,11 @@ func IsExecutorVerb(verb string) bool {
 }
 
 // resolveLaunchTarget checks that every task type in the batch is dispatchable on host and resolves the
-// task CLI that owns the batch. A type is dispatchable when its definition declares the CLI command and
-// the batch selector and lists the host. A pure batch resolves to its own type's command; a mixed batch
-// resolves by batchExecutorPrecedence, because its child roots are the owning type's tasks and one execution
-// must settle the whole batch. Types outside the precedence list that disagree fail loudly.
+// task CLI that owns the batch. A batch made only of tag group types with more than one distinct type is
+// a chained tag batch and resolves to the tagmaintenance executor; a pure batch resolves to its own
+// type's command; any other mixed batch resolves by batchExecutorPrecedence, because its child roots are
+// the owning type's tasks and one execution must settle the whole batch. Types outside the precedence
+// list that disagree fail loudly.
 func resolveLaunchTarget(catalog task.TypeCatalog, batchID string, taskTypes []types.TaskType, host types.Host) (launchTarget, error) {
 	if len(taskTypes) == 0 {
 		return launchTarget{}, fmt.Errorf("batch %s has no task types", batchID)

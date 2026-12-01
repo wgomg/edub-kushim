@@ -58,7 +58,9 @@ func tagSplitReaskHandler(c *container.Container, args []string) error {
 		}
 		return runTagPassBatch(c, batchID, execTokenParam, types.Task.Type.TagSplitReask, handler)
 	}
-	return runTagPassDirect(c, types.Task.Type.TagSplitReask, noWait, handler)
+	return runTagPassDirect(c, types.Task.Type.TagSplitReask, noWait, []tagPassStep{
+		{label: "splitreask", handler: handler},
+	})
 }
 
 // newSplitReaskHandler constructs the split re-ask handler over the command's judge runner.

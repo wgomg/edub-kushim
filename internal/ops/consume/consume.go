@@ -175,7 +175,7 @@ func RunClaimedBatch(c *container.Container, batchID, execTokenParam string, sto
 		types.Task.Type.Enrich:    {Concurrency: cfg.Enricher.Workers, DedupKey: enrichment.DedupKey},
 		types.Task.Type.Thumbnail: {Concurrency: cfg.Consumer.Thumbnail.Workers, DedupKey: service.ThumbnailDedupKey},
 		types.Task.Type.TagMeasure: {
-			DedupKey: task.ConstantDedupKey(tags.TagMeasureDedupKey),
+			DedupKey: tags.MeasureDedupKey,
 		},
 	})
 	if err != nil {

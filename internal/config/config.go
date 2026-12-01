@@ -356,14 +356,12 @@ type TagReconcileConfig struct {
 	DemotionGraceDays    int     `mapstructure:"demotion_grace_days" yaml:"demotion_grace_days" json:"demotion_grace_days"`
 }
 
-// TagMeasureConfig is the measurement section: enablement and schedule for the standalone run, plus whether
-// a measurement batch follows every consume and reenrich batch. AfterEnrichmentBatch is independent of
-// Enabled: the scheduled run is the aging safety net, the batch-level run observes production as it lands.
+// TagMeasureConfig is the measurement section: the run-count retention bound. Measurement itself is
+// system-managed — the tag passes embed their own sweeps — so the section carries no schedule or trigger
+// keys; KeepRuns bounds the substrate by run count after each sweep, zero keeps every run, and a negative
+// value recovers the default.
 type TagMeasureConfig struct {
-	Enabled              bool    `mapstructure:"enabled" yaml:"enabled" json:"enabled"`
-	Interval             float64 `mapstructure:"interval" yaml:"interval" json:"interval"`
-	Time                 string  `mapstructure:"time" yaml:"time" json:"time"`
-	AfterEnrichmentBatch bool    `mapstructure:"after_enrichment_batch" yaml:"after_enrichment_batch" json:"after_enrichment_batch"`
+	KeepRuns int `mapstructure:"keep_runs" yaml:"keep_runs" json:"keep_runs"`
 }
 
 // TagAuditConfig is the scheduled completeness audit section: enablement, schedule, and the per-run sample
@@ -785,10 +783,7 @@ func DefaultConfig(configDir string) *Config {
 				DemotionGraceDays:    0,
 			},
 			TagMeasure: TagMeasureConfig{
-				Enabled:              false,
-				Interval:             7,
-				Time:                 "03:00",
-				AfterEnrichmentBatch: false,
+				KeepRuns: 10,
 			},
 			TagAudit: TagAuditConfig{
 				Enabled:    false,
@@ -1035,14 +1030,8 @@ func finalizeConfig(cfg *Config, configDir string) error {
 	if cfg.Enricher.TagReconcile.Enabled && !cfg.Enricher.TagAdjudicator.Enabled {
 		slog.Warn("enricher.tag_reconcile.enabled is set but enricher.tag_adjudicator.enabled is false — scheduled runs will be snapshot-only (no LLM re-adjudication, no writes)")
 	}
-	if cfg.Enricher.TagMeasure.Interval <= 0 {
-		cfg.Enricher.TagMeasure.Interval = 7
-	}
-	if cfg.Enricher.TagMeasure.Time == "" {
-		cfg.Enricher.TagMeasure.Time = "03:00"
-	}
-	if _, err := parseHHMM(cfg.Enricher.TagMeasure.Time, false); err != nil {
-		return fmt.Errorf("enricher.tag_measure.time: %w", err)
+	if cfg.Enricher.TagMeasure.KeepRuns < 0 {
+		cfg.Enricher.TagMeasure.KeepRuns = 10
 	}
 	if cfg.Enricher.TagAudit.Interval <= 0 {
 		cfg.Enricher.TagAudit.Interval = 7

@@ -1,6 +1,7 @@
 package tagmaintenance
 
 import (
+	"encoding/json"
 	"testing"
 
 	"github.com/wgomg/edub-kushim/internal/tags"
@@ -20,7 +21,7 @@ func TestRoutineDedupKeysAreScoped(t *testing.T) {
 		{"reconcile", routineReconcileDedupKey, "tagmaintenance:tagreconcile", curation.TagReconcileDedupKey},
 		{"identity", routineIdentityDedupKey, "tagmaintenance:tagidentity", curation.TagIdentityDedupKey},
 		{"audit", routineAuditDedupKey, "tagmaintenance:tagaudit", curation.TagAuditDedupKey},
-		{"measure", routineMeasureDedupKey, "tagmaintenance:tagmeasure", tags.TagMeasureDedupKey},
+		{"measure", tags.MeasureDedupKey(json.RawMessage(`{"scope":"tagmaintenance"}`)), "tagmeasure:tagmaintenance", tags.TagMeasureDedupKey},
 	}
 
 	for _, tt := range tests {

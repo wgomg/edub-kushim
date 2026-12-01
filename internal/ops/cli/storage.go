@@ -46,7 +46,7 @@ func newOrphanedService(c *container.Container) (*service.Orphaned, error) {
 
 	catalog, err := task.NewCatalog(map[types.TaskType]task.TypeWiring{
 		types.Task.Type.Consume:    {DedupKey: consumption.DedupKey},
-		types.Task.Type.TagMeasure: {DedupKey: task.ConstantDedupKey(tags.TagMeasureDedupKey)},
+		types.Task.Type.TagMeasure: {DedupKey: tags.MeasureDedupKey},
 	})
 	if err != nil {
 		return nil, fmt.Errorf("task catalog: %w", err)

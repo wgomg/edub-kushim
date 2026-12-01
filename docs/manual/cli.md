@@ -35,7 +35,7 @@ The task and batch status vocabulary used throughout is defined in
 | `kushim tagaudit` | Audit document coverage against the vocabulary |
 | `kushim tagrejudge` | Re-run one judge over one stored tag (queued by the review queue) |
 | `kushim tagsplitreask` | Re-ask the split gate's cached abstentions |
-| `kushim tagmaintenance` | The full routine: split re-ask → reconcile → identity → audit → measure |
+| `kushim tagmaintenance` | The full routine: measure → split re-ask → reconcile → identity → audit → measure |
 | `kushim config` | View and edit `config.yaml` values (git-style get/set) |
 | `kushim llm` | View and edit the provider and model catalogs |
 | `kushim user create` | Create a user with a role |
@@ -350,7 +350,7 @@ Supported tasks:
 | `enrich` | one or more document ids, or `--all` / `--limit N` (same oldest-first selection as the direct command) |
 | `thumbnails` | none (all missing); `--from-batch <id>` or `--document <id>` for a subset |
 | `tagreconcile`, `tagmeasure`, `tagidentity`, `tagaudit`, `tagsplitreask` | none |
-| `tagmaintenance` | none — one batch chaining split re-ask → reconcile → identity → audit → measure as waiting successors |
+| `tagmaintenance` | none — one batch chaining measure → split re-ask → reconcile → identity → audit → measure as waiting successors |
 | `migrate-db` | `--host <h> --port <p> --user <u> --password <p> --database <db> [--sslmode <mode>]` |
 | `migrate-storage` | `--storage-dir <dir>`, `--consumption-dir <dir>` (at least one) |
 
@@ -412,9 +412,11 @@ thumbnail children activate as their consume parents complete.
 
 The tag passes maintain the vocabulary described in [tags.md](tags.md): the badges, holds and review
 actions of the New tags queue come from the evidence these passes write. All six passes run two
-ways: **directly now** (manual `maintenance` hold, no queue rows, a printed report) or **queued** via
-`kushim batch create <verb>`, which the daemon forks in batch mode and whose report lands on the task
-row. The `--executor … --from-batch … --exec-token …` form is the
+ways: **directly now** (manual `maintenance` hold, no queue rows, each step's report printed) or
+**queued** via `kushim batch create <verb>`, which the daemon forks in batch mode and whose report
+lands on the task row. Measurement is system-managed: the tag batches embed their own sweeps
+([consolidation](../developer-guide/consolidation.md#10-tag-extension-measurement)). The
+`--executor … --from-batch … --exec-token …` form is the
 [dispatcher's contract](#batch-mode-the-dispatchers-contract), not a user surface.
 
 ### `kushim tagmeasure`
@@ -428,13 +430,12 @@ kushim tagmeasure                 # run now
 kushim batch create tagmeasure    # enqueue for the daemon
 ```
 
-`enricher.tag_measure.enabled` gates only the automatic scheduled enqueue.
-`enricher.tag_measure.after_enrichment_batch` additionally follows production: every consume
-and reenrich batch then declares a measurement follow-up that runs when the batch settles
-(never while a measurement run is already active). Nothing acts on the measurements
-automatically — they are evidence for review. The pass is a no-op when nothing changed: a
-store-changed flag in `system_signal` is re-armed by every tag-store mutation (and by a failed
-run), so an unchanged store prints a zero-work report and writes nothing.
+The pass runs automatically inside the tag batches; the command (or its queued batch) is the
+manual immediate run. Each run prunes older runs beyond `enricher.tag_measure.keep_runs`.
+Nothing acts on the measurements automatically — they are evidence for review. The pass is a
+no-op when nothing changed: a store-changed flag in `system_signal` is re-armed by every
+tag-store mutation (and by a failed run), so an unchanged store prints a zero-work report and
+records no readings (the retention prune still runs).
 
 ### `kushim tagreconcile`
 
@@ -525,8 +526,9 @@ first step of the maintenance routine below.
 
 ### `kushim tagmaintenance`
 
-The whole maintenance routine — split re-ask → reconciliation → identity resolution → coverage
-audit → measurement — as one chained batch, each pass a waiting successor of its predecessor:
+The whole maintenance routine — a leading measurement sweep, split re-ask → reconciliation →
+identity resolution → coverage audit, and a closing measurement sweep — as one chained batch,
+each step a waiting successor of its predecessor:
 
 ```bash
 kushim tagmaintenance                 # run the routine now
@@ -536,9 +538,9 @@ kushim batch create tagmaintenance    # enqueue for the daemon
 A failed pass discards its remaining branch and the batch settles failed;
 `kushim batch restart` retries the routine from its root. Run directly, the first failed pass
 stops the routine. Scheduling (`enricher.tag_maintenance`) is disabled by default and gates
-only automatic enqueuing; while it is enabled the individual reconcile, measure and audit
-schedules idle, and the daily identity and split re-ask passes keep their own cadence — the
-routine's identity and re-ask steps are catch-ups, not the only path to either.
+only automatic enqueuing; while it is enabled the individual reconcile and audit schedules
+idle, and the daily identity and split re-ask passes keep their own cadence — the routine's
+identity and re-ask steps are catch-ups, not the only path to either.
 
 ## Configuration and catalogs
 

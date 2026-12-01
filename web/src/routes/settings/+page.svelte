@@ -22,11 +22,7 @@
 	let missingTools = $derived(settingsStore.toolStatus.filter((tool) => !tool.available).length);
 
 	let scheduledJobs = $derived(
-		[
-			cfg.enricher.tag_reconcile.enabled,
-			cfg.enricher.tag_measure.enabled,
-			cfg.enricher.tag_audit.enabled
-		].filter(Boolean).length
+		[cfg.enricher.tag_reconcile.enabled, cfg.enricher.tag_audit.enabled].filter(Boolean).length
 	);
 
 	let previewChanges = $derived(

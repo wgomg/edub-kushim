@@ -115,7 +115,7 @@ func (s *Server) rebuild(client *database.Client) {
 		types.Task.Type.TagIdentity:    {DedupKey: task.ConstantDedupKey(curation.TagIdentityDedupKey)},
 		types.Task.Type.TagAudit:       {DedupKey: task.ConstantDedupKey(curation.TagAuditDedupKey)},
 		types.Task.Type.TagRejudge:     {DedupKey: curation.TagRejudgeDedupKey},
-		types.Task.Type.TagMeasure:     {DedupKey: task.ConstantDedupKey(tags.TagMeasureDedupKey)},
+		types.Task.Type.TagMeasure:     {DedupKey: tags.MeasureDedupKey},
 	})
 	if err != nil {
 		s.logger.Fatal("build task catalog: ", err)

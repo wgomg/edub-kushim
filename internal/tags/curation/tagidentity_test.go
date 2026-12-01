@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/wgomg/edub-kushim/internal/database"
+	"github.com/wgomg/edub-kushim/internal/tags"
 	"github.com/wgomg/edub-kushim/internal/task"
 	"github.com/wgomg/edub-kushim/internal/testutil"
 	"github.com/wgomg/edub-kushim/internal/types"
@@ -32,9 +33,10 @@ func newCurationEnqueuer(client *database.Client) *task.Enqueuer {
 	}
 	catalog := curationTestCatalog{defs: map[types.TaskType]task.TypeDefinition{
 		types.Task.Type.TagReconcile: {Type: types.Task.Type.TagReconcile, DedupKey: key(TagReconcileDedupKey)},
-		types.Task.Type.TagMeasure:   {Type: types.Task.Type.TagMeasure, DedupKey: key("tagmeasure")},
+		types.Task.Type.TagMeasure:   {Type: types.Task.Type.TagMeasure, DedupKey: tags.MeasureDedupKey},
 		types.Task.Type.TagIdentity:  {Type: types.Task.Type.TagIdentity, DedupKey: key(TagIdentityDedupKey)},
 		types.Task.Type.TagAudit:     {Type: types.Task.Type.TagAudit, DedupKey: key(TagAuditDedupKey)},
+		types.Task.Type.TagRejudge:   {Type: types.Task.Type.TagRejudge, DedupKey: TagRejudgeDedupKey},
 	}}
 	return task.NewEnqueuer(client, catalog)
 }
@@ -80,12 +82,13 @@ func seedActiveTagBatch(t *testing.T, client *database.Client, taskType types.Ta
 }
 
 // seedPendingTagTask creates a task with no batch, which only the dedup
-// index sees.
+// index sees. The task id derives from the dedup key, so seeding the same
+// type twice under different keys cannot collide.
 func seedPendingTagTask(t *testing.T, client *database.Client, taskType types.TaskType, dedupKey string) {
 	t.Helper()
 	payload := json.RawMessage(`{}`)
 	_, err := client.Queries.CreateTask(context.Background(), database.CreateTaskParams{
-		TaskID:   "pending-task-" + string(taskType),
+		TaskID:   "pending-" + dedupKey,
 		TaskType: taskType,
 		Status:   types.Task.Status.Pending,
 		Payload:  &payload,
@@ -113,11 +116,26 @@ func TestTagIdentityEnqueue(t *testing.T) {
 			Limit:   10,
 		})
 		testutil.AssertNoError(t, err, "list tasks")
-		testutil.AssertEqual(t, len(tasks), 1, "one task created")
-		testutil.AssertEqual(t, string(tasks[0].TaskType), "tagidentity", "task type")
-		testutil.AssertEqual(t, string(tasks[0].Status), "pending", "task status")
-		testutil.AssertEqual(t, tasks[0].DedupKey.String, TagIdentityDedupKey, "dedup key")
-		testutil.AssertEqual(t, tasks[0].BatchID.String, batchID, "task belongs to the batch")
+		testutil.AssertEqual(t, len(tasks), 2, "the pass and its closing measurement")
+
+		byType := map[string]database.Task{}
+		for _, task := range tasks {
+			byType[string(task.TaskType)] = task
+		}
+		identity, ok := byType["tagidentity"]
+		if !ok {
+			t.Fatal("no identity task created")
+		}
+		testutil.AssertEqual(t, string(identity.Status), "pending", "task status")
+		testutil.AssertEqual(t, identity.DedupKey.String, TagIdentityDedupKey, "dedup key")
+		testutil.AssertEqual(t, identity.BatchID.String, batchID, "task belongs to the batch")
+
+		measure, ok := byType["tagmeasure"]
+		if !ok {
+			t.Fatal("no closing measurement task created")
+		}
+		testutil.AssertEqual(t, string(measure.Status), "waiting", "the closing sweep waits on the pass")
+		testutil.AssertEqual(t, measure.ParentTaskID.String, identity.TaskID, "the sweep chains on the pass")
 
 		batch, err := client.Queries.GetBatch(ctx, batchID)
 		testutil.AssertNoError(t, err, "get batch")

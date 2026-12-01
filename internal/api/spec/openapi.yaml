@@ -8277,21 +8277,12 @@ components:
         - hugot
     TagMeasureConfigResponse:
       type: object
-      description: TagMeasureConfigResponse is the measure section's API view.
+      description: 'TagMeasureConfigResponse is the measure section''s API view: the retention bound only.'
       properties:
-        after_enrichment_batch:
-          type: boolean
-        enabled:
-          type: boolean
-        interval:
-          type: number
-        time:
-          type: string
+        keep_runs:
+          type: integer
       required:
-        - enabled
-        - interval
-        - time
-        - after_enrichment_batch
+        - keep_runs
     TagQualityConfigResponse:
       type: object
       description: TagQualityConfigResponse is the quality judge's API view.

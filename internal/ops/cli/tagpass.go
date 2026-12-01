@@ -12,8 +12,14 @@ import (
 	"github.com/wgomg/edub-kushim/internal/types"
 )
 
-// tagPassTimeout bounds one tag pass in both modes; the passes are long but finite sweeps.
+// tagPassTimeout bounds one direct tag pass sequence; the passes are long but finite sweeps.
 const tagPassTimeout = 6 * time.Hour
+
+// tagPassStep is one handler a direct tag pass runs in order, labelled for the printed report.
+type tagPassStep struct {
+	label   string
+	handler task.Handler
+}
 
 // resolveTagPassSelection validates the batch selector and the execution token's shape before anything
 // touches the database. A batch-mode invocation must carry the token; a tokenless selector refuses and
@@ -48,9 +54,10 @@ func runTagPassBatch(c *container.Container, batchID, execTokenParam string, tas
 	return err
 }
 
-// runTagPassDirect runs one pass immediately under the type's manual lock declarations: no batch or task
-// rows, the lock and drain the queued run would use, and the report printed for the operator.
-func runTagPassDirect(c *container.Container, taskType types.TaskType, noWait bool, handler task.Handler) error {
+// runTagPassDirect runs the pass's steps immediately under the task type's manual lock declarations: no
+// batch or task rows, the lock and drain the queued run would use, and each report printed with its step
+// label. The leading and trailing measurement sweeps run inside the same lock hold as the pass.
+func runTagPassDirect(c *container.Container, taskType types.TaskType, noWait bool, steps []tagPassStep) error {
 	ctx, cancel := context.WithTimeout(context.Background(), tagPassTimeout)
 	defer cancel()
 
@@ -61,11 +68,13 @@ func runTagPassDirect(c *container.Container, taskType types.TaskType, noWait bo
 
 	policy := task.DirectLockPolicyFor(taskType)
 	return task.RunDirect(ctx, client, c.GetLogger(), string(taskType), policy, !noWait, nil, func() error {
-		raw, err := handler.Handle(ctx, task.Task{})
-		if err != nil {
-			return err
+		for _, step := range steps {
+			raw, err := step.handler.Handle(ctx, task.Task{})
+			if err != nil {
+				return err
+			}
+			fmt.Printf("%s: %s\n", step.label, raw)
 		}
-		fmt.Printf("%s\n", raw)
 		return nil
 	})
 }

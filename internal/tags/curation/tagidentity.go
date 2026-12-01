@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 
+	"github.com/google/uuid"
 	"github.com/wgomg/edub-kushim/internal/database"
 	"github.com/wgomg/edub-kushim/internal/errs"
 	"github.com/wgomg/edub-kushim/internal/task"
@@ -28,9 +29,26 @@ func NewTagIdentity(queries *database.Queries, enqueuer *task.Enqueuer) *TagIden
 	}
 }
 
-// IdentitySpecs returns the task set a tag identity sweep enqueues.
+// IdentitySpecs returns the task set a tag identity sweep enqueues: the identity pass and a trailing
+// measurement sweep, because folds and renames re-point document tags and arm the measurement's
+// store-changed signal; the pass reads no measurement records, so no sweep precedes it. The sweep carries
+// the identity family scope, so it dedups only other identity sweeps.
 func IdentitySpecs() []task.TaskSpec {
-	return []task.TaskSpec{{Type: types.Task.Type.TagIdentity, Payload: json.RawMessage("{}")}}
+	identityID := uuid.New().String()
+	return []task.TaskSpec{
+		{
+			Type:    types.Task.Type.TagIdentity,
+			TaskID:  identityID,
+			Payload: json.RawMessage("{}"),
+			Status:  types.Task.Status.Pending,
+		},
+		{
+			Type:         types.Task.Type.TagMeasure,
+			ParentTaskID: identityID,
+			Payload:      json.RawMessage(`{"scope":"` + TagIdentityDedupKey + `"}`),
+			Status:       types.Task.Status.Waiting,
+		},
+	}
 }
 
 // Enqueue queues a tag identity sweep batch and its task through spec, or reports alreadyQueued when

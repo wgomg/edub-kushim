@@ -7,6 +7,7 @@ import (
 	"errors"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/wgomg/edub-kushim/internal/database"
 	"github.com/wgomg/edub-kushim/internal/errs"
 	"github.com/wgomg/edub-kushim/internal/tags"
@@ -43,9 +44,36 @@ type CoverageFlag struct {
 	CreatedAt     time.Time
 }
 
-// AuditSpecs returns the task set a completeness audit enqueues.
+// AuditSpecs returns the task set a completeness audit enqueues: a leading measurement sweep, because the
+// audit reads measurement records, the audit pass, and a trailing measurement sweep, because the coverage
+// fills attach document tags and arm the measurement's store-changed signal. Both sweeps carry the audit
+// family scope, so the batch's leading sweep dedups only other audit sweeps and never suppresses a
+// reconcile or maintenance batch.
 func AuditSpecs() []task.TaskSpec {
-	return []task.TaskSpec{{Type: types.Task.Type.TagAudit, Payload: json.RawMessage("{}")}}
+	measureID := uuid.New().String()
+	auditID := uuid.New().String()
+	measurePayload := json.RawMessage(`{"scope":"` + TagAuditDedupKey + `"}`)
+	return []task.TaskSpec{
+		{
+			Type:    types.Task.Type.TagMeasure,
+			TaskID:  measureID,
+			Payload: measurePayload,
+			Status:  types.Task.Status.Pending,
+		},
+		{
+			Type:         types.Task.Type.TagAudit,
+			TaskID:       auditID,
+			ParentTaskID: measureID,
+			Payload:      json.RawMessage("{}"),
+			Status:       types.Task.Status.Waiting,
+		},
+		{
+			Type:         types.Task.Type.TagMeasure,
+			ParentTaskID: auditID,
+			Payload:      measurePayload,
+			Status:       types.Task.Status.Waiting,
+		},
+	}
 }
 
 // Enqueue queues a completeness audit batch and its task through spec, or reports alreadyQueued when one

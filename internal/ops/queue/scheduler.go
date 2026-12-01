@@ -28,7 +28,6 @@ const (
 	scheduleMirror            = "mirror"
 	scheduleThumbnailBackfill = "thumbnail-backfill"
 	scheduleTagReconcile      = "tagreconcile"
-	scheduleTagMeasure        = "tagmeasure"
 	scheduleTagIdentity       = "tagidentity"
 	scheduleTagSplitReask     = "tagsplitreask"
 	scheduleTagAudit          = "tagaudit"
@@ -124,19 +123,6 @@ func entriesFor(cfg *config.Config) []schedulerEntry {
 			},
 			produce: func(context.Context, *config.Config, *database.Client, *log.Logger) ([]task.TaskSpec, error) {
 				return curation.ReconcileSpecs(), nil
-			},
-		},
-		schedulerEntry{
-			name:   scheduleTagMeasure,
-			origin: types.Batch.Origin.Schedule,
-			enabled: func(cfg *config.Config) bool {
-				return cfg.Enricher.TagMeasure.Enabled && !cfg.Enricher.TagMaintenance.Enabled
-			},
-			timing: func(cfg *config.Config) backup.ScheduleTiming {
-				return backup.ScheduleTiming{Interval: cfg.Enricher.TagMeasure.Interval, Time: cfg.Enricher.TagMeasure.Time}
-			},
-			produce: func(context.Context, *config.Config, *database.Client, *log.Logger) ([]task.TaskSpec, error) {
-				return curation.MeasureSpecs(), nil
 			},
 		},
 		schedulerEntry{
@@ -385,7 +371,7 @@ func (s *scheduler) fire(ctx context.Context, client *database.Client, enqueuer 
 		return fmt.Errorf("build tasks: %w", err)
 	}
 
-	result, err := enqueueEntryBatch(ctx, enqueuer, cfg, entry, tasks)
+	result, err := enqueueEntryBatch(ctx, enqueuer, entry, tasks)
 	if err != nil {
 		if precondition, ok := errors.AsType[*task.PreconditionError](err); ok {
 			s.logger.Info("", "%s: occurrence skipped — %v", entry.label(), precondition)
@@ -447,19 +433,11 @@ func (s *scheduler) due(ctx context.Context, queries *database.Queries, name str
 }
 
 // enqueueEntryBatch enqueues one entry's producer-built task set, returning the full result. The entry's
-// origin and schedule name are set here, at the scheduler boundary; NewBatchSpec rejects the mismatch. The
-// unnamed polling entry builds the inbox ingest batches, so they declare the measurement follow-up when
-// the configuration enables it.
-func enqueueEntryBatch(ctx context.Context, enqueuer *task.Enqueuer, cfg *config.Config, entry schedulerEntry, tasks []task.TaskSpec) (task.EnqueueResult, error) {
+// origin and schedule name are set here, at the scheduler boundary; NewBatchSpec rejects the mismatch.
+func enqueueEntryBatch(ctx context.Context, enqueuer *task.Enqueuer, entry schedulerEntry, tasks []task.TaskSpec) (task.EnqueueResult, error) {
 	spec, err := task.NewBatchSpec(entry.origin, entry.name)
 	if err != nil {
 		return task.EnqueueResult{}, fmt.Errorf("build %s batch spec: %w", entry.label(), err)
-	}
-	if entry.name == "" && cfg.Enricher.TagMeasure.AfterEnrichmentBatch {
-		spec, err = task.WithFollowUp(spec, curation.MeasureSpecs())
-		if err != nil {
-			return task.EnqueueResult{}, fmt.Errorf("build %s batch spec: %w", entry.label(), err)
-		}
 	}
 	return enqueuer.EnqueueBatch(ctx, spec, tasks)
 }

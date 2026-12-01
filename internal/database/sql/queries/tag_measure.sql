@@ -70,3 +70,39 @@ SELECT operator, operands, numbers, state, caveats
 FROM tag_measurement
 WHERE run_id = @run_id AND (sqlc.narg('operator')::text IS NULL OR operator = sqlc.narg('operator'))
 ORDER BY id;
+
+-- name: PruneTagMeasurements :execrows
+-- Deletes every run outside the retention window: the newest @keep_runs runs by recency survive, and the
+-- latest worklist run and latest coverage run survive unconditionally regardless of age. The worklist
+-- predicate mirrors LatestTagWorklistRun and must change with it.
+WITH runs AS (
+    SELECT run_id, MAX(snapshot_at) AS last_snapshot, MAX(id) AS last_id
+    FROM tag_measurement
+    GROUP BY run_id
+),
+worklist_run AS (
+    SELECT run_id FROM tag_measurement r
+    WHERE EXISTS (
+        SELECT 1 FROM tag_measurement x
+        WHERE x.run_id = r.run_id AND x.operator <> 'coverage'
+    )
+    ORDER BY snapshot_at DESC, id DESC
+    LIMIT 1
+),
+coverage_run AS (
+    SELECT run_id FROM tag_measurement
+    WHERE operator = 'coverage'
+    ORDER BY snapshot_at DESC, id DESC
+    LIMIT 1
+),
+victims AS (
+    (SELECT run_id FROM runs
+     ORDER BY last_snapshot DESC, last_id DESC
+     OFFSET @keep_runs::int)
+    EXCEPT
+    SELECT run_id FROM worklist_run
+    EXCEPT
+    SELECT run_id FROM coverage_run
+)
+DELETE FROM tag_measurement
+WHERE run_id IN (SELECT run_id FROM victims);

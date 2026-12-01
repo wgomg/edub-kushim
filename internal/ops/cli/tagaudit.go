@@ -16,7 +16,8 @@ const tagAuditHelpText = "Usage: kushim tagaudit [--from-batch <id> --exec-token
 	"  Audit the documents' coverage against the tag vocabulary: sample and\n" +
 	"  flag the documents, verify the applicable dimensions with the audit\n" +
 	"  judge, fill the confirmed gaps, and record the coverage classes.\n\n" +
-	"  Runs the pass immediately under the maintenance lock, creating no queue rows.\n" +
+	"  Runs the pass immediately under the maintenance lock, bracketed by\n" +
+	"  measurement sweeps, creating no queue rows.\n" +
 	"  --from-batch <id>  execute one claimed batch (dispatcher and 'kushim batch run' contract)\n" +
 	"  --exec-token <id>  execution token passed with --from-batch\n" +
 	"  --no-wait          exit non-zero instead of waiting for a lock or in-flight work\n\n" +
@@ -58,7 +59,12 @@ func tagAuditHandler(c *container.Container, args []string) error {
 		}
 		return runTagPassBatch(c, batchID, execTokenParam, types.Task.Type.TagAudit, handler)
 	}
-	return runTagPassDirect(c, types.Task.Type.TagAudit, noWait, handler)
+	measureHandler := newMeasureHandler(c, client)
+	return runTagPassDirect(c, types.Task.Type.TagAudit, noWait, []tagPassStep{
+		{label: "measure", handler: measureHandler},
+		{label: "audit", handler: handler},
+		{label: "measure", handler: measureHandler},
+	})
 }
 
 // newAuditHandler constructs the audit handler over the command's audit runner.

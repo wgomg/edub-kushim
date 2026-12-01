@@ -59,21 +59,23 @@ contributes one entry per configured feature:
   `backup:<mode>`).
 - **Mirror.** With `mirror.enabled`, the mirror schedule, carrying the rsync precondition
   (`backup.MirrorPrecondition`, also enforced for `kushim batch create mirror`).
-- **Tag passes.** The `tagreconcile`, `tagmeasure`, `tagidentity` and `tagaudit` schedules follow
-  their own gates (`enricher.tag_reconcile.enabled`, `enricher.tag_measure.enabled`, a fixed daily
-  03:30 pass under `enricher.tag_adjudicator.enabled`, `enricher.tag_audit.enabled`) and the pass's
-  fixed dedup key, so an active run blocks the next trigger beyond the schedule-name active check
-  (a `tagmeasure` run over a store unchanged since the last completed run under the current rule set
-  reports zero work and writes nothing).
-- **Maintenance routine.** `enricher.tag_maintenance` contributes one batch chaining reconcile,
-  identity, audit and measure as waiting successors; its enabled flag contributes its own
-  `tagmaintenance` schedule while idling the reconcile, measure and audit schedules (the daily
-  identity pass stays: the routine's identity step is a catch-up, not the only path to identity).
-- **Measurement follow-up.** With `enricher.tag_measure.after_enrichment_batch` set, every ingest
-  and reenrich enqueue declares a measurement follow-up — a JSON declaration on the batch row that
-  the batch's settle consumes, creating a `trigger`-origin `tagmeasure` batch inside the terminal
-  write (deduplicated to one live run by the pass's constant key) so the pass observes production
-  as it lands.
+- **Tag passes.** The `tagreconcile`, `tagidentity` and `tagaudit` schedules follow their own gates
+  (`enricher.tag_reconcile.enabled`, a fixed daily 03:30 pass under `enricher.tag_adjudicator.enabled`,
+  `enricher.tag_audit.enabled`) and the pass's fixed dedup key, so an active run blocks the next
+  trigger beyond the schedule-name active check.
+- **Maintenance routine.** `enricher.tag_maintenance` contributes one batch chaining a leading
+  measurement sweep, split re-ask, reconcile, identity and audit, and a closing measurement sweep;
+  its enabled flag contributes its own `tagmaintenance` schedule while idling the reconcile and audit
+  schedules (the daily identity pass stays: the routine's identity step is a catch-up, not the only
+  path to identity).
+- **Embedded measurement.** Measurement is system-managed: the reconcile and audit batches bracket
+  their pass with a leading and trailing sweep, identity and re-judge batches close with one, and
+  the maintenance routine leads and closes with one. A `tagmeasure` run over a store unchanged
+  since the last completed run under the current rule set reports zero work and writes no readings;
+  every run, zero-work passes included, then prunes to the newest `enricher.tag_measure.keep_runs`
+  runs. Any
+  batch made only of tag types and carrying more than one distinct type executes under the
+  `tagmaintenance` executor, which serves both the routine and those embedded chains.
 - **Manual triggers.** `POST /api/v1/tags/identity/reevaluate` enqueues an identity pass,
   `POST /api/v1/tags/audit/reevaluate` an audit, and `POST /api/v1/tags/{id}/rejudge` a single-tag
   re-judge (the review queue's re-judge action).

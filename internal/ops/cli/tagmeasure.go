@@ -57,10 +57,12 @@ func tagMeasureHandler(c *container.Container, args []string) error {
 		}
 		return runTagPassBatch(c, batchID, execTokenParam, types.Task.Type.TagMeasure, handler)
 	}
-	return runTagPassDirect(c, types.Task.Type.TagMeasure, noWait, handler)
+	return runTagPassDirect(c, types.Task.Type.TagMeasure, noWait, []tagPassStep{
+		{label: "measure", handler: handler},
+	})
 }
 
 // newMeasureHandler constructs the measurement handler over the command's measurement runner.
 func newMeasureHandler(c *container.Container, client *database.Client) task.Handler {
-	return tags.NewMeasureTaskHandler(tags.NewRunner(client, nil), c.GetLogger())
+	return tags.NewMeasureTaskHandler(tags.NewRunner(client, nil, c.GetConfig().Enricher.TagMeasure.KeepRuns), c.GetLogger())
 }

@@ -606,9 +606,13 @@ worklists are evidence: the reconciler's twin arm consumes the `≈` pairs, the 
 surfaces read-only on the tags page's Overlap tab (`GET /api/v1/tags/siblings`) — nothing
 is acted on at measurement time.
 
-`enricher.tag_measure.{enabled, interval, time}` schedules a `tagmeasure` batch; a bare
-`kushim tagmeasure` runs the pass under the manual maintenance hold. The pass measures;
-it never judges — dispositions stay with the reconciler's arms and the operator surfaces.
+Measurement is system-managed: the reconcile and audit batches bracket their pass with a
+leading and a trailing sweep, identity and re-judge batches close with one, and the
+maintenance routine leads and closes with one; a bare `kushim tagmeasure` runs the pass
+under the manual maintenance hold. Every measurement run — a zero-work pass included — prunes
+every run outside the newest `enricher.tag_measure.keep_runs`, always retaining the latest
+worklist run and the latest coverage run. The pass measures; it never judges —
+dispositions stay with the reconciler's arms and the operator surfaces.
 
 ## 11. Configuration
 

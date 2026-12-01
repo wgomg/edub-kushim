@@ -1,7 +1,8 @@
 // Package tagmaintenance is the kushim tagmaintenance verb: the direct mode that runs the tag maintenance
-// routine — split re-ask, reconciliation, identity resolution, coverage audit and measurement, in that
-// order — right under the maintenance lock, and the batch mode that executes one claimed maintenance batch
-// whose five tag tasks wait in a chain, each on its predecessor.
+// routine — a leading measurement sweep, split re-ask, reconciliation, identity resolution, coverage audit
+// and a trailing measurement sweep — right under the maintenance lock, and the batch mode that executes
+// one claimed chained tag batch: the routine itself, or a reconcile, audit, identity or re-judge batch
+// carrying its embedded measurement sweeps.
 package tagmaintenance
 
 import (
@@ -28,8 +29,8 @@ import (
 )
 
 const helpText = "Usage: kushim tagmaintenance [--from-batch <id> --exec-token <id>] [--no-wait]\n\n" +
-	"  Run the tag maintenance routine: split re-ask, reconcile, identity, coverage\n" +
-	"  audit and measurement, in that order.\n\n" +
+	"  Run the tag maintenance routine: measurement, split re-ask, reconcile,\n" +
+	"  identity, coverage audit and measurement, in that order.\n\n" +
 	"  Runs the routine immediately under the maintenance lock, creating no queue rows.\n" +
 	"  --from-batch <id>  execute one claimed batch (dispatcher and 'kushim batch run' contract)\n" +
 	"  --exec-token <id>  execution token passed with --from-batch\n" +
@@ -39,13 +40,14 @@ const helpText = "Usage: kushim tagmaintenance [--from-batch <id> --exec-token <
 // routineTimeout bounds one direct routine: five long but finite sweeps under a single lock hold.
 const routineTimeout = 24 * time.Hour
 
-// the routine's chained steps activate under these maintenance-scoped keys so a pending daily or manually
-// enqueued pass of the same type cannot collide and discard the step with its branch
+// the routine's chained passes activate under these maintenance-scoped keys so a pending daily or manually
+// enqueued pass of the same type cannot collide and discard the step with its branch; the measurement
+// sweeps derive their maintenance-scoped keys from their payload scope (tags.MeasureDedupKey)
 const (
-	routineReconcileDedupKey = "tagmaintenance:tagreconcile"
-	routineIdentityDedupKey  = "tagmaintenance:tagidentity"
-	routineAuditDedupKey     = "tagmaintenance:tagaudit"
-	routineMeasureDedupKey   = "tagmaintenance:tagmeasure"
+	routineSplitReaskDedupKey = "tagmaintenance:tagsplitreask"
+	routineReconcileDedupKey  = "tagmaintenance:tagreconcile"
+	routineIdentityDedupKey   = "tagmaintenance:tagidentity"
+	routineAuditDedupKey      = "tagmaintenance:tagaudit"
 )
 
 // Run is the kushim tagmaintenance verb. With --from-batch it executes one claimed maintenance batch under
@@ -83,9 +85,10 @@ func Run(c *container.Container, args []string) error {
 	return runDirect(c, noWait)
 }
 
-// runDirect runs the five passes in order under the routine root's manual lock policy, printing each
-// report with its pass label. The first failed pass stops the routine: the passes after it would read the
-// state it was meant to repair.
+// runDirect runs the routine in order under the routine root's manual lock policy, printing each report
+// with its pass label: a leading measurement sweep, the five passes, and the trailing measurement sweep.
+// The first failed pass stops the routine: the passes after it would read the state it was meant to
+// repair.
 func runDirect(c *container.Container, noWait bool) error {
 	client, err := c.GetClient()
 	if err != nil {
@@ -109,8 +112,13 @@ func runDirect(c *container.Container, noWait bool) error {
 
 	policy := task.DirectLockPolicyFor(types.Task.Type.TagSplitReask)
 	return task.RunDirect(ctx, client, c.GetLogger(), "tagmaintenance", policy, !noWait, nil, func() error {
-		raw, err := reaskHandler.Handle(ctx, task.Task{})
+		raw, err := measureHandler.Handle(ctx, task.Task{})
 		if err != nil {
+			return err
+		}
+		fmt.Printf("measure: %s\n", raw)
+
+		if raw, err = reaskHandler.Handle(ctx, task.Task{}); err != nil {
 			return err
 		}
 		fmt.Printf("reask: %s\n", raw)
@@ -154,6 +162,10 @@ func runBatchMode(c *container.Container, batchID, execTokenParam string) error 
 	if err != nil {
 		return err
 	}
+	rejudgeHandler, err := newRejudgeHandler(c, client)
+	if err != nil {
+		return err
+	}
 
 	registry := task.NewRegistry()
 	registry.Register(types.Task.Type.TagSplitReask, newReaskHandler(c, client))
@@ -161,6 +173,7 @@ func runBatchMode(c *container.Container, batchID, execTokenParam string) error 
 	registry.Register(types.Task.Type.TagIdentity, identityHandler)
 	registry.Register(types.Task.Type.TagAudit, newAuditHandler(c, client))
 	registry.Register(types.Task.Type.TagMeasure, newMeasureHandler(c, client))
+	registry.Register(types.Task.Type.TagRejudge, rejudgeHandler)
 
 	_, err = RunClaimedBatch(c, batchID, execTokenParam, task.NewStore(client), registry)
 	return err
@@ -187,11 +200,12 @@ func RunClaimedBatch(c *container.Container, batchID, execTokenParam string, sto
 	}
 
 	catalog, err := task.NewCatalog(map[types.TaskType]task.TypeWiring{
-		types.Task.Type.TagSplitReask: {DedupKey: task.ConstantDedupKey(curation.TagSplitReaskDedupKey)},
+		types.Task.Type.TagSplitReask: {DedupKey: task.ConstantDedupKey(routineSplitReaskDedupKey)},
 		types.Task.Type.TagReconcile:  {DedupKey: task.ConstantDedupKey(routineReconcileDedupKey)},
 		types.Task.Type.TagIdentity:   {DedupKey: task.ConstantDedupKey(routineIdentityDedupKey)},
 		types.Task.Type.TagAudit:      {DedupKey: task.ConstantDedupKey(routineAuditDedupKey)},
-		types.Task.Type.TagMeasure:    {DedupKey: task.ConstantDedupKey(routineMeasureDedupKey)},
+		types.Task.Type.TagMeasure:    {DedupKey: tags.MeasureDedupKey},
+		types.Task.Type.TagRejudge:    {DedupKey: curation.TagRejudgeDedupKey},
 	})
 	if err != nil {
 		return task.BatchRunResult{}, fmt.Errorf("task catalog: %w", err)
@@ -324,5 +338,27 @@ func newAuditHandler(c *container.Container, client *database.Client) task.Handl
 
 // newMeasureHandler constructs the measurement handler over the command's measurement runner.
 func newMeasureHandler(c *container.Container, client *database.Client) task.Handler {
-	return tags.NewMeasureTaskHandler(tags.NewRunner(client, nil), c.GetLogger())
+	return tags.NewMeasureTaskHandler(tags.NewRunner(client, nil, c.GetConfig().Enricher.TagMeasure.KeepRuns), c.GetLogger())
+}
+
+// newRejudgeHandler constructs the re-judge handler over the command's reconciler.
+func newRejudgeHandler(c *container.Container, client *database.Client) (task.Handler, error) {
+	tagService, err := c.GetTagService()
+	if err != nil {
+		return nil, fmt.Errorf("tag service: %w", err)
+	}
+	store, err := c.GetKBStore()
+	if err != nil {
+		return nil, fmt.Errorf("knowledge base store: %w", err)
+	}
+	c.EnsureKBSources(store)
+	reconciler := reconcile.NewReconciler(
+		func() *config.Config { return c.GetConfig() },
+		client,
+		tagService,
+		c.GetTagToolsRunner(),
+		c.GetLogger(),
+		store,
+	)
+	return reconcile.NewRejudgeTaskHandler(reconciler), nil
 }

@@ -323,8 +323,8 @@ amber banner is the same signal at global scope.
   model, backend), tag adjudicator and tag lexical gate (timeout and max retries each;
   each inherits the adjudicator's model, then the analyzer's) and tag quality (timeout and
   max retries; can inherit the analyzer's model), knowledge base (ConceptNet opt-in
-  toggle with the active-source list), tag reconciliation and measurement schedules,
-  enrichment workers. An at-a-glance strip links to the catalog page.
+  toggle with the active-source list), the tag reconciliation schedule and measurement
+  retention, enrichment workers. An at-a-glance strip links to the catalog page.
 - **Models** — master–detail: filterable provider pane (`?provider=` deep-link), model table
   with capability chips and a *Used by* column; add/edit/remove side panels stage catalog
   operations (they apply with **Apply Changes**, not immediately). The provider and model

@@ -408,10 +408,10 @@ skips the whole creation, any other failure rolls it back and is logged, and the
 commits in both cases. The insert also writes `notify_batch_queued`, so the dispatcher
 wakes and dispatches the follow-up like any other queued batch; a cancelled batch never
 settles through this writer and never produces follow-up work, and `FailUnstartedBatch`
-skips it deliberately. The only current producer is the production-measurement link:
-`enricher.tag_measure.after_enrichment_batch` makes every ingest and reenrich enqueue
-declare the measurement pass, whose follow-up batch then holds the `maintenance` lock at
-claim time, so a running backup or mirror simply delays it.
+skips it deliberately. The only current producer is the bulk re-judge, which enqueues its
+re-judges as independent pending tasks and declares the closing measurement sweep
+(`RejudgeSpecs`'s waiting child covers the single-re-judge path); the follow-up batch then
+holds the `maintenance` lock at claim time, so a running backup or mirror simply delays it.
 
 Command-level extras live with their verbs: the enrich bookend
 (`enrichment.LogBatchBookend`, the aggregated per-document enrich counts) runs for the
@@ -573,15 +573,18 @@ Key formats in use:
 | thumbnail / thumbbackfill | `thumbnail:doc:<document_id>` (no key when the payload carries no document id) |
 | backup | `backup:<mode>:<UTC date>` (mode defaults to `full`) |
 | mirror | `mirror:<UTC date>` |
-| tag passes | fixed per type: `tagreconcile`, `tagmeasure`, `tagidentity`, `tagaudit`, `tagsplitreask` |
+| tag passes | fixed per type: `tagreconcile`, `tagidentity`, `tagaudit`, `tagsplitreask` |
+| tagmeasure | payload-derived: `tagmeasure` scope-less, `tagmeasure:<scope>` inside a composite batch (one live sweep per family) |
 | tagrejudge | payload-derived: `tagrejudge:<tag_id>:<scope>` (one live re-judge per tag and scope) |
-| maintenance routine | the split re-ask root under the shared `tagsplitreask` key at enqueue; each chained successor under its routine-scoped `tagmaintenance:<pass>` key at activation |
+| maintenance routine | both measurement sweeps under `tagmeasure:tagmaintenance`; each chained pass under its routine-scoped `tagmaintenance:<pass>` key at activation |
 | migrations | fixed per type: `migrate-db`, `migrate-storage` |
 
 Activation is the only path that puts a key on a waiting successor, and a conflicting
-activation loses to the index (§7). The maintenance routine's chained successors therefore
-carry routine-scoped keys: a pending daily or manually enqueued pass of the same type can
-never collide with their activation and discard the branch below them. A duplicate enqueue
+activation loses to the index (§7). The maintenance routine's chained pass successors
+therefore carry routine-scoped keys: a pending daily or manually enqueued pass of the same
+type can never collide with their activation and discard the branch below them. Its
+measurement sweeps carry the family key `tagmeasure:tagmaintenance`, shared with no standalone
+or other-family sweep. A duplicate enqueue
 of keyed work loses the dedup conflict: `EnqueueBatch` skips the task, no batch is created,
 and the boundary reports the work as already queued ("re-enrich already queued"). Only a
 violation of the dedup index counts as a skip — a collision on any other unique constraint
@@ -825,11 +828,11 @@ claims when the locks free.
   transaction — the report is the task result. The pass opens by checking the
   `tag_measure_changed` flag: with the flag clear and a completed run under the current
   rule set it short-circuits to a zero-work report; otherwise its opening transaction
-  clears the flag and the sweep runs, re-arming the flag if the sweep fails. A bare
-  `kushim tagmeasure` runs it under the manual holder path; `enricher.tag_measure.enabled`
-  gates only the automatic schedule. With `enricher.tag_measure.after_enrichment_batch`
-  set, every ingest and reenrich batch declares it as a follow-up (§6), deduplicated to
-  one live run by the constant key.
+  clears the flag and the sweep runs, re-arming the flag if the sweep fails. The tag
+  batches embed their own sweeps ([consolidation](consolidation.md#10-tag-extension-measurement)),
+  and a bare `kushim tagmeasure` runs it under the manual holder path. The run prunes the
+  substrate to `enricher.tag_measure.keep_runs` runs after the sweep commits — a zero-work pass
+  prunes too, so a lowered window applies without waiting for a store mutation.
 - **tagidentity** (`internal/tags/admission/tagidentity.go`): same shape; the child
   resolves pending identity evidence through `admission.IdentityResolver`, whose report
   (pending/resolved/gated/folded/aliased/deferred/failed) is the task result. The review
@@ -866,23 +869,26 @@ claims when the locks free.
   is the review queue's **Re-judge** / **Judge now** actions
   (`POST /api/v1/tags/{id}/rejudge`); there is no schedule, no `kushim batch create` variant
   and no direct mode.
-- **tagmaintenance** (`internal/ops/tagmaintenance`): chains the five passes into one
-  batch — `curation.MaintenanceSpecs` enqueues the split re-ask task as the pending root
-  with reconcile, identity, audit and measure waiting on their predecessor, so each pass
-  activates only after the one before it completes (re-ask first, so the reconciliation
-  sweep re-disposes the compounds its re-ask released in the same routine) and measurement
-  always closes the cycle on fresh evidence. The dispatcher resolves a batch carrying more
-  than one distinct tag type to the `tagmaintenance` child, the way a mixed ingest batch
-  resolves to `consume` (ADR 0003); a single-type batch keeps its own command. The child
-  runs the five pass handlers in order through its own catalog, which keeps the split
-  re-ask root on the shared `tagsplitreask` key and gives each chained successor a
-  routine-scoped `tagmaintenance:<pass>` key, so a pending daily or manually enqueued
-  pass of the same type cannot collide with their activation. A bare
-  `kushim tagmaintenance` runs the same five handlers directly under the manual holder
-  path. The schedule (`enricher.tag_maintenance`, weekly at 02:00 by default) idles the
-  individual reconcile, measure and audit schedules while it is enabled; the identity and
-  split re-ask passes' daily schedules keep their own cadence — the routine's identity and
-  re-ask steps are catch-ups, not the only paths to either.
+- **tagmaintenance** (`internal/ops/tagmaintenance`): chains the routine into one
+  batch — `curation.MaintenanceSpecs` enqueues a leading measurement sweep as the pending
+  root, with split re-ask, reconcile, identity and audit waiting on their predecessor and
+  the closing measurement sweep waiting on the audit, so each step activates only after the
+  one before it completes (re-ask early, so the reconciliation sweep re-disposes the
+  compounds its re-ask released in the same routine). The leading sweep gives the
+  reconciliation gate and the coverage audit same-cycle evidence; the closing sweep observes
+  the passes' writes. The dispatcher resolves a batch carrying more than one distinct tag
+  type to the `tagmaintenance` child, the way a mixed ingest batch resolves to `consume`
+  (ADR 0003); a single-type batch keeps its own command. The child runs the five pass
+  handlers in order through its own catalog, which derives each measurement sweep's family
+  key from its payload scope and gives each chained pass a routine-scoped
+  `tagmaintenance:<pass>` key, so a pending daily or manually enqueued pass of the same type
+  cannot collide with their activation. A bare
+  `kushim tagmaintenance` runs the same chain directly under the manual holder path: a
+  leading measurement sweep, the five passes, and the closing sweep. The schedule
+  (`enricher.tag_maintenance`, weekly at 02:00 by default) idles the individual reconcile
+  and audit schedules while it is enabled; the identity and split re-ask passes' daily
+  schedules keep their own cadence — the routine's identity and re-ask steps are catch-ups,
+  not the only paths to either.
 - **thumbbackfill**: holds its lock at batch level — the dispatcher's claim acquires
   `storage` for the whole run after verifying `maintenance` is free, and the forked
   `thumbnails` child drains in-flight thumbnail tasks before starting, runs the
@@ -930,7 +936,7 @@ and a loaded task- or child-held lock (a non-NULL token) can never be dropped.
 | `mirror.enabled` / `mirror.path` / `mirror.interval` / `mirror.time` | — | mirror scheduling (rsync --delete over storage; requires rsync on PATH) |
 | `polling.interval` (min) | — | inbox scan cadence (floor 1 min) |
 | `polling.active_windows` | — | only scan within these windows |
-| `enricher.tag_measure.after_enrichment_batch` | `false` | every ingest and reenrich enqueue declares a measurement follow-up the batch settle creates (§6); never while a pass run is queued or already live |
+| `enricher.tag_measure.keep_runs` | `10` | measurement runs retained after every run's prune; `0` keeps every run |
 
 ## 14. Gotchas
 

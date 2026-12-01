@@ -262,9 +262,7 @@ describe('Enrichment settings', () => {
 
 		await screen.findByRole('heading', { name: 'Tag measurement' });
 
-		expect(screen.getByRole('checkbox', { name: 'Schedule measurement runs' }).checked).toBe(false);
-		expect(Number(document.getElementById('tag-measure-interval').value)).toBe(7);
-		expect(document.getElementById('tag-measure-time').value).toBe('03:00');
+		expect(Number(document.getElementById('tag-measure-keep-runs').value)).toBe(10);
 	});
 
 	it('carries the enricher block keys when applying', async () => {
@@ -302,9 +300,7 @@ describe('Enrichment settings', () => {
 		expect(body['enricher.tag_quality.llm.model']).toBe('');
 		expect(body['enricher.tag_quality.llm.token']).toBe('');
 		expect(body['enricher.tag_quality.llm.request_delay']).toBe(0);
-		expect(body['enricher.tag_measure.enabled']).toBe(false);
-		expect(body['enricher.tag_measure.interval']).toBe(7);
-		expect(body['enricher.tag_measure.time']).toBe('03:00');
+		expect(body['enricher.tag_measure.keep_runs']).toBe(10);
 	});
 
 	it('toggles the ConceptNet source into the save body', async () => {

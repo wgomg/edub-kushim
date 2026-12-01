@@ -16,7 +16,8 @@ const tagReconcileHelpText = "Usage: kushim tagreconcile [--from-batch <id> --ex
 	"  Re-adjudicate the stored tag evidence: re-check stale, unjudged, drifted\n" +
 	"  and aged pairs, split stored compounds, canonicalize twins, sweep dead and\n" +
 	"  provisional tags, and revoke influence where the decision says so.\n\n" +
-	"  Runs the pass immediately under the maintenance lock, creating no queue rows.\n" +
+	"  Runs the pass immediately under the maintenance lock, bracketed by\n" +
+	"  measurement sweeps, creating no queue rows.\n" +
 	"  --from-batch <id>  execute one claimed batch (dispatcher and 'kushim batch run' contract)\n" +
 	"  --exec-token <id>  execution token passed with --from-batch\n" +
 	"  --no-wait          exit non-zero instead of waiting for a lock or in-flight work\n\n" +
@@ -61,7 +62,12 @@ func tagReconcileHandler(c *container.Container, args []string) error {
 		}
 		return runTagPassBatch(c, batchID, execTokenParam, types.Task.Type.TagReconcile, handler)
 	}
-	return runTagPassDirect(c, types.Task.Type.TagReconcile, noWait, handler)
+	measureHandler := newMeasureHandler(c, client)
+	return runTagPassDirect(c, types.Task.Type.TagReconcile, noWait, []tagPassStep{
+		{label: "measure", handler: measureHandler},
+		{label: "reconcile", handler: handler},
+		{label: "measure", handler: measureHandler},
+	})
 }
 
 // newReconcileHandler constructs the reconcile handler over the command's reconciler.

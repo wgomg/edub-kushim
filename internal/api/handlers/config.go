@@ -1231,12 +1231,9 @@ type TagReconcileConfigResponse struct {
 	DemotionGraceDays    int     `json:"demotion_grace_days"`
 }
 
-// TagMeasureConfigResponse is the measure section's API view.
+// TagMeasureConfigResponse is the measure section's API view: the retention bound only.
 type TagMeasureConfigResponse struct {
-	Enabled              bool    `json:"enabled"`
-	Interval             float64 `json:"interval"`
-	Time                 string  `json:"time"`
-	AfterEnrichmentBatch bool    `json:"after_enrichment_batch"`
+	KeepRuns int `json:"keep_runs"`
 }
 
 // TagAuditConfigResponse is the coverage audit section's API view.
@@ -1471,10 +1468,7 @@ func ConfigResponseFrom(cfg *config.Config) ConfigResponse {
 	resp.Enricher.TagReconcile.ReaskDeferDays = cfg.Enricher.TagReconcile.ReaskDeferDays
 	resp.Enricher.TagReconcile.RecurrenceFloor = cfg.Enricher.TagReconcile.RecurrenceFloor
 	resp.Enricher.TagReconcile.DemotionGraceDays = cfg.Enricher.TagReconcile.DemotionGraceDays
-	resp.Enricher.TagMeasure.Enabled = cfg.Enricher.TagMeasure.Enabled
-	resp.Enricher.TagMeasure.Interval = cfg.Enricher.TagMeasure.Interval
-	resp.Enricher.TagMeasure.Time = cfg.Enricher.TagMeasure.Time
-	resp.Enricher.TagMeasure.AfterEnrichmentBatch = cfg.Enricher.TagMeasure.AfterEnrichmentBatch
+	resp.Enricher.TagMeasure.KeepRuns = cfg.Enricher.TagMeasure.KeepRuns
 	resp.Enricher.TagAudit.Enabled = cfg.Enricher.TagAudit.Enabled
 	resp.Enricher.TagAudit.Interval = cfg.Enricher.TagAudit.Interval
 	resp.Enricher.TagAudit.Time = cfg.Enricher.TagAudit.Time

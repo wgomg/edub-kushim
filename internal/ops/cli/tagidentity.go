@@ -15,7 +15,8 @@ import (
 const tagIdentityHelpText = "Usage: kushim tagidentity [--from-batch <id> --exec-token <id>] [--no-wait]\n\n" +
 	"  Adjudicate the pending identity evidence: resolve the flagged candidates'\n" +
 	"  base-form criteria and the same-intent pairs, then apply the dispositions.\n\n" +
-	"  Runs the pass immediately under the maintenance lock, creating no queue rows.\n" +
+	"  Runs the pass immediately under the maintenance lock, followed by a\n" +
+	"  measurement sweep, creating no queue rows.\n" +
 	"  --from-batch <id>  execute one claimed batch (dispatcher and 'kushim batch run' contract)\n" +
 	"  --exec-token <id>  execution token passed with --from-batch\n" +
 	"  --no-wait          exit non-zero instead of waiting for a lock or in-flight work\n\n" +
@@ -61,7 +62,10 @@ func tagIdentityHandler(c *container.Container, args []string) error {
 		}
 		return runTagPassBatch(c, batchID, execTokenParam, types.Task.Type.TagIdentity, handler)
 	}
-	return runTagPassDirect(c, types.Task.Type.TagIdentity, noWait, handler)
+	return runTagPassDirect(c, types.Task.Type.TagIdentity, noWait, []tagPassStep{
+		{label: "identity", handler: handler},
+		{label: "measure", handler: newMeasureHandler(c, client)},
+	})
 }
 
 // newIdentityHandler constructs the identity handler over the command's resolver.

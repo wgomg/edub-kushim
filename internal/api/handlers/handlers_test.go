@@ -186,6 +186,7 @@ func newHandlerTestEnqueuer(client *database.Client) *task.Enqueuer {
 		itypes.Task.Type.TagIdentity:    {Type: itypes.Task.Type.TagIdentity, DedupKey: constant(curation.TagIdentityDedupKey)},
 		itypes.Task.Type.TagAudit:       {Type: itypes.Task.Type.TagAudit, DedupKey: constant(curation.TagAuditDedupKey)},
 		itypes.Task.Type.TagRejudge:     {Type: itypes.Task.Type.TagRejudge, DedupKey: curation.TagRejudgeDedupKey},
+		itypes.Task.Type.TagMeasure:     {Type: itypes.Task.Type.TagMeasure, DedupKey: tags.MeasureDedupKey},
 	}}
 	return task.NewEnqueuer(client, catalog)
 }

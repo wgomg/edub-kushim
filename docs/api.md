@@ -3327,14 +3327,11 @@ TagMatcherResponse is the matcher section's API view.
 
 ### TagMeasureConfigResponse
 
-TagMeasureConfigResponse is the measure section's API view.
+TagMeasureConfigResponse is the measure section's API view: the retention bound only.
 
 | Field | Type | Required |
 |---|---|---|
-| `after_enrichment_batch` | boolean | yes |
-| `enabled` | boolean | yes |
-| `interval` | number | yes |
-| `time` | string | yes |
+| `keep_runs` | integer | yes |
 
 ### TagQualityConfigResponse
 

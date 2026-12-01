@@ -1123,43 +1123,19 @@
 		<Card
 			title="Tag measurement"
 			name="tag measurement extension algebra evidence records"
-			description="Periodically measures value extensions and writes versioned evidence records."
+			description="Measures value extensions and writes versioned evidence records; the tag passes embed their own sweeps."
 		>
 			<div class="grid gap-4 sm:grid-cols-2">
-				<div class="sm:col-span-2">
-					<Switch
-						id="tag-measure-enabled"
-						bind:checked={cfg.enricher.tag_measure.enabled}
-						label="Schedule measurement runs"
-					/>
-				</div>
 				<UnitField
-					id="tag-measure-interval"
-					label="Interval"
-					unit="days"
+					id="tag-measure-keep-runs"
+					label="Runs retained"
+					unit="runs"
 					type="number"
 					inputmode="numeric"
-					min="1"
-					disabled={tagSchedulesLocked}
-					bind:value={cfg.enricher.tag_measure.interval}
+					min="0"
+					hint="Measurement runs kept by the sweep's retention prune; 0 keeps every run."
+					bind:value={cfg.enricher.tag_measure.keep_runs}
 				/>
-				<UnitField
-					id="tag-measure-time"
-					label="Preferred time"
-					mono
-					placeholder="03:00"
-					pattern="([01][0-9]|2[0-3]):[0-5][0-9]"
-					hint="HH:MM, 24-hour."
-					disabled={tagSchedulesLocked}
-					bind:value={cfg.enricher.tag_measure.time}
-				/>
-				<div class="sm:col-span-2">
-					<Switch
-						id="tag-measure-after-enrichment-batch"
-						bind:checked={cfg.enricher.tag_measure.after_enrichment_batch}
-						label="Measure after each consume and reenrich batch"
-					/>
-				</div>
 			</div>
 		</Card>
 

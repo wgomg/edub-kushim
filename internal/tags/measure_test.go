@@ -85,7 +85,7 @@ func TestRunnerRunWritesRecords(t *testing.T) {
 	database.MustAddDocumentTag(t, client.Queries, doc1, compound)
 
 	runID := uuid.New()
-	report, err := NewRunner(client, nil).Run(ctx, runID)
+	report, err := NewRunner(client, nil, 0).Run(ctx, runID)
 	if err != nil {
 		t.Fatalf("Run: %v", err)
 	}
@@ -193,7 +193,7 @@ func TestRunnerRunFailsOnCanceledContext(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 
-	if _, err := NewRunner(client, nil).Run(ctx, uuid.New()); err == nil {
+	if _, err := NewRunner(client, nil, 0).Run(ctx, uuid.New()); err == nil {
 		t.Error("Run with a canceled context should fail")
 	}
 }
@@ -265,5 +265,71 @@ func TestLatestWorklists(t *testing.T) {
 	}
 	if len(snap.Worklists.Twins) != 1 || snap.Worklists.Twins[0].A != "firm a" {
 		t.Errorf("Twins = %+v, want only the newest run's twin", snap.Worklists.Twins)
+	}
+}
+
+// TestRunnerRunPrunesOutsideKeepRuns pins the sweep's retention: after the sweep commits, runs beyond
+// keep_runs are deleted while the newest coverage run survives the window unconditionally.
+func TestRunnerRunPrunesOutsideKeepRuns(t *testing.T) {
+	if os.Getenv("TEST_DATABASE_URL") == "" {
+		t.Skip("TEST_DATABASE_URL not set")
+	}
+
+	client := database.NewTestClient(t)
+	database.ResetTestDatabase(client.DB())
+	ctx := context.Background()
+	// the reset leaves the append-only journal, and this test owns its own runs
+	if _, err := client.DB().ExecContext(ctx, "DELETE FROM tag_measurement"); err != nil {
+		t.Fatalf("clear measurement journal: %v", err)
+	}
+	store := NewStore(client.Queries)
+
+	// four stale runs, oldest first: the third carries only coverage rows, the fourth is the pre-sweep
+	// worklist run. The sweep's own run is the newest, so with keep_runs=1 the protected predicates
+	// decide the fate of every stale run.
+	stale := []struct {
+		id       uuid.UUID
+		snapshot time.Time
+		operator Operator
+	}{
+		{uuid.New(), time.Now().Add(-4 * time.Hour), OperatorOverlap},
+		{uuid.New(), time.Now().Add(-3 * time.Hour), OperatorOverlap},
+		{uuid.New(), time.Now().Add(-2 * time.Hour), OperatorCoverage},
+		{uuid.New(), time.Now().Add(-1 * time.Hour), OperatorOverlap},
+	}
+	for _, run := range stale {
+		if err := store.InsertRecords(ctx, run.id, run.snapshot, RuleSetVersion, []Record{{
+			Operator: run.operator,
+			Operands: []string{"stale operand"},
+			Numbers:  map[string]any{NumberJaccard: 0.5},
+			State:    StateSufficient,
+		}}); err != nil {
+			t.Fatalf("insert stale run: %v", err)
+		}
+	}
+
+	doc := database.CreateUniqueDocument(t, client.Queries, "tagmeasure retention doc")
+	tag := database.MustCreateTag(t, client.Queries, "zqretention")
+	database.MustAddDocumentTag(t, client.Queries, doc, tag)
+
+	runID := uuid.New()
+	report, err := NewRunner(client, nil, 1).Run(ctx, runID)
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if report.PrunedRows != 3 {
+		t.Errorf("PrunedRows = %d, want the rows of the three unprotected stale runs", report.PrunedRows)
+	}
+
+	if records := listRunRecords(t, client, runID); len(records) == 0 {
+		t.Error("the sweep's own run lost its records")
+	}
+	if records := listRunRecords(t, client, stale[2].id); len(records) != 1 {
+		t.Errorf("the latest coverage run kept %d records, want 1", len(records))
+	}
+	for _, run := range []uuid.UUID{stale[0].id, stale[1].id, stale[3].id} {
+		if records := listRunRecords(t, client, run); len(records) != 0 {
+			t.Errorf("stale run %s kept %d records, want none", run, len(records))
+		}
 	}
 }
