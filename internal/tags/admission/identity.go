@@ -14,7 +14,6 @@ import (
 	"github.com/wgomg/edub-kushim/internal/llm/analyzer"
 	"github.com/wgomg/edub-kushim/internal/matcher"
 	"github.com/wgomg/edub-kushim/internal/tags"
-	"github.com/wgomg/edub-kushim/internal/tags/policy"
 	"github.com/wgomg/edub-kushim/internal/textnorm"
 	"github.com/wgomg/edub-kushim/internal/types"
 )
@@ -79,8 +78,8 @@ type IdentityPlanInput struct {
 // and the policy decisions journaled per pair. A non-nil error is returned
 // only when the provider account cannot pay; every other failure degrades
 // to leaving the affected names provisional.
-func (a *Adjudicator) PlanIdentity(ctx context.Context, in IdentityPlanInput, reqID string) ([]string, tags.Plan, []policy.Decision, error) {
-	decisions := policy.Evaluate(in.Names, in.Ranked)
+func (a *Adjudicator) PlanIdentity(ctx context.Context, in IdentityPlanInput, reqID string) ([]string, tags.Plan, []tags.PolicyDecision, error) {
+	decisions := tags.EvaluatePolicy(in.Names, in.Ranked)
 	plan := tags.Plan{}
 	aliasMap := a.aliasMapFor(ctx, in.Names, reqID)
 
@@ -168,7 +167,7 @@ func (a *Adjudicator) PlanIdentity(ctx context.Context, in IdentityPlanInput, re
 			flagged[cand.name] = true
 			addPair(cand.name, existing, 0)
 		}
-		if i < len(decisions) && decisions[i].Reason == policy.ReasonBand && decisions[i].Target != "" {
+		if i < len(decisions) && decisions[i].Reason == tags.PolicyReasonBand && decisions[i].Target != "" {
 			flagged[cand.name] = true
 			addPair(cand.name, decisions[i].Target, decisions[i].Sim)
 		}
@@ -949,7 +948,7 @@ func (a *Adjudicator) recordIdentityPair(ctx context.Context, docID int64, p *id
 	if docID <= 0 {
 		return
 	}
-	a.writeVerdictEvent(ctx, docID, policy.Decision{
+	a.writeVerdictEvent(ctx, docID, tags.PolicyDecision{
 		Query:  p.query,
 		Target: p.target,
 		Output: p.query,

@@ -9,7 +9,6 @@ import (
 	"github.com/wgomg/edub-kushim/internal/config"
 	"github.com/wgomg/edub-kushim/internal/database"
 	"github.com/wgomg/edub-kushim/internal/tags"
-	"github.com/wgomg/edub-kushim/internal/tags/policy"
 	"github.com/wgomg/edub-kushim/internal/textnorm"
 	"github.com/wgomg/edub-kushim/internal/types"
 )
@@ -348,7 +347,7 @@ func (r *Reconciler) applyKeepFlip(ctx context.Context, e *entry, blocklist map[
 		Sim:           e.freshSim,
 		Verdict:       e.freshVerdict,
 		VerdictModel:  sql.NullString{String: e.freshModel, Valid: e.freshModel != ""},
-		PolicyVersion: policy.Version,
+		PolicyVersion: tags.PolicyVersion,
 	}); err != nil {
 		return 0, false, fmt.Errorf("upsert verdict: %w", err)
 	}
@@ -414,7 +413,7 @@ func (r *Reconciler) upsertVerdict(ctx context.Context, e *entry) error {
 		Sim:           e.freshSim,
 		Verdict:       e.freshVerdict,
 		VerdictModel:  sql.NullString{String: e.freshModel, Valid: e.freshModel != ""},
-		PolicyVersion: policy.Version,
+		PolicyVersion: tags.PolicyVersion,
 	})
 	return err
 }

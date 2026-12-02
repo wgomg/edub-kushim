@@ -28,7 +28,6 @@ import (
 	"github.com/wgomg/edub-kushim/internal/tags"
 	"github.com/wgomg/edub-kushim/internal/tags/admission"
 	"github.com/wgomg/edub-kushim/internal/tags/curation"
-	"github.com/wgomg/edub-kushim/internal/tags/policy"
 	"github.com/wgomg/edub-kushim/internal/task"
 	"github.com/wgomg/edub-kushim/internal/textnorm"
 	"github.com/wgomg/edub-kushim/internal/tools"
@@ -439,12 +438,12 @@ func (e *Enricher) Enrich(ctx context.Context, document database.Document, repor
 	identityStart := time.Now()
 	report("identity", "", 0)
 	ranked, err := e.runner.RankTags(ctx, document.DocumentID, analysis.Tags)
-	var decisions []policy.Decision
+	var decisions []tags.PolicyDecision
 	var identityPlan tags.Plan
 	if err != nil {
 		e.logger.Error(logId, "identity planning: matcher rank failed: %v", err)
 		for _, tag := range analysis.Tags {
-			e.logger.Info(logId, "policy[%s]: keep %q (reason=rank_unavailable)", policy.Version, tag)
+			e.logger.Info(logId, "policy[%s]: keep %q (reason=rank_unavailable)", tags.PolicyVersion, tag)
 		}
 		identityPlan, err = e.tag.PlanRegistration(ctx, analysis.Tags)
 		if err != nil {
@@ -687,7 +686,7 @@ func (e *Enricher) Enrich(ctx context.Context, document database.Document, repor
 		if err := txQ.AddDocumentTag(ctx, database.AddDocumentTagParams{
 			DocumentID: document.ID,
 			TagID:      tagID,
-			Source:     curation.DocumentTagSourceEnrich,
+			Source:     tags.DocumentTagSourceEnrich,
 		}); err != nil {
 			return nil, DocumentCounts{}, &task.Error{ReqID: logId, Err: fmt.Errorf("add document tag: %w", err)}
 		}

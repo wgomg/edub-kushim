@@ -16,7 +16,6 @@ import (
 	"github.com/wgomg/edub-kushim/internal/log"
 	"github.com/wgomg/edub-kushim/internal/matcher"
 	"github.com/wgomg/edub-kushim/internal/tags"
-	"github.com/wgomg/edub-kushim/internal/tags/curation"
 	"github.com/wgomg/edub-kushim/internal/task"
 	"github.com/wgomg/edub-kushim/internal/tools"
 )
@@ -707,7 +706,7 @@ func (a *AuditRunner) persistDocument(ctx context.Context, docID, sweep int64, r
 	}
 
 	for _, f := range fills {
-		if err := q.AddDocumentTag(ctx, database.AddDocumentTagParams{DocumentID: docID, TagID: f.tagID, Source: curation.DocumentTagSourceAudit}); err != nil {
+		if err := q.AddDocumentTag(ctx, database.AddDocumentTagParams{DocumentID: docID, TagID: f.tagID, Source: tags.DocumentTagSourceAudit}); err != nil {
 			return fmt.Errorf("attach audited tag %q: %w", f.dim, err)
 		}
 	}

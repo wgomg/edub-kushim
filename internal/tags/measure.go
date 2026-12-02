@@ -454,3 +454,35 @@ func partProductivity(compounds []compound) map[string]int64 {
 	}
 	return out
 }
+
+// AliasResolver resolves a tag name to its canonical (alias-collapsed)
+// form; the curation tag service is the production implementation.
+type AliasResolver interface {
+	Resolve(name string) string
+}
+
+// SelfAliasResolver maps every name to itself; NewExtensionReader uses it
+// when no alias resolver is provided.
+type SelfAliasResolver struct{}
+
+// Resolve maps a name to itself.
+func (SelfAliasResolver) Resolve(name string) string { return name }
+
+// ExtensionReader canonicalizes tag names through the alias resolver
+// before readings are recorded, so aliased names collapse onto their
+// canonical form in the measurement vocabulary.
+type ExtensionReader struct {
+	aliases AliasResolver
+}
+
+// NewExtensionReader wires the reader; a nil resolver falls back to the
+// identity mapping.
+func NewExtensionReader(aliases AliasResolver) *ExtensionReader {
+	if aliases == nil {
+		aliases = SelfAliasResolver{}
+	}
+	return &ExtensionReader{aliases: aliases}
+}
+
+// Canonical resolves a name through the alias resolver.
+func (r *ExtensionReader) Canonical(name string) string { return r.aliases.Resolve(name) }

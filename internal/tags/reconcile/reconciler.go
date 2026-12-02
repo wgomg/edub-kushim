@@ -284,10 +284,14 @@ type entry struct {
 	skipReason   string
 }
 
-// Run performs one reconciliation pass: it sweeps the recorded evidence, re-judges what changed, and applies
-// or plans the outcomes. progress, if nil, is ignored; report-only runs fill the planned lists without
-// applying anything. A store unchanged since the last completed run with no work due reports ZeroWork
-// without building the store view, and a failed run re-arms the store-changed signal for the next one.
+// Run performs one reconciliation pass: it sweeps the recorded evidence, re-judges what changed, and
+// applies or plans the outcomes. The passes run in a fixed order, all inside this package: evidence.go
+// re-ranks and re-judges the worklist, compounds.go disposes stored compounds, apply.go applies the
+// flips, then sweeps.go and its arm files run the twin, KB-mint, KB-not-subject, promoted, orphan, and
+// the retention and provisional arms. progress, if nil, is ignored; report-only runs fill the planned
+// lists without applying anything. A store unchanged since the last completed run with no work due reports
+// ZeroWork without building the store view, and a failed run re-arms the store-changed signal for the
+// next one.
 func (r *Reconciler) Run(ctx context.Context, progress task.ProgressFunc) (Report, error) {
 	report, err := r.run(ctx, progress)
 	if err != nil {

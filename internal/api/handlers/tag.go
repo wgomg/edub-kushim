@@ -258,7 +258,7 @@ func (h *TagHandler) Update(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	results, err := h.tag.Update(ctx, []curation.TagUpdatePair{{ID: id, Name: req.Name}})
+	results, err := h.tag.Update(ctx, []tags.TagUpdatePair{{ID: id, Name: req.Name}})
 	if err != nil {
 		if isMatcherUnavailable(err) {
 			matcherUnavailableResponse(w)

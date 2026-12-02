@@ -858,7 +858,7 @@ for i := range 2 {
     `Adjudicator.ApplyDeletedTagPolicy` applies the deleted-tag blocklist after it.
 11. **Identity** (`enricher.go`, `identity.go`): `Runner.RankTags` ranks LLM
     tags against canonical existing tags, then the identity pipeline applies
-    house form, aliases, and key equality, and `policy.Evaluate` generates
+    house form, aliases, and key equality, and `tags.EvaluatePolicy` generates
     identity + gate subjects. Proposed folds are first screened by the **relation
     gate** (`Runner.JudgeTagRelations`): an unrelated pair is dropped and the
     candidate registers as its own value, while related pairs are confirmed by the
@@ -872,7 +872,7 @@ for i := range 2 {
     only the missing ones pending; a disabled, failing, or ambiguous
     adjudication leaves the claim pending — the candidate registers
     provisionally; a credit-exhaustion failure pauses the batch instead.
-12. **Tag admission decision** (`internal/tags/admission/adjudicator.go`, `Adjudicator.ApplyTagQuality`): only when
+12. **Tag admission decision** (`internal/tags/admission/quality.go`, `Adjudicator.ApplyTagQuality`): only when
     `enricher.tag_quality.enabled` is true. Novel tags — identity-planned outputs
     whose normalized names are absent from the vocabulary — are resolved by the
     pinned admission decision (`tags.DecideAdmission`) over their features: the

@@ -74,7 +74,6 @@ edub-kushim/
 │   ├── tags  # tag subsystem: store, measurement, identity, decisions, worklists
 │   │   ├── admission  # tag admission: adjudicator, identity resolver, audit runner
 │   │   ├── curation  # tag vocabulary services for operators and adapters
-│   │   ├── policy  # pure candidate generation: identity and band subjects
 │   │   └── reconcile  # scheduled re-adjudication: worklist, evidence, apply, sweeps
 │   ├── task  # task system: batches, enqueue, catalog, runner, locks
 │   ├── testutil  # test helpers: config fixtures, minimal PDFs, assertions

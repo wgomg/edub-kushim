@@ -8,7 +8,6 @@ import (
 	"github.com/wgomg/edub-kushim/internal/llm/analyzer"
 	"github.com/wgomg/edub-kushim/internal/matcher"
 	"github.com/wgomg/edub-kushim/internal/tags"
-	"github.com/wgomg/edub-kushim/internal/tags/policy"
 	"github.com/wgomg/edub-kushim/internal/types"
 )
 
@@ -96,8 +95,8 @@ func (r *Reconciler) evidencePass(ctx context.Context, cfg *config.Config, workl
 			synth.Candidates = append(synth.Candidates, c)
 		}
 
-		decisions := policy.Evaluate([]string{e.query}, []matcher.RankResult{synth})
-		if decisions[0].Reason == policy.ReasonBand {
+		decisions := tags.EvaluatePolicy([]string{e.query}, []matcher.RankResult{synth})
+		if decisions[0].Reason == tags.PolicyReasonBand {
 			bandEntries = append(bandEntries, e)
 		}
 	}

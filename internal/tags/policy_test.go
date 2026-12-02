@@ -1,4 +1,4 @@
-package policy
+package tags
 
 import (
 	"testing"
@@ -19,32 +19,32 @@ func TestEvaluate(t *testing.T) {
 		name    string
 		queries []string
 		ranked  []matcher.RankResult
-		want    []Decision
+		want    []PolicyDecision
 	}{
 		{
 			name:    "short slice falls back to query",
 			queries: []string{"a", "b", "c"},
 			ranked:  []matcher.RankResult{mkResult()},
-			want: []Decision{
-				{Query: "a", Output: "a", Action: ActionPassthrough, Reason: ReasonNoCandidates},
-				{Query: "b", Output: "b", Action: ActionPassthrough, Reason: ReasonShortSlice},
-				{Query: "c", Output: "c", Action: ActionPassthrough, Reason: ReasonShortSlice},
+			want: []PolicyDecision{
+				{Query: "a", Output: "a", Action: PolicyActionPassthrough, Reason: PolicyReasonNoCandidates},
+				{Query: "b", Output: "b", Action: PolicyActionPassthrough, Reason: PolicyReasonShortSlice},
+				{Query: "c", Output: "c", Action: PolicyActionPassthrough, Reason: PolicyReasonShortSlice},
 			},
 		},
 		{
 			name:    "nil ranked falls back to every query",
 			queries: []string{"a", "b"},
-			want: []Decision{
-				{Query: "a", Output: "a", Action: ActionPassthrough, Reason: ReasonShortSlice},
-				{Query: "b", Output: "b", Action: ActionPassthrough, Reason: ReasonShortSlice},
+			want: []PolicyDecision{
+				{Query: "a", Output: "a", Action: PolicyActionPassthrough, Reason: PolicyReasonShortSlice},
+				{Query: "b", Output: "b", Action: PolicyActionPassthrough, Reason: PolicyReasonShortSlice},
 			},
 		},
 		{
 			name:    "empty candidates passes the query through",
 			queries: []string{"foo"},
 			ranked:  []matcher.RankResult{mkResult()},
-			want: []Decision{
-				{Query: "foo", Output: "foo", Action: ActionPassthrough, Reason: ReasonNoCandidates},
+			want: []PolicyDecision{
+				{Query: "foo", Output: "foo", Action: PolicyActionPassthrough, Reason: PolicyReasonNoCandidates},
 			},
 		},
 		{
@@ -53,8 +53,8 @@ func TestEvaluate(t *testing.T) {
 			ranked: []matcher.RankResult{
 				mkResult(cand("foo", 1.0), cand("bar", 0.5)),
 			},
-			want: []Decision{
-				{Query: "foo", Output: "foo", Target: "foo", Sim: 1.0, Action: ActionReplace, Reason: ReasonIdentity},
+			want: []PolicyDecision{
+				{Query: "foo", Output: "foo", Target: "foo", Sim: 1.0, Action: PolicyActionReplace, Reason: PolicyReasonIdentity},
 			},
 		},
 		{
@@ -63,61 +63,61 @@ func TestEvaluate(t *testing.T) {
 			ranked: []matcher.RankResult{
 				mkResult(cand("foobar", 0.92), cand("bar", 0.5)),
 			},
-			want: []Decision{
-				{Query: "foo", Output: "foo", Target: "foobar", Sim: 0.92, Action: ActionKeep, Reason: ReasonBand},
+			want: []PolicyDecision{
+				{Query: "foo", Output: "foo", Target: "foobar", Sim: 0.92, Action: PolicyActionKeep, Reason: PolicyReasonBand},
 			},
 		},
 		{
 			name:    "high similarity stays a band subject",
 			queries: []string{"social revolution"},
 			ranked:  []matcher.RankResult{mkResult(cand("revolution", 0.99))},
-			want: []Decision{
-				{Query: "social revolution", Output: "social revolution", Target: "revolution", Sim: 0.99, Action: ActionKeep, Reason: ReasonBand},
+			want: []PolicyDecision{
+				{Query: "social revolution", Output: "social revolution", Target: "revolution", Sim: 0.99, Action: PolicyActionKeep, Reason: PolicyReasonBand},
 			},
 		},
 		{
 			name:    "partial token overlap stays a band subject",
 			queries: []string{"access control"},
 			ranked:  []matcher.RankResult{mkResult(cand("remote control", 0.92))},
-			want: []Decision{
-				{Query: "access control", Output: "access control", Target: "remote control", Sim: 0.92, Action: ActionKeep, Reason: ReasonBand},
+			want: []PolicyDecision{
+				{Query: "access control", Output: "access control", Target: "remote control", Sim: 0.92, Action: PolicyActionKeep, Reason: PolicyReasonBand},
 			},
 		},
 		{
 			name:    "negation pair stays a band subject",
 			queries: []string{"anti fascism"},
 			ranked:  []matcher.RankResult{mkResult(cand("fascism", 0.95))},
-			want: []Decision{
-				{Query: "anti fascism", Output: "anti fascism", Target: "fascism", Sim: 0.95, Action: ActionKeep, Reason: ReasonBand},
+			want: []PolicyDecision{
+				{Query: "anti fascism", Output: "anti fascism", Target: "fascism", Sim: 0.95, Action: PolicyActionKeep, Reason: PolicyReasonBand},
 			},
 		},
 		{
 			name:    "subset direction stays a band subject",
 			queries: []string{"democracy"},
 			ranked:  []matcher.RankResult{mkResult(cand("direct democracy", 0.89))},
-			want: []Decision{
-				{Query: "democracy", Output: "democracy", Target: "direct democracy", Sim: 0.89, Action: ActionKeep, Reason: ReasonBand},
+			want: []PolicyDecision{
+				{Query: "democracy", Output: "democracy", Target: "direct democracy", Sim: 0.89, Action: PolicyActionKeep, Reason: PolicyReasonBand},
 			},
 		},
 		{
 			name:    "disjoint candidate stays a band subject",
 			queries: []string{"foo"},
 			ranked:  []matcher.RankResult{mkResult(cand("bar", 0.5))},
-			want: []Decision{
-				{Query: "foo", Output: "foo", Target: "bar", Sim: 0.5, Action: ActionKeep, Reason: ReasonBand},
+			want: []PolicyDecision{
+				{Query: "foo", Output: "foo", Target: "bar", Sim: 0.5, Action: PolicyActionKeep, Reason: PolicyReasonBand},
 			},
 		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := Evaluate(tt.queries, tt.ranked)
+			got := EvaluatePolicy(tt.queries, tt.ranked)
 			assertDecisions(t, got, tt.want)
 		})
 	}
 }
 
-func assertDecisions(t *testing.T, got, want []Decision) {
+func assertDecisions(t *testing.T, got, want []PolicyDecision) {
 	t.Helper()
 	if len(got) != len(want) {
 		t.Fatalf("decision count = %d, want %d (got=%+v want=%+v)", len(got), len(want), got, want)

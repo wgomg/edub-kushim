@@ -148,7 +148,7 @@ func (s *TagAudit) ApplyFlag(ctx context.Context, documentID int64, tagName stri
 	if err := s.queries.AddDocumentTag(ctx, database.AddDocumentTagParams{
 		DocumentID: documentID,
 		TagID:      tag.ID,
-		Source:     DocumentTagSourceAudit,
+		Source:     tags.DocumentTagSourceAudit,
 	}); err != nil {
 		return errs.FromDB(err, "attach audited tag")
 	}

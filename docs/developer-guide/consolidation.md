@@ -25,8 +25,7 @@ packages that run in both binaries, while the CGo-gated model stays in the daemo
 
 | Package                   | Role                                                                                                                                                                                                 |
 | ------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `internal/tags`           | canonical-form identity mechanics: house form (M1), lemma/stem signatures (M2, evidence only), key equality (M3), tie-break (M4), variant classes (M8), alias/evidence types, deterministic planning |
-| `internal/tags/policy`    | pure candidate generation: identity + band subjects, no logging, no config                                                                                                                           |
+| `internal/tags`           | canonical-form identity mechanics: house form (M1), lemma/stem signatures (M2, evidence only), key equality (M3), tie-break (M4), variant classes (M8), alias/evidence types, deterministic planning, pinned candidate generation (identity + band subjects) |
 | `internal/tags/admission` | admission seams: alias lookup, identity planning, judge/adjudicator orchestration, tag-quality gating, plan application                                                                              |
 | `internal/enrichment`     | coordinator: runs the pipeline and calls the admission seams                                                                                                                                         |
 | `internal/tags/reconcile` | scheduled re-adjudication + log bootstrap parser                                                                                                                                                     |
@@ -75,7 +74,7 @@ task can recover history the database never captured.
 
 ### 2.1 The mechanical body
 
-The mechanics (`internal/tags/identity.go`) are pure and shared by the admin and emission
+The mechanics (`internal/tags/identitynames.go`) are pure and shared by the admin and emission
 registration paths ([spec](../specs/tags/canonical-form.md) §3.2):
 
 - **M1 — house form**: word ordinals (`nineteenth century` → `19th century`) and roman
@@ -127,11 +126,11 @@ verdicts cached under the identity rule set.
 
 ### 2.2 Candidate generation and the gate
 
-`internal/tags/policy.Evaluate(queries, ranked) []Decision` is a pure function — no
+`tags.EvaluatePolicy(queries, ranked) []PolicyDecision` is a pure function — no
 logging, no config, no I/O. Per query it runs: **passthrough** (short slices, no
 candidates), **identity** (exact equality with a store tag → replace; the bulk of real
 traffic), **band subjects** (everything else: the query keeps its name and the top
-candidate is recorded as a gate subject). `policy.Version` is the policy version stamped
+candidate is recorded as a gate subject). `tags.PolicyVersion` is the policy version stamped
 on stored verdicts — bumping it marks all stored verdicts stale to the reconciler. The
 pair judge sees only the two terms of a pair; the similarity that selected the pair is
 never part of its prompt.
@@ -495,7 +494,7 @@ lock-drain-heartbeat discipline for the pass.
   pair becomes pending same-intent evidence the identity pass settles.
 
 **Re-adjudication is policy replay**: each pair gets a fresh rank, is evaluated through
-`policy.Evaluate` on the current store, and band survivors are re-adjudicated; a verdict
+`tags.EvaluatePolicy` on the current store, and band survivors are re-adjudicated; a verdict
 flip must be confirmed by a second, **orientation-reversed** adjudication before it
 applies (a deterministic variant pair confirms through its own class). A `same` flip
 aliases the loser onto the canonical; a `keep` flip resolves the pair's affected documents
@@ -710,7 +709,7 @@ quality band constants are internals; see the
   — flip behavior only starts with the second run.
 - **`identity_candidate_similarity: 0` disables candidate generation** — `Rank` returns
   no candidates, so every name passes through. That is the documented knob, not a bug.
-- **Verdicts are cache-scoped to their version constant** — bumping `policy.Version`,
+- **Verdicts are cache-scoped to their version constant** — bumping `tags.PolicyVersion`,
   `IdentityRuleSetVersion`, `TagQualityVersion`, `TagPartDimensionVersion`, or
   `TagSplitVersion` retires that layer's cached rows at once; until the reconciler runs,
   every affected pair is re-judged fresh, bounded by the caps. Identity holds are the

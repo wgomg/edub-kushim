@@ -283,7 +283,6 @@ test-short:
 		./internal/backup/ \
 		./internal/types/ \
 		./internal/tags/ \
-		./internal/tags/policy/ \
 		./internal/ops/flags/ \
 		./internal/ops/container/ \
 		./internal/ops/tagmaintenance/ \
@@ -316,7 +315,6 @@ test-verbose:
 		./internal/backup/ \
 		./internal/types/ \
 		./internal/tags/ \
-		./internal/tags/policy/ \
 		./internal/ops/flags/ \
 		./internal/ops/container/ \
 		./internal/ops/tagmaintenance/ \

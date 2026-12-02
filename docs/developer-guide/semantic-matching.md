@@ -131,7 +131,7 @@ If the floor is 0 or the store is empty, queries pass through with no candidates
 The decisions these outputs feed — identity resolution, the same-intent gate, the quality
 gate — live in [consolidation](consolidation.md) §2. `Runner.RankTags` wraps the call
 with the configured timeout; the enricher applies the identity pipeline locally with
-candidate generation from `policy.Evaluate`.
+candidate generation from `tags.EvaluatePolicy`.
 
 ## 7. Interfaces and RPC
 

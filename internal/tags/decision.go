@@ -3,6 +3,7 @@ package tags
 import (
 	"time"
 
+	"github.com/wgomg/edub-kushim/internal/matcher"
 	"github.com/wgomg/edub-kushim/internal/types"
 )
 
@@ -154,6 +155,24 @@ func DecideAdmission(f AdmissionFeatures) AdmissionDecision {
 func KBNotSubjectRetire(kb, subjectMatter, abstained bool) bool {
 	return kb && !subjectMatter && !abstained
 }
+
+// ReasonKBNotSubject marks a knowledge-base nomination the judge answered is not a subject matter of
+// the document: the injection carries no document-emission evidence to contradict that answer, so the
+// single-signal gray band does not apply and the value is retired instead of held for review.
+const ReasonKBNotSubject = "kb_not_subject"
+
+// KBNotSubjectOutcome is what one knowledge-base subject-matter removal decided under the tag row lock:
+// the value was removed with its evidence, an operator decision protects it, or the value's existence,
+// origin or verdict no longer satisfies the retire condition.
+type KBNotSubjectOutcome int
+
+// The three removal outcomes; skipped is the zero value, so an outcome that was never set never reads as a
+// removal.
+const (
+	KBNotSubjectSkipped KBNotSubjectOutcome = iota
+	KBNotSubjectRemoved
+	KBNotSubjectProtected
+)
 
 // CompositionFeatures is one compound candidate's evidence for the split gate. The fold sets exactly one of
 // PartsDimensional and PartsNotDimensional and exactly one compound status — or the deferred and unavailable
@@ -368,4 +387,81 @@ type RetentionFeatures struct {
 // stays for review — absence of evidence never removes (docs/specs/tags/definition.md §6.4).
 func DecideRetention(f RetentionFeatures) bool {
 	return (f.DecidedDrop || f.RejectStamped) && !f.IdentityHeld && !f.LiveMassZero && f.DecisionOld
+}
+
+// PolicyVersion is bumped whenever the policy's gates, guards, thresholds, or band semantics change. v2
+// re-judges the cached pair verdicts: the judge's answer became a typed relation with an explicit canonical
+// direction, so a verdict stamped under v1 is never reused. The staged design is fully specified in
+// docs/specs/tags/definition.md §6.5.
+const PolicyVersion = "v2"
+
+// PolicyAction is what the policy says about a candidate tag's name.
+type PolicyAction int
+
+// The actions a policy decision can take: pass the query through unchanged (no usable evidence), mark an
+// exact identity match, or keep the query beside an ambiguous-band neighbour.
+const (
+	PolicyActionPassthrough PolicyAction = iota
+	PolicyActionReplace
+	PolicyActionKeep
+)
+
+// PolicyReason names why a policy decision took its action, the audit trail of the pinned rules.
+type PolicyReason string
+
+// The reasons a policy decision can carry: an exact identity on the top candidate, the ambiguous band
+// between candidates, no candidates at all, or the ranked slice being shorter than the query list.
+const (
+	PolicyReasonIdentity     PolicyReason = "identity"
+	PolicyReasonBand         PolicyReason = "ambiguous_band"
+	PolicyReasonNoCandidates PolicyReason = "no_candidates"
+	PolicyReasonShortSlice   PolicyReason = "short_slice"
+)
+
+// PolicyDecision is the pinned matcher-policy outcome for one query: the query, the output name seeded with
+// the query and overwritten by the identity plan, the candidate it judged and the similarity that informed
+// it, and the action and reason.
+type PolicyDecision struct {
+	Query  string
+	Output string
+	Target string
+	Sim    float64
+	Action PolicyAction
+	Reason PolicyReason
+}
+
+// EvaluatePolicy decides each query against the ranked result at the matching position; queries beyond the
+// ranked slice pass through unchanged.
+func EvaluatePolicy(queries []string, ranked []matcher.RankResult) []PolicyDecision {
+	decisions := make([]PolicyDecision, len(queries))
+	for i, query := range queries {
+		decisions[i] = evaluate(query, ranked, i)
+	}
+	return decisions
+}
+
+func evaluate(query string, ranked []matcher.RankResult, i int) PolicyDecision {
+	d := PolicyDecision{Query: query, Output: query, Action: PolicyActionPassthrough, Reason: PolicyReasonShortSlice}
+	if i >= len(ranked) {
+		return d
+	}
+
+	if len(ranked[i].Candidates) == 0 {
+		d.Reason = PolicyReasonNoCandidates
+		return d
+	}
+
+	cand := ranked[i].Candidates[0]
+	d.Target = cand.Tag
+	d.Sim = cand.Similarity
+
+	if cand.Tag == query {
+		d.Action = PolicyActionReplace
+		d.Reason = PolicyReasonIdentity
+		return d
+	}
+
+	d.Action = PolicyActionKeep
+	d.Reason = PolicyReasonBand
+	return d
 }

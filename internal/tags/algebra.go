@@ -3,7 +3,7 @@
 // shape classification, the staged admission decision, the derived review
 // worklists, the measurement sweep, and the snapshot view the sweep reads.
 // The subsystem's contracts are specified in docs/specs/tags (entry point:
-// docs/specs/tags/overview.md); the pinned admission rules live in tags/policy, the LLM machinery in
+// docs/specs/tags/overview.md); the pinned admission rules live in this package, the LLM machinery in
 // tags/admission, the human operations in tags/curation, and the scheduled maintenance in
 // tags/reconcile.
 package tags

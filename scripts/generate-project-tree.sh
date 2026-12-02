@@ -82,7 +82,6 @@ declare -A description=(
   ["internal/tags"]="tag subsystem: store, measurement, identity, decisions, worklists"
   ["internal/tags/admission"]="tag admission: adjudicator, identity resolver, audit runner"
   ["internal/tags/curation"]="tag vocabulary services for operators and adapters"
-  ["internal/tags/policy"]="pure candidate generation: identity and band subjects"
   ["internal/tags/reconcile"]="scheduled re-adjudication: worklist, evidence, apply, sweeps"
   ["internal/task"]="task system: batches, enqueue, catalog, runner, locks"
   ["internal/testutil"]="test helpers: config fixtures, minimal PDFs, assertions"

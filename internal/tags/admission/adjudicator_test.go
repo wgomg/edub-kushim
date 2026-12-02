@@ -20,7 +20,6 @@ import (
 	"github.com/wgomg/edub-kushim/internal/log"
 	"github.com/wgomg/edub-kushim/internal/matcher"
 	"github.com/wgomg/edub-kushim/internal/tags"
-	"github.com/wgomg/edub-kushim/internal/tags/policy"
 	"github.com/wgomg/edub-kushim/internal/testutil"
 	"github.com/wgomg/edub-kushim/internal/tools"
 	"github.com/wgomg/edub-kushim/internal/types"
@@ -1178,7 +1177,7 @@ func TestWriteVerdictEvent_ConflictReReadsStoredVerdict(t *testing.T) {
 		Sim:           0.81,
 		Verdict:       types.TagVerdicts.Variant,
 		VerdictModel:  sql.NullString{String: "other-model", Valid: true},
-		PolicyVersion: policy.Version,
+		PolicyVersion: tags.PolicyVersion,
 	})
 	if err != nil {
 		t.Fatalf("seed fresh verdict: %v", err)
@@ -1188,7 +1187,7 @@ func TestWriteVerdictEvent_ConflictReReadsStoredVerdict(t *testing.T) {
 	bp.verdict = types.TagVerdicts.Same
 	bp.model = "test-model"
 
-	a.writeVerdictEvent(context.Background(), docID, policy.Decision{
+	a.writeVerdictEvent(context.Background(), docID, tags.PolicyDecision{
 		Query:  "democratic socialism",
 		Target: "social democracy",
 		Sim:    0.81,

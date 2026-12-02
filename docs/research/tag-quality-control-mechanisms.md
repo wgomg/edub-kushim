@@ -288,7 +288,7 @@ that cut 68% of recommended keyphrases while *increasing* sales 10% [1]. Cost he
 is bounded by construction, the same way the tag adjudicator's band is: one call
 per document that births a novel term, verdicts cached per tag name across
 documents (the `tag_verdict_event` pattern generalized to a `tag_quality_event`
-table, pinned to `policy.Version`), so a full-corpus re-enrichment pays per
+table, pinned to `tags.PolicyVersion`), so a full-corpus re-enrichment pays per
 *distinct new term*, not per assignment.
 
 Judge hygiene, each rule evidence-backed:

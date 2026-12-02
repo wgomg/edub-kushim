@@ -49,7 +49,7 @@ func TestTag_NormalizeAtSave(t *testing.T) {
 		testutil.AssertEqual(t, createResults[0].Status, types.Created, "created")
 		id := createResults[0].Entity.ID
 
-		updateResults, err := svc.Update(ctx, []TagUpdatePair{
+		updateResults, err := svc.Update(ctx, []tags.TagUpdatePair{
 			{ID: id, Name: "machine learning"},
 		})
 		testutil.AssertNoError(t, err, "update")
@@ -272,7 +272,7 @@ func TestTag_Update_OnlyReembedsPromotedTags(t *testing.T) {
 	}
 
 	// Rename the promoted tag — the new normalized name should enter the store.
-	updateResults, err := svc.Update(ctx, []TagUpdatePair{
+	updateResults, err := svc.Update(ctx, []tags.TagUpdatePair{
 		{ID: promotedID, Name: "update-reembed-dst"},
 	})
 	testutil.AssertNoError(t, err, "update promoted tag")
@@ -1345,7 +1345,7 @@ func TestTag_RemoveKBNotSubject(t *testing.T) {
 
 		outcome, err := svc.RemoveKBNotSubject(ctx, 999999)
 		testutil.AssertNoError(t, err, "remove")
-		testutil.AssertEqual(t, outcome, KBNotSubjectSkipped, "a missing row is a skip, not a failure")
+		testutil.AssertEqual(t, outcome, tags.KBNotSubjectSkipped, "a missing row is a skip, not a failure")
 	})
 
 	t.Run("removes a stored kb term and its evidence", func(t *testing.T) {
@@ -1355,7 +1355,7 @@ func TestTag_RemoveKBNotSubject(t *testing.T) {
 
 		outcome, err := svc.RemoveKBNotSubject(ctx, id)
 		testutil.AssertNoError(t, err, "remove")
-		testutil.AssertEqual(t, outcome, KBNotSubjectRemoved, "outcome")
+		testutil.AssertEqual(t, outcome, tags.KBNotSubjectRemoved, "outcome")
 
 		if _, err := client.Queries.GetTag(ctx, id); !errors.Is(err, sql.ErrNoRows) {
 			t.Errorf("the tag row should be gone, got err %v", err)
@@ -1383,7 +1383,7 @@ func TestTag_RemoveKBNotSubject(t *testing.T) {
 
 		outcome, err := svc.RemoveKBNotSubject(ctx, id)
 		testutil.AssertNoError(t, err, "remove")
-		testutil.AssertEqual(t, outcome, KBNotSubjectProtected, "an operator decision protects the row")
+		testutil.AssertEqual(t, outcome, tags.KBNotSubjectProtected, "an operator decision protects the row")
 
 		if _, err := client.Queries.GetTag(ctx, id); err != nil {
 			t.Errorf("the accepted row must stay, got err %v", err)
@@ -1404,7 +1404,7 @@ func TestTag_RemoveKBNotSubject(t *testing.T) {
 
 		outcome, err := svc.RemoveKBNotSubject(ctx, id)
 		testutil.AssertNoError(t, err, "remove")
-		testutil.AssertEqual(t, outcome, KBNotSubjectProtected, "operator standing protects the row")
+		testutil.AssertEqual(t, outcome, tags.KBNotSubjectProtected, "operator standing protects the row")
 
 		if _, err := client.Queries.GetTag(ctx, id); err != nil {
 			t.Errorf("the operator-standing row must stay, got err %v", err)
@@ -1420,7 +1420,7 @@ func TestTag_RemoveKBNotSubject(t *testing.T) {
 
 		outcome, err := svc.RemoveKBNotSubject(ctx, id)
 		testutil.AssertNoError(t, err, "remove")
-		testutil.AssertEqual(t, outcome, KBNotSubjectSkipped, "origin mismatch is a skip")
+		testutil.AssertEqual(t, outcome, tags.KBNotSubjectSkipped, "origin mismatch is a skip")
 
 		if _, err := client.Queries.GetTag(ctx, id); err != nil {
 			t.Errorf("the analyzer row must stay, got err %v", err)
@@ -1463,7 +1463,7 @@ func TestTag_RemoveKBNotSubject_UnderVersionBump(t *testing.T) {
 
 		outcome, err := svc.RemoveKBNotSubject(ctx, id)
 		testutil.AssertNoError(t, err, "remove")
-		testutil.AssertEqual(t, outcome, KBNotSubjectSkipped, "an abstained verdict never fires the retire")
+		testutil.AssertEqual(t, outcome, tags.KBNotSubjectSkipped, "an abstained verdict never fires the retire")
 
 		if _, err := client.Queries.GetTag(ctx, id); err != nil {
 			t.Errorf("the tag must stay, got err %v", err)

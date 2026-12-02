@@ -13,30 +13,36 @@ import (
 	"github.com/wgomg/edub-kushim/internal/llm/analyzer"
 	"github.com/wgomg/edub-kushim/internal/log"
 	"github.com/wgomg/edub-kushim/internal/tags"
-	"github.com/wgomg/edub-kushim/internal/tags/curation"
 	"github.com/wgomg/edub-kushim/internal/task"
 	"github.com/wgomg/edub-kushim/internal/textnorm"
 	"github.com/wgomg/edub-kushim/internal/tools"
 	"github.com/wgomg/edub-kushim/internal/types"
 )
 
-// IdentityResolver settles the identity evidence the enricher and the
-// sweeps leave pending: it re-runs the judging body on pending pairs,
-// applies folds and aliases through the curation surface, and reports what
-// it did. It is what the tagidentity verb, the sweep and the task handler
-// share.
+// tagStore is the slice of the curation tag service the resolver reads and writes through: listing store
+// names, recording identity evidence, applying alias plans and renaming tags. Declaring it at the consumer
+// keeps admission free of a curation import; curation's concrete service satisfies it.
+type tagStore interface {
+	ListAll(ctx context.Context) ([]database.Tag, error)
+	RecordIdentityEvidence(ctx context.Context, rows []tags.EvidenceRow) error
+	ApplyAliasPlan(ctx context.Context, actions []tags.AliasAction) ([]tags.AliasOutcome, error)
+	Update(ctx context.Context, pairs []tags.TagUpdatePair) ([]types.UpdateResult[database.Tag], error)
+}
+
+// IdentityResolver settles the identity evidence the enricher and the sweeps leave pending: it re-runs the
+// judging body on pending pairs, applies folds and aliases through its tag store, and reports what it did.
+// It is what the tagidentity verb, the sweep and the task handler share.
 type IdentityResolver struct {
 	getConfig func() *config.Config
 	logger    *log.Logger
 	client    *database.Client
 	runner    *tools.Runner
-	tag       *curation.Tag
+	tag       tagStore
 }
 
-// NewIdentityResolver wires the resolver to the dynamic config, the
-// database, the tools runner and the curation tag service (its alias
-// applications go through it).
-func NewIdentityResolver(getConfig func() *config.Config, logger *log.Logger, client *database.Client, tag *curation.Tag, runner *tools.Runner) *IdentityResolver {
+// NewIdentityResolver wires the resolver to the dynamic config, the database, the tools runner and the
+// tag store (its alias applications go through it).
+func NewIdentityResolver(getConfig func() *config.Config, logger *log.Logger, client *database.Client, tag tagStore, runner *tools.Runner) *IdentityResolver {
 	return &IdentityResolver{
 		getConfig: getConfig,
 		logger:    logger,
@@ -686,7 +692,7 @@ func (r *IdentityResolver) applyFold(ctx context.Context, from, to string) (bool
 	if err != nil {
 		return false, err
 	}
-	results, err := r.tag.Update(ctx, []curation.TagUpdatePair{{ID: tag.ID, Name: to}})
+	results, err := r.tag.Update(ctx, []tags.TagUpdatePair{{ID: tag.ID, Name: to}})
 	if err != nil {
 		return false, err
 	}

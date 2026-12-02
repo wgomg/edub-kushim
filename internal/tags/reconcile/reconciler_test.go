@@ -14,7 +14,6 @@ import (
 	"github.com/wgomg/edub-kushim/internal/log"
 	"github.com/wgomg/edub-kushim/internal/tags"
 	"github.com/wgomg/edub-kushim/internal/tags/curation"
-	"github.com/wgomg/edub-kushim/internal/tags/policy"
 	"github.com/wgomg/edub-kushim/internal/testutil"
 	"github.com/wgomg/edub-kushim/internal/tools"
 	"github.com/wgomg/edub-kushim/internal/types"
@@ -666,7 +665,7 @@ func TestApplyKeepFlip_WithdrawsAlias(t *testing.T) {
 func latestVerdictsForPair(ctx context.Context, t *testing.T, client *database.Client, query, target string) []database.LatestTagVerdictsForPairsRow {
 	t.Helper()
 	rows, err := client.Queries.LatestTagVerdictsForPairs(ctx, database.LatestTagVerdictsForPairsParams{
-		PolicyVersion: policy.Version,
+		PolicyVersion: tags.PolicyVersion,
 		Queries:       []string{query},
 		Targets:       []string{target},
 	})

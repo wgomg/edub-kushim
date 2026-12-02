@@ -10,7 +10,6 @@ import (
 	"github.com/wgomg/edub-kushim/internal/database"
 	"github.com/wgomg/edub-kushim/internal/llm/analyzer"
 	"github.com/wgomg/edub-kushim/internal/tags"
-	"github.com/wgomg/edub-kushim/internal/tags/policy"
 	"github.com/wgomg/edub-kushim/internal/types"
 )
 
@@ -22,7 +21,7 @@ import (
 func (r *Reconciler) hasDueWork(ctx context.Context, cfg *config.Config) (bool, error) {
 	q := r.client.Queries
 
-	pending, err := q.TagVerdictPendingPairProbe(ctx, policy.Version)
+	pending, err := q.TagVerdictPendingPairProbe(ctx, tags.PolicyVersion)
 	if err != nil {
 		return false, fmt.Errorf("probe pairs without a fresh verdict: %w", err)
 	}
@@ -39,7 +38,7 @@ func (r *Reconciler) hasDueWork(ctx context.Context, cfg *config.Config) (bool, 
 	}
 
 	aged, err := q.TagVerdictAgedPairProbe(ctx, database.TagVerdictAgedPairProbeParams{
-		PolicyVersion: policy.Version,
+		PolicyVersion: tags.PolicyVersion,
 		VerdictBefore: time.Now().Add(-verdictMaxAge),
 	})
 	if err != nil {
@@ -50,7 +49,7 @@ func (r *Reconciler) hasDueWork(ctx context.Context, cfg *config.Config) (bool, 
 	}
 
 	drifted, err := q.TagVerdictDriftProbe(ctx, database.TagVerdictDriftProbeParams{
-		PolicyVersion: policy.Version,
+		PolicyVersion: tags.PolicyVersion,
 		MinOverlap:    driftMinOverlap,
 		OverlapRatio:  driftOverlapRatio,
 	})

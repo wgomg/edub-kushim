@@ -23,6 +23,19 @@ type Store struct {
 // NewStore builds the store over the given queries.
 func NewStore(q *database.Queries) *Store { return &Store{q: q} }
 
+// TagUpdatePair is one rename request: the tag's id and its new name.
+type TagUpdatePair struct {
+	ID   int64
+	Name string
+}
+
+// DocumentTagSourceEnrich marks document tag rows created by the enrichment pipeline.
+const DocumentTagSourceEnrich = "enrich"
+
+// DocumentTagSourceAudit marks document tag rows attached by the completeness audit's fills: an
+// evidence-recorded, reversible attachment that a re-enrichment does not clear.
+const DocumentTagSourceAudit = "audit"
+
 // LiveMass returns the live document count per tag id; empty input
 // returns an empty map.
 func (s *Store) LiveMass(ctx context.Context, tagIDs []int64) (map[int64]int64, error) {
@@ -332,4 +345,73 @@ func (s *Store) InsertRecords(ctx context.Context, runID uuid.UUID, snapshotAt t
 		}
 	}
 	return nil
+}
+
+// Tag is one tag in a snapshot: id, name, and whether it is still
+// provisional.
+type Tag struct {
+	ID          int64
+	Name        string
+	Provisional bool
+}
+
+// Pair is an unordered pair of tag ids; Snapshot records how many
+// documents carry both.
+type Pair struct {
+	A, B int64
+}
+
+// Snapshot is an immutable view of the tag vocabulary at an instant: the
+// tags (promoted and provisional), their live document masses, and the
+// pairwise document overlaps.
+type Snapshot struct {
+	Tags   []Tag
+	Mass   map[int64]int64
+	Pairs  map[Pair]int64
+	byID   map[int64]Tag
+	byName map[string]Tag
+}
+
+// NewSnapshot builds a snapshot and its by-id and by-name lookup indexes
+// from the given tags.
+func NewSnapshot(tags []Tag, mass map[int64]int64, pairs map[Pair]int64) *Snapshot {
+	s := &Snapshot{
+		Tags:   tags,
+		Mass:   mass,
+		Pairs:  pairs,
+		byID:   make(map[int64]Tag, len(tags)),
+		byName: make(map[string]Tag, len(tags)),
+	}
+	for _, t := range tags {
+		s.byID[t.ID] = t
+		s.byName[t.Name] = t
+	}
+	return s
+}
+
+// Tag returns the tag with the given id.
+func (s *Snapshot) Tag(id int64) (Tag, bool) {
+	t, ok := s.byID[id]
+	return t, ok
+}
+
+// TagByName returns the tag with the given name.
+func (s *Snapshot) TagByName(name string) (Tag, bool) {
+	t, ok := s.byName[name]
+	return t, ok
+}
+
+// MassOf returns the tag's live document count, zero when absent.
+func (s *Snapshot) MassOf(id int64) int64 { return s.Mass[id] }
+
+// Intersection returns the number of documents both ids are tagged with;
+// the diagonal (a == b) is the tag's own mass.
+func (s *Snapshot) Intersection(a, b int64) int64 {
+	if a == b {
+		return s.MassOf(a)
+	}
+	if a > b {
+		a, b = b, a
+	}
+	return s.Pairs[Pair{A: a, B: b}]
 }

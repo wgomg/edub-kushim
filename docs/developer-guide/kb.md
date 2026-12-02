@@ -20,7 +20,7 @@ Code map:
 | `internal/kb/ensure.go` | Pins, currency check, LFS download, artifact cache |
 | `internal/kb/read.go` | `Reader` interface, `Resolve`, `Neighbours`, `PairProbe` |
 | `internal/tags/admission/containment.go` | Containment channel: uphill container nominations |
-| `internal/tags/reconcile/sweeps.go` | Tag reconciliation, including the KB mint sweep |
+| `internal/tags/reconcile/sweepkb.go` | KB mint and KB-not-subject removal sweeps |
 | `internal/database/sql/queries/kb.sql` | Source-scoped reads and install-time writes |
 | `internal/database/sql/schema/migrations/00071_kb_lexicon.sql` | `kb_*` tables and indexes |
 | `scripts/gen_kb_artifacts.py` | Upstream download, conversion, artifact packaging |
