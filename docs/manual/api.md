@@ -296,8 +296,9 @@ always work. Badge meanings, hold reasons and each action's consequences are doc
    `DELETE /api/v1/tags/aliases/{name}` (`204`; `404` unknown alias, `409` for a seeded alias the
    startup seeder would restore) deletes a mapping without touching documents, and
    `POST /api/v1/tags/aliases/{name}/promote` (`201` with the created tag; `404` unknown alias,
-   `400` a blank name, `409` when the name cannot be registered) turns a mapping back into a live
-   tag — documents stay on the canonical, so the promoted tag starts empty;
+   `400` a blank name, `409` when the name cannot be registered — including when it carries a split
+   rule, which answers with the rule's parts) turns a mapping back into a live tag — documents stay on
+   the canonical, so the promoted tag starts empty;
    `POST /api/v1/tags/{id}/composition` with `{"disposition": "split"|"keep", "parts": ["…"]}`
    (`204`; `404` unknown tag, `400` an invalid decision or too many components, `409` when the tag is
    already promoted) applies a split or keeps the compound whole, with parts applied alongside when

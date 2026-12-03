@@ -374,17 +374,19 @@ List serves the paged tag listing with a name search and document counts.
 
 #### `POST /api/v1/tags`
 
-Create creates one tag from the JSON body.
+Create registers the JSON body's name through the operator creation path.
+
+A name carrying a recorded operator split rule is replaced by its parts before it is planned, so the response carries one outcome per name the store registered, resolved, or refused.
 
 Request body (required) (`application/json`): [CreateTagRequest](#createtagrequest)
 
 | Status | Body |
 |---|---|
-| 200 | [TagResponse](#tagresponse) |
-| 201 | [TagResponse](#tagresponse) |
-| 400 | object |
+| 200 | [TagCreateResponse](#tagcreateresponse) |
+| 201 | [TagCreateResponse](#tagcreateresponse) |
+| 400 | [TagCreateResponse](#tagcreateresponse) |
 | 404 | no body |
-| 409 | object |
+| 409 | [TagCreateResponse](#tagcreateresponse) |
 | 500 | string |
 | 503 | object |
 
@@ -3283,6 +3285,24 @@ TagAuditConfigResponse is the coverage audit section's API view.
 | `interval` | number | yes |
 | `sample_size` | integer | yes |
 | `time` | string | yes |
+
+### TagCreateResponse
+
+TagCreateResponse is the outcome of creating one name: a name carrying a recorded operator split rule is replaced by its parts, so a single request can carry several results.
+
+| Field | Type | Required |
+|---|---|---|
+| `results` | array of [TagCreateResult](#tagcreateresult) (nullable) | yes |
+
+### TagCreateResult
+
+TagCreateResult is one outcome of a create request: the name the store resolved, its id when a row exists, and the outcome — created, conflict, invalid, apply, or alias.
+
+| Field | Type | Required |
+|---|---|---|
+| `id` | integer | yes |
+| `name` | string | yes |
+| `status` | string | yes |
 
 ### TagLexicalGateConfigResponse
 

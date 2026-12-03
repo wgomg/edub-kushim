@@ -192,7 +192,9 @@ func tagCreatedAt(v sql.NullTime) *time.Time {
 	return &created
 }
 
-// Create creates one tag from the JSON body.
+// Create registers the JSON body's name through the operator creation path. A name carrying a recorded
+// operator split rule is replaced by its parts before it is planned, so the response carries one
+// outcome per name the store registered, resolved, or refused.
 func (h *TagHandler) Create(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	reqID := log.ReqIDFrom(ctx)
@@ -219,18 +221,53 @@ func (h *TagHandler) Create(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	switch results[0].Status {
-	case types.Created:
-		writeJSON(w, http.StatusCreated, TagResponse{ID: results[0].Entity.ID, Name: results[0].Entity.Name})
-	case types.Apply, types.Alias:
-		writeJSON(w, http.StatusOK, TagResponse{ID: results[0].Entity.ID, Name: results[0].Entity.Name})
-	case types.Conflict:
-		writeJSON(w, http.StatusConflict, map[string]any{
-			"id":   results[0].Entity.ID,
-			"name": results[0].Entity.Name,
-		})
+	responses := make([]TagCreateResult, len(results))
+	anyConflict := false
+	anyInvalid := false
+	allCreated := true
+	for i, result := range results {
+		responses[i] = TagCreateResult{
+			ID:     result.Entity.ID,
+			Name:   result.Entity.Name,
+			Status: createStatusName(result.Status),
+		}
+		switch result.Status {
+		case types.Conflict:
+			anyConflict = true
+		case types.Invalid:
+			anyInvalid = true
+		}
+		if result.Status != types.Created {
+			allCreated = false
+		}
+	}
+
+	switch {
+	case anyConflict:
+		writeJSON(w, http.StatusConflict, TagCreateResponse{Results: responses})
+	case anyInvalid:
+		writeJSON(w, http.StatusBadRequest, TagCreateResponse{Results: responses})
+	case allCreated:
+		writeJSON(w, http.StatusCreated, TagCreateResponse{Results: responses})
 	default:
-		http.Error(w, "Tag name is required", http.StatusBadRequest)
+		writeJSON(w, http.StatusOK, TagCreateResponse{Results: responses})
+	}
+}
+
+func createStatusName(status types.CreateStatus) string {
+	switch status {
+	case types.Created:
+		return "created"
+	case types.Conflict:
+		return "conflict"
+	case types.Invalid:
+		return "invalid"
+	case types.Apply:
+		return "apply"
+	case types.Alias:
+		return "alias"
+	default:
+		return "invalid"
 	}
 }
 
@@ -731,8 +768,9 @@ func (h *TagHandler) RemoveAlias(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// PromoteAlias turns one recorded alias into a live tag and answers with the created tag. The canonical
-// keeps its documents, so the promoted name starts empty.
+// PromoteAlias turns one recorded alias into a live tag and answers with the created tag. A name
+// carrying a recorded operator split rule is refused with 409 and the rule's parts, since a ruled name
+// must never become a tag. The canonical keeps its documents, so the promoted name starts empty.
 func (h *TagHandler) PromoteAlias(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	reqID := log.ReqIDFrom(ctx)
@@ -743,7 +781,7 @@ func (h *TagHandler) PromoteAlias(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	status, created, err := h.tag.PromoteAlias(ctx, name)
+	promotion, err := h.tag.PromoteAlias(ctx, name)
 	if err != nil {
 		if isMatcherUnavailable(err) {
 			matcherUnavailableResponse(w)
@@ -753,18 +791,24 @@ func (h *TagHandler) PromoteAlias(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	switch status {
+	switch promotion.Status {
 	case types.AliasPromotePromoted:
 		writeJSON(w, http.StatusCreated, TagResponse{
-			ID:        created.ID,
-			Name:      created.Name,
-			Promoted:  created.PromotedAt.Valid,
-			Seeded:    created.Seeded,
-			Compound:  tags.ClassifyShape(created.Name) == tags.ShapeCompound,
-			CreatedAt: tagCreatedAt(created.CreatedAt),
+			ID:        promotion.Tag.ID,
+			Name:      promotion.Tag.Name,
+			Promoted:  promotion.Tag.PromotedAt.Valid,
+			Seeded:    promotion.Tag.Seeded,
+			Compound:  tags.ClassifyShape(promotion.Tag.Name) == tags.ShapeCompound,
+			CreatedAt: tagCreatedAt(promotion.Tag.CreatedAt),
 		})
 	case types.AliasPromoteNotFound:
 		http.Error(w, "Alias not found", http.StatusNotFound)
+	case types.AliasPromoteRuled:
+		writeJSON(w, http.StatusConflict, map[string]any{
+			"error": "The alias name carries a split rule and cannot become a tag",
+			"name":  name,
+			"parts": promotion.Parts,
+		})
 	default:
 		writeJSON(w, http.StatusConflict, map[string]string{"error": "The alias cannot be promoted to a tag"})
 	}
@@ -1538,6 +1582,20 @@ type ProvisionalTagCountsResponse struct {
 // CreateTagRequest is the body of POST /api/v1/tags.
 type CreateTagRequest struct {
 	Name string `json:"name"`
+}
+
+// TagCreateResult is one outcome of a create request: the name the store resolved, its id when a row
+// exists, and the outcome — created, conflict, invalid, apply, or alias.
+type TagCreateResult struct {
+	ID     int64  `json:"id"`
+	Name   string `json:"name"`
+	Status string `json:"status"`
+}
+
+// TagCreateResponse is the outcome of creating one name: a name carrying a recorded operator split rule
+// is replaced by its parts, so a single request can carry several results.
+type TagCreateResponse struct {
+	Results []TagCreateResult `json:"results"`
 }
 
 // FoldTagRequest is the body of POST /api/v1/tags/fold: the name that folds away and the canonical

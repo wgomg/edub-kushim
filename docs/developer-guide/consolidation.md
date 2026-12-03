@@ -211,7 +211,10 @@ things`, `black bloc`) stay whole, and a compound whose key already exists in th
   cyclic rule degrades to the names reached before the cycle repeats. An operator keep
   revokes it; the split-rules revert endpoint (`DELETE /api/v1/tags/split-rules/{name}`) removes it and
   journals the inverse keep, after which the next emission treats the name normally again. Resulting names
-  still undergo alias canonicalization.
+  still undergo alias canonicalization. The same substitution guards births that bypass the gate: curation
+  expands ruled names before deterministic planning, so operator creates, coverage values, restores and
+  split-part creation birth the recorded parts, a ruled keep-flip query re-points its documents onto those
+  parts, and alias promotion of a ruled name is refused with the parts instead of creating it.
 - **Evidence**: every judged compound appends one `tag_composition_event` verdict row —
   candidate, validated segments, disposition, reason, criteria version, judge model
   (NULL for cached verdicts and the conjunction fallback) — with a matching `tag

@@ -3058,7 +3058,11 @@ paths:
               schema:
                 type: string
     post:
-      summary: Create creates one tag from the JSON body.
+      summary: Create registers the JSON body's name through the operator creation path.
+      description: |-
+        A name carrying a recorded
+        operator split rule is replaced by its parts before it is planned, so the response carries one
+        outcome per name the store registered, resolved, or refused.
       operationId: postApiV1Tags
       requestBody:
         content:
@@ -3072,22 +3076,19 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/TagResponse'
+                $ref: '#/components/schemas/TagCreateResponse'
         "201":
           description: Created
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/TagResponse'
+                $ref: '#/components/schemas/TagCreateResponse'
         "400":
           description: Bad Request
           content:
             application/json:
               schema:
-                type: object
-                properties:
-                  error:
-                    type: string
+                $ref: '#/components/schemas/TagCreateResponse'
             text/plain; charset=utf-8:
               schema:
                 type: string
@@ -3098,12 +3099,7 @@ paths:
           content:
             application/json:
               schema:
-                type: object
-                properties:
-                  id:
-                    type: integer
-                  name:
-                    type: string
+                $ref: '#/components/schemas/TagCreateResponse'
         "500":
           description: Internal Server Error
           content:
@@ -3851,6 +3847,12 @@ paths:
                 properties:
                   error:
                     type: string
+                  name:
+                    type: string
+                  parts:
+                    type: array
+                    items:
+                      type: string
         "500":
           description: Internal Server Error
           content:
@@ -8210,6 +8212,36 @@ components:
         - interval
         - time
         - sample_size
+    TagCreateResponse:
+      type: object
+      description: |-
+        TagCreateResponse is the outcome of creating one name: a name carrying a recorded operator split rule
+        is replaced by its parts, so a single request can carry several results.
+      properties:
+        results:
+          anyOf:
+            - type: array
+              items:
+                $ref: '#/components/schemas/TagCreateResult'
+            - type: "null"
+      required:
+        - results
+    TagCreateResult:
+      type: object
+      description: |-
+        TagCreateResult is one outcome of a create request: the name the store resolved, its id when a row
+        exists, and the outcome — created, conflict, invalid, apply, or alias.
+      properties:
+        id:
+          type: integer
+        name:
+          type: string
+        status:
+          type: string
+      required:
+        - id
+        - name
+        - status
     TagLexicalGateConfigResponse:
       type: object
       description: |-

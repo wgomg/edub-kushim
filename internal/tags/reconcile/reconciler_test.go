@@ -456,15 +456,15 @@ func TestApplyKeepFlip_ZeroDocsCreatesNoTag(t *testing.T) {
 	}
 	blocklist := make(map[string]struct{})
 
-	repointed, skipped, err := r.applyKeepFlip(ctx, e, blocklist)
+	result, err := r.applyKeepFlip(ctx, e, blocklist)
 	if err != nil {
 		t.Fatalf("applyKeepFlip: %v", err)
 	}
-	if skipped {
+	if result.Skipped {
 		t.Fatal("applyKeepFlip must not be skipped for a non-blocked query")
 	}
-	if repointed != 0 {
-		t.Fatalf("repointed = %d, want 0", repointed)
+	if result.Repointed != 0 {
+		t.Fatalf("repointed = %d, want 0", result.Repointed)
 	}
 
 	// The query tag must NOT have been created.
@@ -605,7 +605,7 @@ func TestApplyKeepFlip_WithdrawsAlias(t *testing.T) {
 	doc := database.CreateUniqueDocument(t, client.Queries, "withdraw-doc")
 	database.MustAddDocumentTag(t, client.Queries, doc, targetID)
 
-	repointed, skipped, err := r.applyKeepFlip(ctx, &entry{
+	result, err := r.applyKeepFlip(ctx, &entry{
 		query:        "withdraw query",
 		target:       "withdraw target",
 		docIDs:       []int64{doc},
@@ -614,10 +614,10 @@ func TestApplyKeepFlip_WithdrawsAlias(t *testing.T) {
 		freshModel:   "test",
 	}, map[string]struct{}{})
 	testutil.AssertNoError(t, err, "apply keep flip")
-	if skipped {
+	if result.Skipped {
 		t.Fatal("a withdrawn alias must not report the flip as skipped")
 	}
-	testutil.AssertEqual(t, repointed, 1, "the document returns to the recreated name")
+	testutil.AssertEqual(t, result.Repointed, 1, "the document returns to the recreated name")
 
 	if _, err := client.Queries.GetTagAliasByName(ctx, "withdraw query"); err == nil {
 		t.Error("the alias row must be withdrawn before the name is recreated")
@@ -640,7 +640,7 @@ func TestApplyKeepFlip_WithdrawsAlias(t *testing.T) {
 		doc2 := database.CreateUniqueDocument(t, client.Queries, "settle-doc")
 		database.MustAddDocumentTag(t, client.Queries, doc2, targetID)
 
-		repointed, skipped, err := r.applyKeepFlip(ctx, &entry{
+		result, err := r.applyKeepFlip(ctx, &entry{
 			query:        "settle query",
 			target:       "withdraw target",
 			docIDs:       []int64{doc2},
@@ -649,10 +649,10 @@ func TestApplyKeepFlip_WithdrawsAlias(t *testing.T) {
 			freshModel:   "test",
 		}, map[string]struct{}{})
 		testutil.AssertNoError(t, err, "the flip settles through the existing alias")
-		if skipped {
+		if result.Skipped {
 			t.Fatal("settling through an alias must not report the flip as skipped")
 		}
-		testutil.AssertEqual(t, repointed, 0, "no documents move")
+		testutil.AssertEqual(t, result.Repointed, 0, "no documents move")
 		if _, err := client.Queries.GetTagAliasByName(ctx, "settle query"); err != nil {
 			t.Errorf("an alias onto another canonical must be left alone: %v", err)
 		}

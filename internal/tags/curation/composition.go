@@ -14,12 +14,12 @@ import (
 )
 
 // ApplyCompositionDecision records and applies an operator's decision over one provisional compound.
-// Split replaces the compound with the given parts: the parts are created, the compound's documents
-// are re-pointed onto them, and the compound row is deleted. Keep leaves the compound whole, applying
-// the given parts alongside it when any are supplied. A split requires at least one valid part; both
-// dispositions re-validate nothing against a judge, so a promoted compound is refused and left to the
-// reconciliation sweep. The decision is journaled under the current split criteria version with the
-// operator model, so a stale hold cannot reopen the question.
+// Split replaces the compound with the given parts: the parts are created as the store resolves them, the
+// compound's documents are re-pointed onto them, and the compound row is deleted. Keep leaves the
+// compound whole, applying the given parts alongside it when any are supplied. A split requires at least
+// one valid part; both dispositions re-validate nothing against a judge, so a promoted compound is
+// refused and left to the reconciliation sweep. The decision is journaled under the current split
+// criteria version with the operator model, so a stale hold cannot reopen the question.
 func (s *Tag) ApplyCompositionDecision(ctx context.Context, id int64, disposition string, parts []string) (types.CompositionStatus, error) {
 	compound, err := s.Get(ctx, id)
 	if err != nil {
@@ -44,28 +44,31 @@ func (s *Tag) ApplyCompositionDecision(ctx context.Context, id int64, dispositio
 }
 
 // SplitOutcome is one split attempt: the status the caller maps to its own surface, the number of
-// documents re-pointed, and the normalized parts the split actually applied — empty unless it applied.
+// documents re-pointed, and the parts the split actually applied as the store resolved them — empty
+// unless it applied.
 type SplitOutcome struct {
 	Status     types.CompositionStatus
 	Reassigned int64
 	Parts      []string
 }
 
-// SplitCompound replaces one stored compound with the given parts: it creates the parts, locks the
-// compound, re-points its documents onto them, clears the components' orphan marks, deletes the row,
-// and removes the name from the matcher store. Name is the compound's stored name as the caller read
-// it: a row renamed since then refuses the split (CompositionConflict). requireProvisional refuses a
-// compound promoted after the caller's check; the reconciliation sweep splits promoted compounds itself,
-// so it passes false. standingSource records the provenance of the promotions the split performs: an
-// operator split pins its parts, a rule-driven one does not. A refused decision removes any part rows it
-// created, so a failed split leaves no new vocabulary behind.
+// SplitCompound replaces one stored compound with the given parts: it creates the parts as the store
+// resolves them (a ruled part applies its own recorded parts, and a part resolving back onto the
+// compound itself is dropped), locks the compound, re-points its documents onto them, clears the
+// components' orphan marks, deletes the row, and removes the name from the matcher store. Name is the
+// compound's stored name as the caller read it: a row renamed since then refuses the split
+// (CompositionConflict). requireProvisional refuses a compound promoted after the caller's check; the
+// reconciliation sweep splits promoted compounds itself, so it passes false. standingSource records the
+// provenance of the promotions the split performs: an operator split pins its parts, a rule-driven one
+// does not. A refused decision removes any part rows it created, so a failed split leaves no new
+// vocabulary behind.
 func (s *Tag) SplitCompound(ctx context.Context, compoundID int64, name string, parts []string, requireProvisional bool, standingSource string) (SplitOutcome, error) {
 	cleaned := cleanCompositionParts(parts, name)
 	if len(cleaned) == 0 {
 		return SplitOutcome{Status: types.CompositionInvalid}, nil
 	}
 
-	componentIDs, created, ok, err := s.createCompositionParts(ctx, cleaned, standingSource)
+	resolved, ok, err := s.createCompositionParts(ctx, name, cleaned, standingSource)
 	if err != nil {
 		return SplitOutcome{Status: types.CompositionInvalid}, err
 	}
@@ -75,7 +78,7 @@ func (s *Tag) SplitCompound(ctx context.Context, compoundID int64, name string, 
 
 	tx, err := s.client.BeginTx(ctx, nil)
 	if err != nil {
-		s.rollbackCreatedParts(ctx, created)
+		s.rollbackCreatedParts(ctx, resolved.created)
 		return SplitOutcome{Status: types.CompositionInvalid}, errs.FromDB(err, "begin composition split")
 	}
 	defer tx.Rollback()
@@ -83,61 +86,62 @@ func (s *Tag) SplitCompound(ctx context.Context, compoundID int64, name string, 
 
 	locked, err := txQ.GetTagForUpdate(ctx, compoundID)
 	if err != nil {
-		s.rollbackCreatedParts(ctx, created)
+		s.rollbackCreatedParts(ctx, resolved.created)
 		if errors.Is(err, sql.ErrNoRows) {
 			return SplitOutcome{Status: types.CompositionNotFound}, nil
 		}
 		return SplitOutcome{Status: types.CompositionInvalid}, errs.FromDB(err, "lock compound tag")
 	}
 	if locked.Name != name {
-		s.rollbackCreatedParts(ctx, created)
+		s.rollbackCreatedParts(ctx, resolved.created)
 		return SplitOutcome{Status: types.CompositionConflict}, nil
 	}
 	if requireProvisional && locked.PromotedAt.Valid {
-		s.rollbackCreatedParts(ctx, created)
+		s.rollbackCreatedParts(ctx, resolved.created)
 		return SplitOutcome{Status: types.CompositionNotProvisional}, nil
 	}
 
 	docIDs, err := txQ.GetTagDocumentIDs(ctx, locked.ID)
 	if err != nil {
-		s.rollbackCreatedParts(ctx, created)
+		s.rollbackCreatedParts(ctx, resolved.created)
 		return SplitOutcome{Status: types.CompositionInvalid}, errs.FromDB(err, "document ids for compound")
 	}
 	if _, err := txQ.AddComponentTagsToTagDocuments(ctx, database.AddComponentTagsToTagDocumentsParams{
-		ComponentIds: componentIDs,
+		ComponentIds: resolved.ids,
 		JointID:      locked.ID,
 	}); err != nil {
-		s.rollbackCreatedParts(ctx, created)
+		s.rollbackCreatedParts(ctx, resolved.created)
 		return SplitOutcome{Status: types.CompositionInvalid}, errs.FromDB(err, "add component tags")
 	}
 	if len(docIDs) > 0 {
-		if err := txQ.ClearOrphanTagMarksByTagIDs(ctx, componentIDs); err != nil {
-			s.rollbackCreatedParts(ctx, created)
+		if err := txQ.ClearOrphanTagMarksByTagIDs(ctx, resolved.ids); err != nil {
+			s.rollbackCreatedParts(ctx, resolved.created)
 			return SplitOutcome{Status: types.CompositionInvalid}, errs.FromDB(err, "clear component orphan tag marks")
 		}
 	}
 	if err := txQ.DeleteTag(ctx, locked.ID); err != nil {
-		s.rollbackCreatedParts(ctx, created)
+		s.rollbackCreatedParts(ctx, resolved.created)
 		return SplitOutcome{Status: types.CompositionInvalid}, errs.FromDB(err, "delete split compound")
 	}
 	if err := tx.Commit(); err != nil {
-		s.rollbackCreatedParts(ctx, created)
+		s.rollbackCreatedParts(ctx, resolved.created)
 		return SplitOutcome{Status: types.CompositionInvalid}, errs.FromDB(err, "commit composition split")
 	}
 
 	if err := s.embedder.RemoveFromStore(ctx, []string{locked.Name}); err != nil {
 		s.logger.Error("", "tag service: remove split compound %q from store: %v", locked.Name, err)
 	}
-	return SplitOutcome{Status: types.CompositionApplied, Reassigned: int64(len(docIDs)), Parts: cleaned}, nil
+	return SplitOutcome{Status: types.CompositionApplied, Reassigned: int64(len(docIDs)), Parts: resolved.applied}, nil
 }
 
-// Split replaces one live tag with the given parts regardless of promotion: the parts are created, the
-// tag's documents are re-pointed onto them, and its row is deleted. The tag is named rather than merely
-// identified, because the journals, the parts and the operator all speak names; a name missing from
-// the store is refused. Seeded values are refused because the startup seeder would re-create them; a
-// split whose parts do not validate is refused and leaves no new vocabulary behind. The decision is
-// journaled under the current split criteria version with the operator model, exactly like a decided
-// split, so a stale hold cannot reopen the question.
+// Split replaces one live tag with the given parts regardless of promotion: the parts are created as
+// the store resolves them (a ruled part applies its own recorded parts, and a part resolving back onto
+// the tag itself is dropped), the tag's documents are re-pointed onto them, and its row is deleted. The
+// tag is named rather than merely identified, because the journals, the parts and the operator all speak
+// names; a name missing from the store is refused. Seeded values are refused because the startup seeder
+// would re-create them; a split whose parts do not validate is refused and leaves no new vocabulary
+// behind. The decision is journaled under the current split criteria version with the operator model,
+// exactly like a decided split, so a stale hold cannot reopen the question.
 func (s *Tag) Split(ctx context.Context, name string, parts []string) (types.CompositionStatus, error) {
 	compound, err := s.GetByName(ctx, name)
 	if err != nil {
@@ -243,22 +247,26 @@ func (s *Tag) RevertOperatorSplit(ctx context.Context, name string) (types.Compo
 }
 
 // applyOperatorKeep journals the operator's keep and, when parts are supplied, attaches them to the
-// compound's documents alongside it. The compound row stays, so it keeps its standing and its mass, and any
-// recorded split rule is deleted because a keep reverses that decision for future emissions.
-// It normalizes the parts once here; a refused keep removes any part rows it created.
+// compound's documents alongside it as the store resolves them: a ruled part applies its own recorded
+// parts, and a part resolving back onto the compound itself is dropped. The compound row stays, so it
+// keeps its standing and its mass, and any recorded split rule is deleted because a keep reverses that
+// decision for future emissions. It normalizes the parts once here; a refused keep removes any part rows
+// it created.
 func (s *Tag) applyOperatorKeep(ctx context.Context, compound database.Tag, parts []string) (types.CompositionStatus, error) {
 	cleaned := cleanCompositionParts(parts, compound.Name)
+	journalParts := cleaned
 	if len(cleaned) > 0 {
-		componentIDs, created, ok, err := s.createCompositionParts(ctx, cleaned, tags.StandingOperator)
+		resolved, ok, err := s.createCompositionParts(ctx, compound.Name, cleaned, tags.StandingOperator)
 		if err != nil {
 			return types.CompositionInvalid, err
 		}
 		if !ok {
 			return types.CompositionInvalid, nil
 		}
+		journalParts = resolved.applied
 		tx, err := s.client.BeginTx(ctx, nil)
 		if err != nil {
-			s.rollbackCreatedParts(ctx, created)
+			s.rollbackCreatedParts(ctx, resolved.created)
 			return types.CompositionInvalid, errs.FromDB(err, "begin composition keep")
 		}
 		defer tx.Rollback()
@@ -266,30 +274,30 @@ func (s *Tag) applyOperatorKeep(ctx context.Context, compound database.Tag, part
 
 		locked, err := txQ.GetTagForUpdate(ctx, compound.ID)
 		if err != nil {
-			s.rollbackCreatedParts(ctx, created)
+			s.rollbackCreatedParts(ctx, resolved.created)
 			if errors.Is(err, sql.ErrNoRows) {
 				return types.CompositionNotFound, nil
 			}
 			return types.CompositionInvalid, errs.FromDB(err, "lock compound tag")
 		}
 		if locked.PromotedAt.Valid {
-			s.rollbackCreatedParts(ctx, created)
+			s.rollbackCreatedParts(ctx, resolved.created)
 			return types.CompositionNotProvisional, nil
 		}
 
 		if _, err := txQ.AddComponentTagsToTagDocuments(ctx, database.AddComponentTagsToTagDocumentsParams{
-			ComponentIds: componentIDs,
+			ComponentIds: resolved.ids,
 			JointID:      locked.ID,
 		}); err != nil {
-			s.rollbackCreatedParts(ctx, created)
+			s.rollbackCreatedParts(ctx, resolved.created)
 			return types.CompositionInvalid, errs.FromDB(err, "add along-side component tags")
 		}
-		if err := txQ.ClearOrphanTagMarksByTagIDs(ctx, componentIDs); err != nil {
-			s.rollbackCreatedParts(ctx, created)
+		if err := txQ.ClearOrphanTagMarksByTagIDs(ctx, resolved.ids); err != nil {
+			s.rollbackCreatedParts(ctx, resolved.created)
 			return types.CompositionInvalid, errs.FromDB(err, "clear along-side orphan tag marks")
 		}
 		if err := tx.Commit(); err != nil {
-			s.rollbackCreatedParts(ctx, created)
+			s.rollbackCreatedParts(ctx, resolved.created)
 			return types.CompositionInvalid, errs.FromDB(err, "commit composition keep")
 		}
 	}
@@ -300,7 +308,7 @@ func (s *Tag) applyOperatorKeep(ctx context.Context, compound database.Tag, part
 		s.logger.Error("", "tag service: delete operator split rule %q: %v", compound.Name, err)
 	}
 	if err := s.recordOperatorComposition(ctx, compound.Name, tags.CompositionKeep,
-		tags.CompositionReasonOperatorKeep, cleaned); err != nil {
+		tags.CompositionReasonOperatorKeep, journalParts); err != nil {
 		return types.CompositionInvalid, err
 	}
 	s.logger.Info("", "tag composition: operator keep %q (parts=%v, reason=human-keep)", compound.Name, parts)
@@ -314,31 +322,50 @@ type createdParts struct {
 	names []string
 }
 
-// createCompositionParts creates the requested parts and returns their ids plus the rows it created.
-// A part the store refuses reports ok false after the rows created so far are removed, so the caller
-// never proceeds with a subset.
-func (s *Tag) createCompositionParts(ctx context.Context, parts []string, standingSource string) ([]int64, createdParts, bool, error) {
+// partResolution is one decision's resolved parts: the tag ids the documents attach to, the applied
+// names the store resolved them to, and the rows the decision created so a refused decision can remove
+// them again.
+type partResolution struct {
+	ids     []int64
+	applied []string
+	created createdParts
+}
+
+// createCompositionParts creates the requested parts and returns how the store resolved them. A recorded
+// operator split rule applies to the parts too, so a ruled part is replaced by its recorded parts before
+// creation; a name the compound itself resolves to is dropped, since a decision never splits a value
+// into itself. A part the store refuses reports ok false after the rows created so far are removed, so
+// the caller never proceeds with a subset.
+func (s *Tag) createCompositionParts(ctx context.Context, compound string, parts []string, standingSource string) (partResolution, bool, error) {
 	results, err := s.Create(ctx, parts, standingSource)
 	if err != nil {
-		return nil, createdParts{}, false, err
+		return partResolution{}, false, err
 	}
-	ids := make([]int64, 0, len(results))
-	created := createdParts{}
+	self := tags.StoredName(compound)
+	resolved := partResolution{}
+	seen := make(map[int64]bool, len(results))
 	for _, result := range results {
-		switch result.Status {
-		case types.Created:
-			ids = append(ids, result.Entity.ID)
-			created.ids = append(created.ids, result.Entity.ID)
-			created.names = append(created.names, result.Entity.Name)
-		case types.Conflict, types.Apply:
-			// an existing value: the decision may attach it, but it is not ours to remove
-			ids = append(ids, result.Entity.ID)
-		default:
-			s.rollbackCreatedParts(ctx, created)
-			return nil, createdParts{}, false, nil
+		if !result.Status.Attachable() {
+			s.rollbackCreatedParts(ctx, resolved.created)
+			return partResolution{}, false, nil
+		}
+		if tags.StoredName(result.Entity.Name) == self || seen[result.Entity.ID] {
+			continue
+		}
+		seen[result.Entity.ID] = true
+		resolved.ids = append(resolved.ids, result.Entity.ID)
+		resolved.applied = append(resolved.applied, result.Entity.Name)
+		// an existing value: the decision may attach it, but it is not ours to remove
+		if result.Status == types.Created {
+			resolved.created.ids = append(resolved.created.ids, result.Entity.ID)
+			resolved.created.names = append(resolved.created.names, result.Entity.Name)
 		}
 	}
-	return ids, created, true, nil
+	if len(resolved.ids) == 0 {
+		s.rollbackCreatedParts(ctx, resolved.created)
+		return partResolution{}, false, nil
+	}
+	return resolved, true, nil
 }
 
 // rollbackCreatedParts deletes the rows a refused decision created, so the decision fails loudly

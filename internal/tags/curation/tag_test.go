@@ -1812,10 +1812,10 @@ func TestTag_PromoteAlias(t *testing.T) {
 		_, _, err := svc.Fold(ctx, "promote alias loser", "promote alias canonical")
 		testutil.AssertNoError(t, err, "fold")
 
-		status, created, err := svc.PromoteAlias(ctx, "promote alias loser")
+		promotion, err := svc.PromoteAlias(ctx, "promote alias loser")
 		testutil.AssertNoError(t, err, "promote")
-		testutil.AssertEqual(t, status, types.AliasPromotePromoted, "status")
-		testutil.AssertEqual(t, created.Name, "promote alias loser", "the created tag carries the alias name")
+		testutil.AssertEqual(t, promotion.Status, types.AliasPromotePromoted, "status")
+		testutil.AssertEqual(t, promotion.Tag.Name, "promote alias loser", "the created tag carries the alias name")
 
 		if _, err := client.Queries.GetTagAliasByName(ctx, "promote alias loser"); !errors.Is(err, sql.ErrNoRows) {
 			t.Errorf("the alias row should be gone, got err %v", err)
@@ -1848,9 +1848,9 @@ func TestTag_PromoteAlias(t *testing.T) {
 			"UPDATE tag_alias SET seeded = true WHERE alias_name = $1", "promote seeded loser")
 		testutil.AssertNoError(t, err, "mark seeded")
 
-		status, _, err := svc.PromoteAlias(ctx, "promote seeded loser")
+		promotion, err := svc.PromoteAlias(ctx, "promote seeded loser")
 		testutil.AssertNoError(t, err, "promote")
-		testutil.AssertEqual(t, status, types.AliasPromotePromoted, "status")
+		testutil.AssertEqual(t, promotion.Status, types.AliasPromotePromoted, "status")
 
 		if _, err := client.Queries.GetTagByName(ctx, "promote seeded loser"); err != nil {
 			t.Errorf("the seeded alias must exist as a tag after promotion: %v", err)
@@ -1858,9 +1858,9 @@ func TestTag_PromoteAlias(t *testing.T) {
 	})
 
 	t.Run("an absent name reports not found", func(t *testing.T) {
-		status, _, err := svc.PromoteAlias(ctx, "ghost promote value")
+		promotion, err := svc.PromoteAlias(ctx, "ghost promote value")
 		testutil.AssertNoError(t, err, "promote")
-		testutil.AssertEqual(t, status, types.AliasPromoteNotFound, "status")
+		testutil.AssertEqual(t, promotion.Status, types.AliasPromoteNotFound, "status")
 	})
 }
 

@@ -316,7 +316,8 @@ func (s *Tag) ListDeleted(ctx context.Context, text string, limit, offset int32)
 	return rows, total, nil
 }
 
-// RestoreDeleted clears a deleted-tag record and recreates the blocked tag through Create.
+// RestoreDeleted clears a deleted-tag record and recreates the blocked tag through Create; a name
+// carrying a recorded operator split rule is restored as its recorded parts instead.
 func (s *Tag) RestoreDeleted(ctx context.Context, name string) (database.DeletedTag, error) {
 	row, err := s.client.Queries.GetDeletedTag(ctx, name)
 	if err != nil {

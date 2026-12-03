@@ -14,6 +14,13 @@ const (
 	Alias
 )
 
+// Attachable reports whether the outcome names a tag a composition or keep-flip decision can attach to
+// documents: a created row, an existing name, or a resolved canonical. The invalid and alias outcomes
+// are not attachable.
+func (s CreateStatus) Attachable() bool {
+	return s == Created || s == Conflict || s == Apply
+}
+
 // UpdateStatus is an update outcome: updated, name conflict, not found,
 // invalid input, or a no-op rename.
 type UpdateStatus int
@@ -87,8 +94,8 @@ const (
 )
 
 // AliasPromoteStatus reports how an operator alias promotion resolved: the name carries no alias, the
-// name could not be registered as a live tag, or the alias became a tag through the operator creation
-// path.
+// name could not be registered as a live tag, the alias became a tag through the operator creation
+// path, or the name carries a recorded operator split rule and must never become a live tag.
 type AliasPromoteStatus int
 
 // The alias promotion outcomes, in iota order.
@@ -96,6 +103,7 @@ const (
 	AliasPromoteNotFound AliasPromoteStatus = iota
 	AliasPromoteNotApplied
 	AliasPromotePromoted
+	AliasPromoteRuled
 )
 
 // CompositionStatus reports how an operator composition decision resolved: the tag is missing, it is

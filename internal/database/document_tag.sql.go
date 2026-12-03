@@ -51,6 +51,30 @@ func (q *Queries) AddDocumentTag(ctx context.Context, arg AddDocumentTagParams) 
 	return err
 }
 
+const addDocumentTagsToDocs = `-- name: AddDocumentTagsToDocs :exec
+INSERT INTO document_tag (document_id, tag_id, source)
+SELECT dt.document_id, targets.tag_id, dt.source
+FROM document_tag dt
+CROSS JOIN unnest($1::bigint[]) AS targets(tag_id)
+WHERE dt.tag_id = $2
+  AND dt.document_id = ANY($3::bigint[])
+ON CONFLICT (document_id, tag_id) DO NOTHING
+`
+
+type AddDocumentTagsToDocsParams struct {
+	TargetIds   []int64
+	SourceID    int64
+	DocumentIds []int64
+}
+
+// Adds every @target_ids tag to the given documents, carrying over the assignment source the
+// documents hold for @source_id; documents already carrying one of the targets keep their row.
+// Run before RemoveDocumentTagsForDocs, which deletes the source assignments these rows carry over.
+func (q *Queries) AddDocumentTagsToDocs(ctx context.Context, arg AddDocumentTagsToDocsParams) error {
+	_, err := q.db.ExecContext(ctx, addDocumentTagsToDocs, pq.Array(arg.TargetIds), arg.SourceID, pq.Array(arg.DocumentIds))
+	return err
+}
+
 const clearDocumentTags = `-- name: ClearDocumentTags :exec
 DELETE FROM document_tag WHERE document_id = $1
 `
@@ -352,6 +376,25 @@ type RemoveDocumentTagParams struct {
 func (q *Queries) RemoveDocumentTag(ctx context.Context, arg RemoveDocumentTagParams) error {
 	_, err := q.db.ExecContext(ctx, removeDocumentTag, arg.DocumentID, arg.TagID)
 	return err
+}
+
+const removeDocumentTagsForDocs = `-- name: RemoveDocumentTagsForDocs :execrows
+DELETE FROM document_tag
+WHERE tag_id = $1
+  AND document_id = ANY($2::bigint[])
+`
+
+type RemoveDocumentTagsForDocsParams struct {
+	SourceID    int64
+	DocumentIds []int64
+}
+
+func (q *Queries) RemoveDocumentTagsForDocs(ctx context.Context, arg RemoveDocumentTagsForDocsParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, removeDocumentTagsForDocs, arg.SourceID, pq.Array(arg.DocumentIds))
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
 }
 
 const repointDocumentTagsForDocs = `-- name: RepointDocumentTagsForDocs :execrows

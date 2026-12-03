@@ -8,6 +8,7 @@ import (
 
 	"github.com/wgomg/edub-kushim/internal/config"
 	"github.com/wgomg/edub-kushim/internal/database"
+	"github.com/wgomg/edub-kushim/internal/llm/analyzer"
 	"github.com/wgomg/edub-kushim/internal/tags"
 	"github.com/wgomg/edub-kushim/internal/textnorm"
 	"github.com/wgomg/edub-kushim/internal/types"
@@ -87,28 +88,28 @@ func (r *Reconciler) applyPass(ctx context.Context, cfg *config.Config, worklist
 		}
 
 		appliedFlip = true
-		repointed, skipped, err := r.applyKeepFlip(ctx, e, blocklist)
+		result, err := r.applyKeepFlip(ctx, e, blocklist)
 		if err != nil {
 			r.logger.Error("", "tag reconcile: keep flip for %q failed: %v", e.query, err)
 			continue
 		}
-		if skipped {
+		if result.Skipped {
 			continue
 		}
 		report.Flips.ToKeep++
-		report.Retags += repointed
-		if repointed > 0 {
+		report.Retags += result.Repointed
+		if result.Repointed > 0 {
 			report.RetagEntries = append(report.RetagEntries, PairEntry{
 				Query:      e.query,
 				Target:     e.target,
-				Reassigned: int64(repointed),
+				Reassigned: int64(result.Repointed),
 				Reason:     e.reason,
-				CreatesTag: e.queryMissing,
+				CreatesTag: e.queryMissing && !result.Substituted,
 			})
 		} else {
 			report.NoDocuments++
 		}
-		budget -= repointed
+		budget -= result.Repointed
 	}
 
 	if len(aliasFlips) > 0 {
@@ -255,10 +256,18 @@ func (r *Reconciler) applyAliasFlips(ctx context.Context, entries []*entry, repo
 	}
 }
 
-func (r *Reconciler) applyKeepFlip(ctx context.Context, e *entry, blocklist map[string]struct{}) (int, bool, error) {
+// keepFlipResult is what one keep flip reports: the documents re-pointed, whether the flip was skipped,
+// and whether the query name resolved to recorded operator split parts instead of a tag of its own.
+type keepFlipResult struct {
+	Repointed   int
+	Skipped     bool
+	Substituted bool
+}
+
+func (r *Reconciler) applyKeepFlip(ctx context.Context, e *entry, blocklist map[string]struct{}) (keepFlipResult, error) {
 	targetTag, ok := r.tagByName(ctx, e.target)
 	if !ok {
-		return 0, false, fmt.Errorf("target tag %q not in store", e.target)
+		return keepFlipResult{}, fmt.Errorf("target tag %q not in store", e.target)
 	}
 
 	if _, deleted := blocklist[e.query]; deleted {
@@ -266,7 +275,7 @@ func (r *Reconciler) applyKeepFlip(ctx context.Context, e *entry, blocklist map[
 		if err := r.upsertVerdict(ctx, e); err != nil {
 			r.logger.Error("", "tag reconcile: upsert verdict for %q → %q: %v", e.query, e.target, err)
 		}
-		return 0, true, nil
+		return keepFlipResult{Skipped: true}, nil
 	}
 
 	docIDs := e.docIDs
@@ -277,7 +286,7 @@ func (r *Reconciler) applyKeepFlip(ctx context.Context, e *entry, blocklist map[
 			Column2: []string{e.target},
 		})
 		if err != nil {
-			return 0, false, fmt.Errorf("document ids for pair: %w", err)
+			return keepFlipResult{}, fmt.Errorf("document ids for pair: %w", err)
 		}
 	}
 	if len(docIDs) == 0 {
@@ -285,18 +294,30 @@ func (r *Reconciler) applyKeepFlip(ctx context.Context, e *entry, blocklist map[
 		if err := r.upsertVerdict(ctx, e); err != nil {
 			r.logger.Error("", "tag reconcile: upsert verdict for %q → %q: %v", e.query, e.target, err)
 		}
-		return 0, false, nil
+		return keepFlipResult{}, nil
 	}
 
 	// a prior same verdict collapsed the query into the target as an alias; the fresh keep verdict
 	// withdraws it so the re-created name is not shadowed by the alias
 	if err := r.withdrawAlias(ctx, e, targetTag); err != nil {
-		return 0, false, err
+		return keepFlipResult{}, err
+	}
+
+	// a recorded operator split is the standing decision about the query name: the birth applies its
+	// parts, and the documents follow them instead of the ruled name; the expansion runs on the same
+	// fixpoint the creation path uses, so chains resolve here exactly as they will when born
+	expanded, err := tags.NewRuleExpansion(r.client.Queries, r.logger, analyzer.TagSplitVersion).
+		Expand(ctx, []string{e.query}, "")
+	if err != nil {
+		return keepFlipResult{}, fmt.Errorf("expand operator split rule for %q: %w", e.query, err)
+	}
+	if len(expanded) != 1 || expanded[0] != e.query {
+		return r.applySubstitutedKeepFlip(ctx, e, targetTag, docIDs, expanded)
 	}
 
 	results, err := r.tag.Create(ctx, []string{e.query}, tags.StandingAuto)
 	if err != nil {
-		return 0, false, fmt.Errorf("create query tag: %w", err)
+		return keepFlipResult{}, fmt.Errorf("create query tag: %w", err)
 	}
 	var queryTag database.Tag
 	aliased := false
@@ -315,14 +336,14 @@ func (r *Reconciler) applyKeepFlip(ctx context.Context, e *entry, blocklist map[
 			if err := r.upsertVerdict(ctx, e); err != nil {
 				r.logger.Error("", "tag reconcile: upsert verdict for %q → %q: %v", e.query, e.target, err)
 			}
-			return 0, false, nil
+			return keepFlipResult{}, nil
 		}
-		return 0, false, fmt.Errorf("create query tag %q: invalid result", e.query)
+		return keepFlipResult{}, fmt.Errorf("create query tag %q: invalid result", e.query)
 	}
 
 	tx, err := r.client.BeginTx(ctx, nil)
 	if err != nil {
-		return 0, false, fmt.Errorf("begin transaction: %w", err)
+		return keepFlipResult{}, fmt.Errorf("begin transaction: %w", err)
 	}
 	defer tx.Rollback()
 	txQ := r.client.WithTx(tx)
@@ -333,36 +354,106 @@ func (r *Reconciler) applyKeepFlip(ctx context.Context, e *entry, blocklist map[
 		DocumentIds: docIDs,
 	})
 	if err != nil {
-		return 0, false, fmt.Errorf("repoint document tags: %w", err)
+		return keepFlipResult{}, fmt.Errorf("repoint document tags: %w", err)
 	}
 	if repointed > 0 {
 		if err := txQ.ClearOrphanTagMarksByTagIDs(ctx, []int64{queryTag.ID}); err != nil {
-			return 0, false, fmt.Errorf("clear orphan tag marks: %w", err)
+			return keepFlipResult{}, fmt.Errorf("clear orphan tag marks: %w", err)
 		}
 	}
-	if _, err := txQ.UpsertFreshTagVerdict(ctx, database.UpsertFreshTagVerdictParams{
-		DocumentID:    e.documentID,
-		Query:         textnorm.NormalizeTag(e.query),
-		Target:        textnorm.NormalizeTag(e.target),
-		Sim:           e.freshSim,
-		Verdict:       e.freshVerdict,
-		VerdictModel:  sql.NullString{String: e.freshModel, Valid: e.freshModel != ""},
-		PolicyVersion: tags.PolicyVersion,
-	}); err != nil {
-		return 0, false, fmt.Errorf("upsert verdict: %w", err)
+	if _, err := txQ.UpsertFreshTagVerdict(ctx, freshVerdictParams(e)); err != nil {
+		return keepFlipResult{}, fmt.Errorf("upsert verdict: %w", err)
 	}
 	if err := tx.Commit(); err != nil {
-		return 0, false, fmt.Errorf("commit: %w", err)
+		return keepFlipResult{}, fmt.Errorf("commit: %w", err)
 	}
 
 	r.logKeepFlipResult(e, repointed)
-	return int(repointed), false, nil
+	return keepFlipResult{Repointed: int(repointed)}, nil
+}
+
+// applySubstitutedKeepFlip applies a keep flip whose query name carries a recorded operator split rule:
+// the expanded parts are born through the operator creation path, and the pair's documents carry every
+// part, so the fresh verdict's documents carry what the ruled name stands for. A part resolving to the
+// target is that name's own row: the documents already carry it and it stays, which also keeps the rule
+// from stripping the only assignment they hold.
+func (r *Reconciler) applySubstitutedKeepFlip(ctx context.Context, e *entry, targetTag database.Tag, docIDs []int64, parts []string) (keepFlipResult, error) {
+	results, err := r.tag.Create(ctx, parts, tags.StandingAuto)
+	if err != nil {
+		return keepFlipResult{}, fmt.Errorf("create split parts for %q: %w", e.query, err)
+	}
+	keepTarget := false
+	partIDs := make([]int64, 0, len(results))
+	seen := make(map[int64]bool, len(results))
+	for _, res := range results {
+		if !res.Status.Attachable() {
+			return keepFlipResult{}, fmt.Errorf("create split parts for %q: invalid part result", e.query)
+		}
+		if res.Entity.ID == targetTag.ID {
+			keepTarget = true
+			continue
+		}
+		if seen[res.Entity.ID] {
+			continue
+		}
+		seen[res.Entity.ID] = true
+		partIDs = append(partIDs, res.Entity.ID)
+	}
+	if len(partIDs) == 0 && !keepTarget {
+		return keepFlipResult{}, fmt.Errorf("create split parts for %q: no parts", e.query)
+	}
+
+	tx, err := r.client.BeginTx(ctx, nil)
+	if err != nil {
+		return keepFlipResult{}, fmt.Errorf("begin transaction: %w", err)
+	}
+	defer tx.Rollback()
+	txQ := r.client.WithTx(tx)
+
+	if len(partIDs) > 0 {
+		if err := txQ.AddDocumentTagsToDocs(ctx, database.AddDocumentTagsToDocsParams{
+			TargetIds:   partIDs,
+			SourceID:    targetTag.ID,
+			DocumentIds: docIDs,
+		}); err != nil {
+			return keepFlipResult{}, fmt.Errorf("add split parts to documents: %w", err)
+		}
+	}
+	var repointed int64
+	if !keepTarget {
+		repointed, err = txQ.RemoveDocumentTagsForDocs(ctx, database.RemoveDocumentTagsForDocsParams{
+			SourceID:    targetTag.ID,
+			DocumentIds: docIDs,
+		})
+		if err != nil {
+			return keepFlipResult{}, fmt.Errorf("remove the target from the documents: %w", err)
+		}
+	}
+	if len(partIDs) > 0 {
+		if err := txQ.ClearOrphanTagMarksByTagIDs(ctx, partIDs); err != nil {
+			return keepFlipResult{}, fmt.Errorf("clear orphan tag marks: %w", err)
+		}
+	}
+	if _, err := txQ.UpsertFreshTagVerdict(ctx, freshVerdictParams(e)); err != nil {
+		return keepFlipResult{}, fmt.Errorf("upsert verdict: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return keepFlipResult{}, fmt.Errorf("commit: %w", err)
+	}
+
+	if keepTarget {
+		r.logger.Info("", "tag reconcile: the split rule for %q includes the target %q — the documents keep it and gain the other parts", e.query, e.target)
+	} else {
+		r.logger.Info("", "tag reconcile: created the recorded split parts for %q — the name is ruled; re-pointed %d documents", e.query, repointed)
+	}
+	return keepFlipResult{Repointed: int(repointed), Substituted: true}, nil
 }
 
 // withdrawAlias removes the alias row that collapsed the query name onto the target, if one exists:
-// the fresh keep verdict means the name must stand on its own, and the recreate that follows would
-// otherwise be shadowed by the alias. An alias onto another canonical is left alone, and a blocked
-// name is handled before this point.
+// the fresh keep verdict means the name must not resolve onto the target, so the mapping is withdrawn
+// before the birth that follows — the re-created name, or the recorded parts born in its place — takes
+// the verdict's side. An alias onto another canonical is left alone, and a blocked name is handled
+// before this point.
 func (r *Reconciler) withdrawAlias(ctx context.Context, e *entry, targetTag database.Tag) error {
 	queryName := textnorm.NormalizeTag(e.query)
 	alias, err := r.client.Queries.GetTagAliasByName(ctx, queryName)
@@ -401,12 +492,10 @@ func (r *Reconciler) logKeepFlipResult(e *entry, repointed int64) {
 	}
 }
 
-func (r *Reconciler) upsertVerdict(ctx context.Context, e *entry) error {
-	if e.documentID == 0 {
-		r.logger.Warn("", "tag reconcile: corrected decision for %q (kept separate from %q) not recorded — no document to attribute it to; the pair will be re-checked next run", e.query, e.target)
-		return nil
-	}
-	_, err := r.client.UpsertFreshTagVerdict(ctx, database.UpsertFreshTagVerdictParams{
+// freshVerdictParams builds the row a reconciled keep verdict records; every write path shares it so the
+// normalization, the model label, and the policy stamp stay one decision.
+func freshVerdictParams(e *entry) database.UpsertFreshTagVerdictParams {
+	return database.UpsertFreshTagVerdictParams{
 		DocumentID:    e.documentID,
 		Query:         textnorm.NormalizeTag(e.query),
 		Target:        textnorm.NormalizeTag(e.target),
@@ -414,7 +503,15 @@ func (r *Reconciler) upsertVerdict(ctx context.Context, e *entry) error {
 		Verdict:       e.freshVerdict,
 		VerdictModel:  sql.NullString{String: e.freshModel, Valid: e.freshModel != ""},
 		PolicyVersion: tags.PolicyVersion,
-	})
+	}
+}
+
+func (r *Reconciler) upsertVerdict(ctx context.Context, e *entry) error {
+	if e.documentID == 0 {
+		r.logger.Warn("", "tag reconcile: corrected decision for %q (kept separate from %q) not recorded — no document to attribute it to; the pair will be re-checked next run", e.query, e.target)
+		return nil
+	}
+	_, err := r.client.UpsertFreshTagVerdict(ctx, freshVerdictParams(e))
 	return err
 }
 

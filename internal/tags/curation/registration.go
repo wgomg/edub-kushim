@@ -9,6 +9,7 @@ import (
 
 	"github.com/wgomg/edub-kushim/internal/database"
 	"github.com/wgomg/edub-kushim/internal/errs"
+	"github.com/wgomg/edub-kushim/internal/llm/analyzer"
 	"github.com/wgomg/edub-kushim/internal/tags"
 	"github.com/wgomg/edub-kushim/internal/textnorm"
 	"github.com/wgomg/edub-kushim/internal/types"
@@ -16,9 +17,11 @@ import (
 
 // Create plans and applies registrations for the names in one transaction: conflicts resolve to the
 // existing tag, aliases apply to their canonical, and new tags are born (provisional where the identity
-// machinery flags them) and embedded into the matcher store. standingSource records the provenance of any
-// promotion the registration performs: an operator-created value keeps its standing through any later
-// criteria-version re-judgments, an automatic one does not.
+// machinery flags them) and embedded into the matcher store. A name carrying a recorded operator split
+// rule is substituted by its recorded parts before the plan is built, so the results describe the parts
+// and never the submitted name. standingSource records the provenance of any promotion the registration
+// performs: an operator-created value keeps its standing through any later criteria-version
+// re-judgments, an automatic one does not.
 func (s *Tag) Create(ctx context.Context, names []string, standingSource string) ([]types.CreateResult[database.Tag], error) {
 	return s.create(ctx, names, false, standingSource)
 }
@@ -73,19 +76,25 @@ func (s *Tag) create(ctx context.Context, names []string, ignoreBlocklist bool, 
 	return results, nil
 }
 
-// PlanRegistration plans the registrations for the names without running
-// any judging call in the request: identity evidence is recorded and
-// judgement happens out of band.
+// PlanRegistration plans the registrations for the names without running any judging call in the
+// request: identity evidence is recorded and judgement happens out of band. A name carrying a recorded
+// operator split rule is planned as its recorded parts, exactly as Create plans it.
 func (s *Tag) PlanRegistration(ctx context.Context, names []string) (tags.Plan, error) {
 	return s.buildPlan(ctx, s.client.Queries, names, false)
 }
 
 func (s *Tag) buildPlan(ctx context.Context, q *database.Queries, names []string, ignoreBlocklist bool) (tags.Plan, error) {
-	view, err := s.storeView(ctx, q, names, ignoreBlocklist)
+	// a recorded operator split rule is a standing application: the birth applies its parts instead of
+	// the ruled name, so the plan resolves the parts exactly as it would an operator-typed name
+	expanded, err := tags.NewRuleExpansion(q, s.logger, analyzer.TagSplitVersion).Expand(ctx, names, "")
+	if err != nil {
+		return tags.Plan{}, errs.FromDB(err, "load operator split rules")
+	}
+	view, err := s.storeView(ctx, q, expanded, ignoreBlocklist)
 	if err != nil {
 		return tags.Plan{}, err
 	}
-	plan := tags.PlanDeterministic(names, view)
+	plan := tags.PlanDeterministic(expanded, view)
 	plan.SkipBlocklistCheck = ignoreBlocklist
 	return plan, nil
 }

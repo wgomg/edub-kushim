@@ -48,6 +48,23 @@ WHERE dt.tag_id = @source_id
       WHERE dt2.document_id = dt.document_id AND dt2.tag_id = @target_id
   );
 
+-- name: AddDocumentTagsToDocs :exec
+-- Adds every @target_ids tag to the given documents, carrying over the assignment source the
+-- documents hold for @source_id; documents already carrying one of the targets keep their row.
+-- Run before RemoveDocumentTagsForDocs, which deletes the source assignments these rows carry over.
+INSERT INTO document_tag (document_id, tag_id, source)
+SELECT dt.document_id, targets.tag_id, dt.source
+FROM document_tag dt
+CROSS JOIN unnest(@target_ids::bigint[]) AS targets(tag_id)
+WHERE dt.tag_id = @source_id
+  AND dt.document_id = ANY(@document_ids::bigint[])
+ON CONFLICT (document_id, tag_id) DO NOTHING;
+
+-- name: RemoveDocumentTagsForDocs :execrows
+DELETE FROM document_tag
+WHERE tag_id = @source_id
+  AND document_id = ANY(@document_ids::bigint[]);
+
 -- name: GetTagDocumentIDs :many
 SELECT dt.document_id FROM document_tag dt WHERE dt.tag_id = $1;
 
