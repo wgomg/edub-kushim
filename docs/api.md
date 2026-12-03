@@ -412,7 +412,7 @@ The canonical tag keeps its documents untouched; seeded aliases are refused, bec
 
 PromoteAlias turns one recorded alias into a live tag and answers with the created tag.
 
-The canonical keeps its documents, so the promoted name starts empty.
+A name carrying a recorded operator split rule is refused with 409 and the rule's parts, since a ruled name must never become a tag. The canonical keeps its documents, so the promoted name starts empty.
 
 | Parameter | In | Type | Required | Default |
 |---|---|---|---|---|

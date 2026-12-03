@@ -3789,8 +3789,9 @@ paths:
     post:
       summary: PromoteAlias turns one recorded alias into a live tag and answers with the created tag.
       description: |-
-        The canonical
-        keeps its documents, so the promoted name starts empty.
+        A name
+        carrying a recorded operator split rule is refused with 409 and the rule's parts, since a ruled name
+        must never become a tag. The canonical keeps its documents, so the promoted name starts empty.
       operationId: postApiV1TagsAliasesByNamePromote
       parameters:
         - name: name
