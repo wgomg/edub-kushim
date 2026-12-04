@@ -424,6 +424,7 @@ type Tag struct {
 	AcceptedAt     sql.NullTime
 	StandingSource string
 	Origin         string
+	KeptDemotedAt  sql.NullTime
 }
 
 type TagAlias struct {

@@ -8,6 +8,7 @@ package curation
 
 import (
 	"context"
+	"slices"
 
 	"github.com/wgomg/edub-kushim/internal/database"
 	"github.com/wgomg/edub-kushim/internal/errs"
@@ -156,6 +157,7 @@ var provisionalStates = []provisionalState{
 	{"split_hold", func(row database.CountProvisionalTagsRow) int64 { return row.SplitHold }},
 	{"degraded", func(row database.CountProvisionalTagsRow) int64 { return row.Degraded }},
 	{"demoted", func(row database.CountProvisionalTagsRow) int64 { return row.Demoted }},
+	{"floor_reached", func(row database.CountProvisionalTagsRow) int64 { return row.FloorReached }},
 	{"needs_decision", func(row database.CountProvisionalTagsRow) int64 { return row.NeedsDecision }},
 	{"unblocked", func(row database.CountProvisionalTagsRow) int64 { return row.Unblocked }},
 }
@@ -171,11 +173,14 @@ func ProvisionalStateValues() []string {
 }
 
 // ListProvisional pages the not-yet-promoted tags with their live document counts, keeping only the
-// rows matching the filter.
-func (s *Tag) ListProvisional(ctx context.Context, filter ProvisionalFilter, limit, offset int32) ([]database.ListProvisionalTagsWithDocumentCountRow, error) {
+// rows matching the filter. Floor is the recurrence floor the floor_reached state compares live mass
+// against; a zero floor makes that state match every qualifying demotion.
+func (s *Tag) ListProvisional(ctx context.Context, filter ProvisionalFilter, floor int64, limit, offset int32) ([]database.ListProvisionalTagsWithDocumentCountRow, error) {
 	tags, err := s.client.Queries.ListProvisionalTagsWithDocumentCount(ctx, database.ListProvisionalTagsWithDocumentCountParams{
 		PolicyVersion:          analyzer.TagQualityVersion,
 		States:                 filter.States,
+		OperatorReason:         tags.DemotionOperator,
+		Floor:                  floor,
 		JournalFlags:           needsJournalFlags(filter.States),
 		IdentityHoldKinds:      tags.IdentityHoldKinds(),
 		SplitCriteriaVersion:   analyzer.TagSplitVersion,
@@ -198,15 +203,20 @@ func (s *Tag) ListProvisional(ctx context.Context, filter ProvisionalFilter, lim
 	return tags, nil
 }
 
-// CountProvisional counts the not-yet-promoted tags matching the filter and, when facet counts are being
-// requested, it also counts them for every review state under the same name and rubric constraints.
-// The filter's States are ignored for the facet counts so the review menu can show how many entries
-// each unselected value would add; facets are nil when not requested.
-func (s *Tag) CountProvisional(ctx context.Context, filter ProvisionalFilter, facets bool) (int64, map[string]int64, error) {
+// CountProvisional counts the not-yet-promoted tags that match the filter and, when facet counts are
+// requested, also counts them for every review state under the same name and rubric constraints; the
+// filter's States are ignored for the facet counts so the review menu can show how many entries each
+// unselected value would add, and facets are nil when not requested. Floor is the recurrence floor the
+// floor_reached state and its facet compare live mass against; a zero floor matches every qualifying
+// demotion.
+func (s *Tag) CountProvisional(ctx context.Context, filter ProvisionalFilter, floor int64, facets bool) (int64, map[string]int64, error) {
 	row, err := s.client.Queries.CountProvisionalTags(ctx, database.CountProvisionalTagsParams{
 		PolicyVersion:          analyzer.TagQualityVersion,
 		States:                 filter.States,
+		OperatorReason:         tags.DemotionOperator,
+		Floor:                  floor,
 		JournalFlags:           facets || needsJournalFlags(filter.States),
+		NeedsLiveCount:         needsLiveCount(filter.States, facets),
 		IdentityHoldKinds:      tags.IdentityHoldKinds(),
 		SplitCriteriaVersion:   analyzer.TagSplitVersion,
 		CompositionHoldReasons: tags.CompositionHoldReasons(),
@@ -245,11 +255,20 @@ func needsJournalFlags(states []string) bool {
 	for _, state := range states {
 		switch state {
 		case "identity_pending", "identity_hold", "split_hold", "degraded",
-			"needs_decision", "unblocked":
+			"needs_decision", "unblocked", "floor_reached":
 			return true
 		}
 	}
 	return false
+}
+
+// needsLiveCount reports whether the count query's live mass is read: the floor-reached facet needs it
+// when facets are requested, and the narrowed total needs it when that state is selected.
+func needsLiveCount(states []string, facets bool) bool {
+	if facets {
+		return true
+	}
+	return slices.Contains(states, "floor_reached")
 }
 
 // LatestQualityEventsForNames returns the most recent quality verdict per

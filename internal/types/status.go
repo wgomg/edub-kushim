@@ -148,6 +148,21 @@ const (
 	AcceptApplied
 )
 
+// KeepDemotedStatus reports how a keep-demoted decision resolved: the tag is missing, it carries no
+// demotion stamp, the demotion was an operator's and is never re-derived, an acceptance already waits for
+// the floor, the value was already kept demoted, or the decision was recorded.
+type KeepDemotedStatus int
+
+// The keep-demoted outcomes, in iota order.
+const (
+	KeepDemotedNotFound KeepDemotedStatus = iota
+	KeepDemotedNotDemoted
+	KeepDemotedNotEligible
+	KeepDemotedAccepted
+	KeepDemotedAlready
+	KeepDemotedApplied
+)
+
 // SeparateStatus reports how an identity separation resolved: the tag is missing, it is already promoted,
 // no identity hold withholds it, or the operator's separation cleared the hold.
 type SeparateStatus int

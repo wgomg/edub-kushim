@@ -357,6 +357,26 @@
 		provisional.reload();
 	}
 
+	async function keepDemoted(tag) {
+		const ok = await confirmStore.confirm({
+			title: 'Keep demoted',
+			message: `Keep "${tag.name}" demoted? The floor-recovery prompt is withdrawn; the value stays demoted and out of the automatic promotion worklist until an operator acts on it again.`
+		});
+		if (!ok) return;
+		acting = tag.id;
+		const result = await api.tags.keepDemoted(tag.id);
+		acting = null;
+		if (result.ok) {
+			toastStore.success(`Kept "${tag.name}" demoted`);
+			if (onchanged) onchanged();
+		} else if (result.status === 409) {
+			toastStore.error(result.data?.error ?? 'The recovery cannot be dismissed');
+		} else {
+			toastStore.error('Failed to keep the tag demoted');
+		}
+		provisional.reload();
+	}
+
 	async function restore(tag) {
 		const ok = await confirmStore.confirm({
 			title: 'Restore to provisional',
@@ -897,6 +917,14 @@
 								>demoted → {demotionLabel(tag.demoted_reason)}</button
 							>
 						{/if}
+						{#if tag.floor_reached}
+							<button
+								type="button"
+								class="{pillOk} {pillButton}"
+								title="Live documents reached the recurrence floor while the verdict still defers; accept it to promote at the floor, or keep it demoted"
+								onclick={() => openHelp('floor-reached')}>floor reached</button
+							>
+						{/if}
 					</div>
 
 					{#if tag.verdict?.criteria}
@@ -995,7 +1023,7 @@
 
 				<div class={resolveClass}>
 					<span class={resolveLabelClass}>Resolve</span>
-					{#if isBareDeferral(tag)}
+					{#if isBareDeferral(tag) || tag.floor_reached}
 						<button
 							type="button"
 							class={btnAction}
@@ -1005,6 +1033,18 @@
 						>
 							<Icon name="circle-check" size={13} />
 							Accept as provisional
+						</button>
+					{/if}
+					{#if tag.floor_reached}
+						<button
+							type="button"
+							class={btnAction}
+							title="Withdraw the floor-recovery prompt: the value stays demoted and leaves the automatic promotion worklist"
+							disabled={acting === tag.id}
+							onclick={() => keepDemoted(tag)}
+						>
+							<Icon name="demote" size={13} />
+							Keep demoted
 						</button>
 					{/if}
 					{#if tag.identity_hold}

@@ -795,6 +795,22 @@ DemoteTag withdraws a tag's standing at an operator's request.
 | 409 | object |
 | 500 | string |
 
+#### `POST /api/v1/tags/{id}/keep-demoted`
+
+KeepDemotedTag records the operator's decision to keep one demoted value demoted, withdrawing the floor-recovery prompt and removing the row from the automatic promotion worklist.
+
+| Parameter | In | Type | Required | Default |
+|---|---|---|---|---|
+| `id` | path | string | yes | — |
+
+| Status | Body |
+|---|---|
+| 204 | no body |
+| 400 | object |
+| 404 | string |
+| 409 | object |
+| 500 | string |
+
 #### `POST /api/v1/tags/{id}/promote`
 
 PromoteTag promotes one provisional tag, recording the reason.
@@ -3054,7 +3070,7 @@ ProvisionalTagListResponse is one page of provisional tags: the filtered total f
 
 ### ProvisionalTagResponse
 
-ProvisionalTagResponse describes a tag awaiting review, with its latest verdict and what keeps it provisional. AcceptedAt is set whenever an operator acceptance is stamped: the waiver is durable, so a later verdict never re-opens the deferral it waived. CriteriaDisagreement carries the current verdict's non-admission reason beside an acceptance, so the queue can show that the operator decision outranks the fresh judgment. IdentityFoldClass carries the judge's fold-relation class behind the identity hold, empty when the hold has none or predates it.
+ProvisionalTagResponse describes a tag awaiting review, with its latest verdict and what keeps it provisional. AcceptedAt is set whenever an operator acceptance is stamped: the waiver is durable, so a later verdict never re-opens the deferral it waived. FloorReached marks a demoted value whose current verdict defers, whose live mass has reached the recurrence floor, and that no identity or composition hold withholds, so the queue offers the recovery actions. CriteriaDisagreement carries the current verdict's non-admission reason beside an acceptance, so the queue can show that the operator decision outranks the fresh judgment. IdentityFoldClass carries the judge's fold-relation class behind the identity hold, empty when the hold has none or predates it.
 
 | Field | Type | Required |
 |---|---|---|
@@ -3069,6 +3085,7 @@ ProvisionalTagResponse describes a tag awaiting review, with its latest verdict 
 | `demoted_at` | string (date-time) | no |
 | `demoted_reason` | string | no |
 | `document_count` | integer | yes |
+| `floor_reached` | boolean | no |
 | `id` | integer | yes |
 | `identity_fold_class` | string | no |
 | `identity_hold` | string | no |

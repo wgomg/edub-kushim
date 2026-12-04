@@ -39,6 +39,7 @@ export const reviewStates = [
 	{ value: 'split_hold', label: 'split hold', group: 'Blocking' },
 	{ value: 'degraded', label: 'degraded composition', group: 'Blocking' },
 	{ value: 'demoted', label: 'demoted', group: 'Blocking' },
+	{ value: 'floor_reached', label: 'floor reached', group: 'Action' },
 	{ value: 'needs_decision', label: 'needs decision', group: 'Action' },
 	{ value: 'unblocked', label: 'awaiting floor, unblocked', group: 'Action' }
 ];

@@ -14,7 +14,7 @@ import (
 )
 
 const acceptTag = `-- name: AcceptTag :exec
-UPDATE tag SET accepted_at = now()
+UPDATE tag SET accepted_at = now(), kept_demoted_at = NULL
 WHERE id = $1
   AND promoted_at IS NULL
 `
@@ -25,7 +25,8 @@ func (q *Queries) AcceptTag(ctx context.Context, id int64) error {
 }
 
 const clearDemotionStamps = `-- name: ClearDemotionStamps :execrows
-UPDATE tag SET demoted_at = NULL, demoted_reason = NULL, modified_at = now()
+UPDATE tag SET demoted_at = NULL, demoted_reason = NULL, kept_demoted_at = NULL,
+    modified_at = now()
 WHERE id = ANY($1::bigint[])
   AND promoted_at IS NULL
   AND demoted_reason = ANY($2::text[])
@@ -97,6 +98,13 @@ SELECT
              OR ('degraded' = ANY($2::text[])
                  AND v.degraded_unversioned AND NOT v.split_hold)
              OR ('demoted' = ANY($2::text[]) AND v.demoted)
+             OR ('floor_reached' = ANY($2::text[])
+                 AND v.demoted AND NOT v.accepted AND NOT v.no_verdict
+                 AND v.outcome_class = 'defer'
+                 AND NOT v.identity_hold AND NOT v.split_hold
+                 AND NOT v.kept_demoted
+                 AND v.demoted_reason IS DISTINCT FROM $3::text
+                 AND v.live_count >= $4::bigint)
              OR ('needs_decision' = ANY($2::text[])
                  AND NOT v.no_verdict AND NOT v.accepted AND v.outcome_class = 'defer'
                  AND NOT v.demoted AND NOT v.identity_hold AND NOT v.composition_blocks)
@@ -118,6 +126,12 @@ SELECT
     count(*) FILTER (WHERE v.split_hold) AS split_hold,
     count(*) FILTER (WHERE v.degraded_unversioned AND NOT v.split_hold) AS degraded,
     count(*) FILTER (WHERE v.demoted) AS demoted,
+    count(*) FILTER (WHERE v.demoted AND NOT v.accepted AND NOT v.no_verdict
+                          AND v.outcome_class = 'defer'
+                          AND NOT v.identity_hold AND NOT v.split_hold
+                          AND NOT v.kept_demoted
+                          AND v.demoted_reason IS DISTINCT FROM $3::text
+                          AND v.live_count >= $4::bigint) AS floor_reached,
     count(*) FILTER (WHERE NOT v.no_verdict AND NOT v.accepted
                           AND v.outcome_class = 'defer'
                           AND NOT v.demoted AND NOT v.identity_hold
@@ -134,13 +148,16 @@ FROM (
                          WHEN (qe.criteria ->> 'defer')::boolean IS TRUE THEN 'defer'
                          ELSE 'reject' END) AS outcome_class,
            t.accepted_at IS NOT NULL AS accepted,
+           t.demoted_reason,
            flag.identity_pending, flag.identity_hold, flag.split_hold,
-           flag.degraded_unversioned, flag.composition_blocks, flag.demoted
+           flag.degraded_unversioned, flag.composition_blocks, flag.demoted,
+           t.kept_demoted_at IS NOT NULL AS kept_demoted,
+           lc.live_count
     FROM tag t
     LEFT JOIN LATERAL (
         SELECT e.criteria, e.pass, e.outcome
         FROM tag_quality_event e
-        WHERE e.tag_name = t.name AND e.policy_version = $3
+        WHERE e.tag_name = t.name AND e.policy_version = $5
         ORDER BY e.verdict_at DESC
         LIMIT 1
     ) qe ON true
@@ -150,24 +167,24 @@ FROM (
     LEFT JOIN LATERAL (
         SELECT ce.reason, ce.disposition, ce.reading
         FROM tag_composition_event ce
-        WHERE $4::boolean AND ce.candidate = t.name
+        WHERE $6::boolean AND ce.candidate = t.name
         ORDER BY ce.created_at DESC
         LIMIT 1
     ) comp ON true
     LEFT JOIN LATERAL (
         SELECT
-            CASE WHEN $4::boolean THEN
+            CASE WHEN $6::boolean THEN
                 EXISTS (SELECT 1 FROM tag_identity_event ie
                         WHERE ie.verdict IS NULL
                           AND (ie.candidate = t.name OR ie.partner = t.name))
             ELSE false END AS identity_pending,
-            CASE WHEN $4::boolean THEN
+            CASE WHEN $6::boolean THEN
                 EXISTS (SELECT 1 FROM (
                             SELECT DISTINCT ON (held.candidate, held.kind)
                                    held.kind, held.verdict, held.anchor
                             FROM tag_identity_hold_decision held
                             WHERE held.candidate = t.name
-                              AND held.kind = ANY($5::text[])
+                              AND held.kind = ANY($7::text[])
                               AND EXISTS (SELECT 1 FROM tag anchor_tag
                                           WHERE anchor_tag.name = held.anchor)
                             ORDER BY held.candidate, held.kind, held.created_at DESC
@@ -175,53 +192,65 @@ FROM (
                         WHERE held.kind = 'fold_gate' AND held.verdict = 'rejected'
                            OR held.kind = 'base_form' AND held.verdict = 'stand')
             ELSE false END AS identity_hold,
-            CASE WHEN $4::boolean THEN
+            CASE WHEN $6::boolean THEN
                 EXISTS (SELECT 1 FROM (
                             SELECT ce.reason, ce.reading
                             FROM tag_composition_event ce
-                            WHERE ce.criteria_version = $6
+                            WHERE ce.criteria_version = $8
                               AND ce.candidate = t.name
                             ORDER BY ce.created_at DESC
                             LIMIT 1
                         ) held
-                        WHERE held.reason = ANY($7::text[])
+                        WHERE held.reason = ANY($9::text[])
                           AND NOT (held.reason = 'relational_keep'
                                    AND coalesce(held.reading ->> 'source', '') = 'proxy'))
             ELSE false END AS split_hold,
             coalesce(comp.reason = 'judge_unavailable', false) AS degraded_unversioned,
             coalesce(comp.disposition = 'drop'
-                     OR (comp.reason = ANY($7::text[])
+                     OR (comp.reason = ANY($9::text[])
                          AND NOT (comp.reason = 'relational_keep'
                                   AND coalesce(comp.reading ->> 'source', '') = 'proxy')),
                      false) AS composition_blocks,
             t.demoted_at IS NOT NULL AS demoted
     ) flag ON true
+    -- the live count is read only by the floor-reached total arm and facet, so the gate keeps the
+    -- per-row aggregate out of the facets=false path the page loads with
+    LEFT JOIN LATERAL (
+        SELECT COUNT(*) AS live_count
+        FROM document_tag dt
+        JOIN document d ON d.id = dt.document_id
+        WHERE $10::boolean
+          AND dt.tag_id = t.id AND d.deleted_at IS NULL
+    ) lc ON true
     WHERE t.promoted_at IS NULL
       AND EXISTS (SELECT 1 FROM document_tag dt WHERE dt.tag_id = t.id)
-      AND ($8::text = '' OR t.name ILIKE $8::text)
-      AND ($9::text = ''
-           OR coalesce(qe.criteria ->> 'subject_matter', 'absent') = $9::text)
-      AND ($10::text = ''
-           OR coalesce(qe.criteria ->> 'dimension', 'absent') = $10::text)
-      AND ($11::text = ''
-           OR coalesce(qe.criteria ->> 'person_class', 'absent') = $11::text)
+      AND ($11::text = '' OR t.name ILIKE $11::text)
       AND ($12::text = ''
-           OR coalesce(qe.criteria ->> 'atomic', 'absent') = $12::text)
+           OR coalesce(qe.criteria ->> 'subject_matter', 'absent') = $12::text)
       AND ($13::text = ''
-           OR coalesce(qe.criteria ->> 'not_form_genre', 'absent') = $13::text)
+           OR coalesce(qe.criteria ->> 'dimension', 'absent') = $13::text)
       AND ($14::text = ''
-           OR coalesce(qe.criteria ->> 'defer', 'absent') = $14::text)
+           OR coalesce(qe.criteria ->> 'person_class', 'absent') = $14::text)
+      AND ($15::text = ''
+           OR coalesce(qe.criteria ->> 'atomic', 'absent') = $15::text)
+      AND ($16::text = ''
+           OR coalesce(qe.criteria ->> 'not_form_genre', 'absent') = $16::text)
+      AND ($17::text = ''
+           OR coalesce(qe.criteria ->> 'defer', 'absent') = $17::text)
 ) v
 `
 
 type CountProvisionalTagsParams struct {
 	VerdictState           string
 	States                 []string
+	OperatorReason         string
+	Floor                  int64
 	PolicyVersion          string
 	JournalFlags           bool
 	IdentityHoldKinds      []string
 	SplitCriteriaVersion   string
 	CompositionHoldReasons []string
+	NeedsLiveCount         bool
 	NamePattern            string
 	SubjectMatterState     string
 	DimensionState         string
@@ -243,6 +272,7 @@ type CountProvisionalTagsRow struct {
 	SplitHold       int64
 	Degraded        int64
 	Demoted         int64
+	FloorReached    int64
 	NeedsDecision   int64
 	Unblocked       int64
 }
@@ -255,11 +285,14 @@ func (q *Queries) CountProvisionalTags(ctx context.Context, arg CountProvisional
 	row := q.db.QueryRowContext(ctx, countProvisionalTags,
 		arg.VerdictState,
 		pq.Array(arg.States),
+		arg.OperatorReason,
+		arg.Floor,
 		arg.PolicyVersion,
 		arg.JournalFlags,
 		pq.Array(arg.IdentityHoldKinds),
 		arg.SplitCriteriaVersion,
 		pq.Array(arg.CompositionHoldReasons),
+		arg.NeedsLiveCount,
 		arg.NamePattern,
 		arg.SubjectMatterState,
 		arg.DimensionState,
@@ -281,6 +314,7 @@ func (q *Queries) CountProvisionalTags(ctx context.Context, arg CountProvisional
 		&i.SplitHold,
 		&i.Degraded,
 		&i.Demoted,
+		&i.FloorReached,
 		&i.NeedsDecision,
 		&i.Unblocked,
 	)
@@ -503,7 +537,7 @@ func (q *Queries) FirstDocumentIDForTag(ctx context.Context, tagID int64) (int64
 }
 
 const getTag = `-- name: GetTag :one
-SELECT id, name, created_at, orphaned_since, promoted_at, demoted_at, demoted_reason, seeded, modified_at, accepted_at, standing_source, origin FROM tag WHERE id = $1
+SELECT id, name, created_at, orphaned_since, promoted_at, demoted_at, demoted_reason, seeded, modified_at, accepted_at, standing_source, origin, kept_demoted_at FROM tag WHERE id = $1
 `
 
 func (q *Queries) GetTag(ctx context.Context, id int64) (Tag, error) {
@@ -522,12 +556,13 @@ func (q *Queries) GetTag(ctx context.Context, id int64) (Tag, error) {
 		&i.AcceptedAt,
 		&i.StandingSource,
 		&i.Origin,
+		&i.KeptDemotedAt,
 	)
 	return i, err
 }
 
 const getTagByName = `-- name: GetTagByName :one
-SELECT id, name, created_at, orphaned_since, promoted_at, demoted_at, demoted_reason, seeded, modified_at, accepted_at, standing_source, origin FROM tag WHERE name = $1
+SELECT id, name, created_at, orphaned_since, promoted_at, demoted_at, demoted_reason, seeded, modified_at, accepted_at, standing_source, origin, kept_demoted_at FROM tag WHERE name = $1
 `
 
 func (q *Queries) GetTagByName(ctx context.Context, name string) (Tag, error) {
@@ -546,12 +581,13 @@ func (q *Queries) GetTagByName(ctx context.Context, name string) (Tag, error) {
 		&i.AcceptedAt,
 		&i.StandingSource,
 		&i.Origin,
+		&i.KeptDemotedAt,
 	)
 	return i, err
 }
 
 const getTagForUpdate = `-- name: GetTagForUpdate :one
-SELECT id, name, created_at, orphaned_since, promoted_at, demoted_at, demoted_reason, seeded, modified_at, accepted_at, standing_source, origin FROM tag WHERE id = $1 FOR UPDATE
+SELECT id, name, created_at, orphaned_since, promoted_at, demoted_at, demoted_reason, seeded, modified_at, accepted_at, standing_source, origin, kept_demoted_at FROM tag WHERE id = $1 FOR UPDATE
 `
 
 func (q *Queries) GetTagForUpdate(ctx context.Context, id int64) (Tag, error) {
@@ -570,12 +606,13 @@ func (q *Queries) GetTagForUpdate(ctx context.Context, id int64) (Tag, error) {
 		&i.AcceptedAt,
 		&i.StandingSource,
 		&i.Origin,
+		&i.KeptDemotedAt,
 	)
 	return i, err
 }
 
 const getTagForUpdateByName = `-- name: GetTagForUpdateByName :one
-SELECT id, name, created_at, orphaned_since, promoted_at, demoted_at, demoted_reason, seeded, modified_at, accepted_at, standing_source, origin FROM tag WHERE name = $1 FOR UPDATE
+SELECT id, name, created_at, orphaned_since, promoted_at, demoted_at, demoted_reason, seeded, modified_at, accepted_at, standing_source, origin, kept_demoted_at FROM tag WHERE name = $1 FOR UPDATE
 `
 
 func (q *Queries) GetTagForUpdateByName(ctx context.Context, name string) (Tag, error) {
@@ -594,12 +631,27 @@ func (q *Queries) GetTagForUpdateByName(ctx context.Context, name string) (Tag, 
 		&i.AcceptedAt,
 		&i.StandingSource,
 		&i.Origin,
+		&i.KeptDemotedAt,
 	)
 	return i, err
 }
 
+const keepDemotedTag = `-- name: KeepDemotedTag :exec
+UPDATE tag SET kept_demoted_at = now(), modified_at = now()
+WHERE id = $1
+  AND promoted_at IS NULL
+  AND demoted_at IS NOT NULL
+  AND accepted_at IS NULL
+  AND kept_demoted_at IS NULL
+`
+
+func (q *Queries) KeepDemotedTag(ctx context.Context, id int64) error {
+	_, err := q.db.ExecContext(ctx, keepDemotedTag, id)
+	return err
+}
+
 const listAllTags = `-- name: ListAllTags :many
-SELECT id, name, created_at, orphaned_since, promoted_at, demoted_at, demoted_reason, seeded, modified_at, accepted_at, standing_source, origin FROM tag ORDER BY created_at DESC
+SELECT id, name, created_at, orphaned_since, promoted_at, demoted_at, demoted_reason, seeded, modified_at, accepted_at, standing_source, origin, kept_demoted_at FROM tag ORDER BY created_at DESC
 `
 
 func (q *Queries) ListAllTags(ctx context.Context) ([]Tag, error) {
@@ -624,6 +676,7 @@ func (q *Queries) ListAllTags(ctx context.Context) ([]Tag, error) {
 			&i.AcceptedAt,
 			&i.StandingSource,
 			&i.Origin,
+			&i.KeptDemotedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -639,7 +692,7 @@ func (q *Queries) ListAllTags(ctx context.Context) ([]Tag, error) {
 }
 
 const listAllTagsWithDocumentCount = `-- name: ListAllTagsWithDocumentCount :many
-SELECT t.id, t.name, t.created_at, t.orphaned_since, t.promoted_at, t.demoted_at, t.demoted_reason, t.seeded, t.modified_at, t.accepted_at, t.standing_source, t.origin, COUNT(dt.document_id) AS document_count
+SELECT t.id, t.name, t.created_at, t.orphaned_since, t.promoted_at, t.demoted_at, t.demoted_reason, t.seeded, t.modified_at, t.accepted_at, t.standing_source, t.origin, t.kept_demoted_at, COUNT(dt.document_id) AS document_count
 FROM tag t
 LEFT JOIN document_tag dt ON t.id = dt.tag_id
 GROUP BY t.id
@@ -659,6 +712,7 @@ type ListAllTagsWithDocumentCountRow struct {
 	AcceptedAt     sql.NullTime
 	StandingSource string
 	Origin         string
+	KeptDemotedAt  sql.NullTime
 	DocumentCount  int64
 }
 
@@ -684,6 +738,7 @@ func (q *Queries) ListAllTagsWithDocumentCount(ctx context.Context) ([]ListAllTa
 			&i.AcceptedAt,
 			&i.StandingSource,
 			&i.Origin,
+			&i.KeptDemotedAt,
 			&i.DocumentCount,
 		); err != nil {
 			return nil, err
@@ -812,6 +867,7 @@ const listProvisionalTagsOlderThan = `-- name: ListProvisionalTagsOlderThan :man
 SELECT t.id, t.name, t.created_at, t.accepted_at, t.demoted_at FROM tag t
 WHERE t.promoted_at IS NULL
   AND t.demoted_reason IS DISTINCT FROM $1::text
+  AND t.kept_demoted_at IS NULL
   AND (t.created_at < $2::timestamptz
        OR t.demoted_at IS NOT NULL)
 ORDER BY t.created_at
@@ -831,8 +887,8 @@ type ListProvisionalTagsOlderThanRow struct {
 }
 
 // Demoted rows skip the age gate: the grace lets newborn candidates accumulate recurrence evidence before
-// the sweep re-checks them, and a demoted value already held standing. Operator demotions stay out of the
-// automatic promotion worklist.
+// the sweep re-checks them, and a demoted value already held standing. Operator demotions and rows an
+// operator kept demoted stay out of the automatic promotion worklist.
 func (q *Queries) ListProvisionalTagsOlderThan(ctx context.Context, arg ListProvisionalTagsOlderThanParams) ([]ListProvisionalTagsOlderThanRow, error) {
 	rows, err := q.db.QueryContext(ctx, listProvisionalTagsOlderThan, arg.OperatorReason, arg.Cutoff)
 	if err != nil {
@@ -865,19 +921,17 @@ func (q *Queries) ListProvisionalTagsOlderThan(ctx context.Context, arg ListProv
 const listProvisionalTagsWithDocumentCount = `-- name: ListProvisionalTagsWithDocumentCount :many
 SELECT page.id, page.name, page.created_at, page.demoted_at, page.demoted_reason,
        page.accepted_at, page.standing_source, page.total,
-       (SELECT COUNT(*) FROM document_tag dt
-        JOIN document d ON d.id = dt.document_id
-        WHERE dt.tag_id = page.id AND d.deleted_at IS NULL) AS document_count
+       page.live_count AS document_count, page.floor_reached
 FROM (
     SELECT s.id, s.name, s.created_at, s.demoted_at, s.demoted_reason,
-           s.accepted_at, s.standing_source, s.total
+           s.accepted_at, s.standing_source, s.total, s.live_count, s.floor_reached
     FROM (
         SELECT m.id, m.name, m.created_at, m.demoted_at, m.demoted_reason,
-               m.accepted_at, m.standing_source, m.state_match,
+               m.accepted_at, m.standing_source, m.live_count, m.floor_reached, m.state_match,
                count(*) FILTER (WHERE m.state_match) OVER () AS total
         FROM (
             SELECT v.id, v.name, v.created_at, v.demoted_at, v.demoted_reason,
-                   v.accepted_at, v.standing_source,
+                   v.accepted_at, v.standing_source, v.kept_demoted, v.live_count,
                    ($1::text = ''
                     OR ($1::text = 'none' AND v.no_verdict)
                     OR ($1::text <> 'none'
@@ -901,6 +955,13 @@ FROM (
                         OR ('degraded' = ANY($2::text[])
                             AND v.degraded_unversioned AND NOT v.split_hold)
                         OR ('demoted' = ANY($2::text[]) AND v.demoted)
+                        OR ('floor_reached' = ANY($2::text[])
+                            AND v.demoted AND NOT v.accepted AND NOT v.no_verdict
+                            AND v.outcome_class = 'defer'
+                            AND NOT v.identity_hold AND NOT v.split_hold
+                            AND NOT v.kept_demoted
+                            AND v.demoted_reason IS DISTINCT FROM $3::text
+                            AND v.live_count >= $4::bigint)
                         OR ('needs_decision' = ANY($2::text[])
                             AND NOT v.no_verdict AND NOT v.accepted AND v.outcome_class = 'defer'
                             AND NOT v.demoted AND NOT v.identity_hold AND NOT v.composition_blocks)
@@ -908,7 +969,15 @@ FROM (
                             AND ((NOT v.no_verdict AND NOT v.accepted AND v.outcome_class = 'admit')
                                  OR v.accepted)
                             AND NOT v.identity_pending AND NOT v.identity_hold AND NOT v.split_hold
-                            AND NOT v.degraded_unversioned AND NOT v.demoted)) AS state_match
+                            AND NOT v.degraded_unversioned AND NOT v.demoted)) AS state_match,
+                   -- the two hold flags are journal-gated, so an unfiltered load reads them false; the
+                   -- handler applies its authoritative hold reads, the same ones Accept checks
+                   (v.demoted AND NOT v.accepted AND NOT v.no_verdict
+                    AND v.outcome_class = 'defer'
+                    AND NOT v.identity_hold AND NOT v.split_hold
+                    AND NOT v.kept_demoted
+                    AND v.demoted_reason IS DISTINCT FROM $3::text
+                    AND v.live_count >= $4::bigint) AS floor_reached
             FROM (
                 SELECT t.id, t.name, coalesce(t.created_at, now()) AS created_at,
                        t.demoted_at, t.demoted_reason, t.accepted_at, t.standing_source,
@@ -919,12 +988,14 @@ FROM (
                                      ELSE 'reject' END) AS outcome_class,
                        t.accepted_at IS NOT NULL AS accepted,
                        flag.identity_pending, flag.identity_hold, flag.split_hold,
-                       flag.degraded_unversioned, flag.composition_blocks, flag.demoted
+                       flag.degraded_unversioned, flag.composition_blocks, flag.demoted,
+                       t.kept_demoted_at IS NOT NULL AS kept_demoted,
+                       lc.live_count
                 FROM tag t
                 LEFT JOIN LATERAL (
                     SELECT e.criteria, e.pass, e.outcome
                     FROM tag_quality_event e
-                    WHERE e.tag_name = t.name AND e.policy_version = $3
+                    WHERE e.tag_name = t.name AND e.policy_version = $5
                     ORDER BY e.verdict_at DESC
                     LIMIT 1
                 ) qe ON true
@@ -934,7 +1005,7 @@ FROM (
                 LEFT JOIN LATERAL (
                     SELECT ce.reason, ce.disposition, ce.reading
                     FROM tag_composition_event ce
-                    WHERE $4::boolean AND ce.candidate = t.name
+                    WHERE $6::boolean AND ce.candidate = t.name
                     ORDER BY ce.created_at DESC
                     LIMIT 1
                 ) comp ON true
@@ -952,18 +1023,18 @@ FROM (
                 -- ProxyRelationalKeep does in the Go reads
                 LEFT JOIN LATERAL (
                     SELECT
-                        CASE WHEN $4::boolean THEN
+                        CASE WHEN $6::boolean THEN
                             EXISTS (SELECT 1 FROM tag_identity_event ie
                                     WHERE ie.verdict IS NULL
                                       AND (ie.candidate = t.name OR ie.partner = t.name))
                         ELSE false END AS identity_pending,
-                        CASE WHEN $4::boolean THEN
+                        CASE WHEN $6::boolean THEN
                             EXISTS (SELECT 1 FROM (
                                         SELECT DISTINCT ON (held.candidate, held.kind)
                                                held.kind, held.verdict, held.anchor
                                         FROM tag_identity_hold_decision held
                                         WHERE held.candidate = t.name
-                                          AND held.kind = ANY($5::text[])
+                                          AND held.kind = ANY($7::text[])
                                           AND EXISTS (SELECT 1 FROM tag anchor_tag
                                                       WHERE anchor_tag.name = held.anchor)
                                         ORDER BY held.candidate, held.kind, held.created_at DESC
@@ -971,42 +1042,48 @@ FROM (
                                     WHERE held.kind = 'fold_gate' AND held.verdict = 'rejected'
                                        OR held.kind = 'base_form' AND held.verdict = 'stand')
                         ELSE false END AS identity_hold,
-                        CASE WHEN $4::boolean THEN
+                        CASE WHEN $6::boolean THEN
                             EXISTS (SELECT 1 FROM (
                                         SELECT ce.reason, ce.reading
                                         FROM tag_composition_event ce
-                                        WHERE ce.criteria_version = $6
+                                        WHERE ce.criteria_version = $8
                                           AND ce.candidate = t.name
                                         ORDER BY ce.created_at DESC
                                         LIMIT 1
                                     ) held
-                                    WHERE held.reason = ANY($7::text[])
+                                    WHERE held.reason = ANY($9::text[])
                                       AND NOT (held.reason = 'relational_keep'
                                                AND coalesce(held.reading ->> 'source', '') = 'proxy'))
                         ELSE false END AS split_hold,
                         coalesce(comp.reason = 'judge_unavailable', false) AS degraded_unversioned,
                         coalesce(comp.disposition = 'drop'
-                                 OR (comp.reason = ANY($7::text[])
+                                 OR (comp.reason = ANY($9::text[])
                                      AND NOT (comp.reason = 'relational_keep'
                                               AND coalesce(comp.reading ->> 'source', '') = 'proxy')),
                                  false) AS composition_blocks,
                         t.demoted_at IS NOT NULL AS demoted
                 ) flag ON true
+                LEFT JOIN LATERAL (
+                    SELECT COUNT(*) AS live_count
+                    FROM document_tag dt
+                    JOIN document d ON d.id = dt.document_id
+                    WHERE dt.tag_id = t.id AND d.deleted_at IS NULL
+                ) lc ON true
                 WHERE t.promoted_at IS NULL
                   AND EXISTS (SELECT 1 FROM document_tag dt WHERE dt.tag_id = t.id)
-                  AND ($8::text = '' OR t.name ILIKE $8::text)
-                  AND ($9::text = ''
-                       OR coalesce(qe.criteria ->> 'subject_matter', 'absent') = $9::text)
-                  AND ($10::text = ''
-                       OR coalesce(qe.criteria ->> 'dimension', 'absent') = $10::text)
+                  AND ($10::text = '' OR t.name ILIKE $10::text)
                   AND ($11::text = ''
-                       OR coalesce(qe.criteria ->> 'person_class', 'absent') = $11::text)
+                       OR coalesce(qe.criteria ->> 'subject_matter', 'absent') = $11::text)
                   AND ($12::text = ''
-                       OR coalesce(qe.criteria ->> 'atomic', 'absent') = $12::text)
+                       OR coalesce(qe.criteria ->> 'dimension', 'absent') = $12::text)
                   AND ($13::text = ''
-                       OR coalesce(qe.criteria ->> 'not_form_genre', 'absent') = $13::text)
+                       OR coalesce(qe.criteria ->> 'person_class', 'absent') = $13::text)
                   AND ($14::text = ''
-                       OR coalesce(qe.criteria ->> 'defer', 'absent') = $14::text)
+                       OR coalesce(qe.criteria ->> 'atomic', 'absent') = $14::text)
+                  AND ($15::text = ''
+                       OR coalesce(qe.criteria ->> 'not_form_genre', 'absent') = $15::text)
+                  AND ($16::text = ''
+                       OR coalesce(qe.criteria ->> 'defer', 'absent') = $16::text)
             ) v
         ) m
     ) s
@@ -1016,21 +1093,23 @@ FROM (
     WHERE s.state_match
     -- one boolean parameter cannot be spliced into an ORDER BY, so each direction gets its own key and the
     -- inactive arm collapses to NULL for every row, leaving the active direction to decide the order
-    ORDER BY CASE WHEN $15::boolean THEN s.created_at END ASC,
-             CASE WHEN $15::boolean THEN s.id END ASC,
-             CASE WHEN NOT $15::boolean THEN s.created_at END DESC,
-             CASE WHEN NOT $15::boolean THEN s.id END DESC
-    LIMIT $17 OFFSET $16
+    ORDER BY CASE WHEN $17::boolean THEN s.created_at END ASC,
+             CASE WHEN $17::boolean THEN s.id END ASC,
+             CASE WHEN NOT $17::boolean THEN s.created_at END DESC,
+             CASE WHEN NOT $17::boolean THEN s.id END DESC
+    LIMIT $19 OFFSET $18
 ) page
-ORDER BY CASE WHEN $15::boolean THEN page.created_at END ASC,
-         CASE WHEN $15::boolean THEN page.id END ASC,
-         CASE WHEN NOT $15::boolean THEN page.created_at END DESC,
-         CASE WHEN NOT $15::boolean THEN page.id END DESC
+ORDER BY CASE WHEN $17::boolean THEN page.created_at END ASC,
+         CASE WHEN $17::boolean THEN page.id END ASC,
+         CASE WHEN NOT $17::boolean THEN page.created_at END DESC,
+         CASE WHEN NOT $17::boolean THEN page.id END DESC
 `
 
 type ListProvisionalTagsWithDocumentCountParams struct {
 	VerdictState           string
 	States                 []string
+	OperatorReason         string
+	Floor                  int64
 	PolicyVersion          string
 	JournalFlags           bool
 	IdentityHoldKinds      []string
@@ -1058,12 +1137,15 @@ type ListProvisionalTagsWithDocumentCountRow struct {
 	StandingSource string
 	Total          int64
 	DocumentCount  int64
+	FloorReached   sql.NullBool
 }
 
 func (q *Queries) ListProvisionalTagsWithDocumentCount(ctx context.Context, arg ListProvisionalTagsWithDocumentCountParams) ([]ListProvisionalTagsWithDocumentCountRow, error) {
 	rows, err := q.db.QueryContext(ctx, listProvisionalTagsWithDocumentCount,
 		arg.VerdictState,
 		pq.Array(arg.States),
+		arg.OperatorReason,
+		arg.Floor,
 		arg.PolicyVersion,
 		arg.JournalFlags,
 		pq.Array(arg.IdentityHoldKinds),
@@ -1097,6 +1179,7 @@ func (q *Queries) ListProvisionalTagsWithDocumentCount(ctx context.Context, arg 
 			&i.StandingSource,
 			&i.Total,
 			&i.DocumentCount,
+			&i.FloorReached,
 		); err != nil {
 			return nil, err
 		}
@@ -1290,7 +1373,7 @@ func (q *Queries) ListTagIDsByNames(ctx context.Context, names []string) ([]List
 }
 
 const listTags = `-- name: ListTags :many
-SELECT id, name, created_at, orphaned_since, promoted_at, demoted_at, demoted_reason, seeded, modified_at, accepted_at, standing_source, origin FROM tag ORDER BY created_at DESC LIMIT $1 OFFSET $2
+SELECT id, name, created_at, orphaned_since, promoted_at, demoted_at, demoted_reason, seeded, modified_at, accepted_at, standing_source, origin, kept_demoted_at FROM tag ORDER BY created_at DESC LIMIT $1 OFFSET $2
 `
 
 type ListTagsParams struct {
@@ -1320,6 +1403,7 @@ func (q *Queries) ListTags(ctx context.Context, arg ListTagsParams) ([]Tag, erro
 			&i.AcceptedAt,
 			&i.StandingSource,
 			&i.Origin,
+			&i.KeptDemotedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -1380,7 +1464,7 @@ func (q *Queries) ListTagsByOrigin(ctx context.Context, origin string) ([]ListTa
 }
 
 const listTagsWithDocumentCount = `-- name: ListTagsWithDocumentCount :many
-SELECT t.id, t.name, t.created_at, t.orphaned_since, t.promoted_at, t.demoted_at, t.demoted_reason, t.seeded, t.modified_at, t.accepted_at, t.standing_source, t.origin, (SELECT COUNT(*) FROM document_tag dt WHERE dt.tag_id = t.id) AS document_count
+SELECT t.id, t.name, t.created_at, t.orphaned_since, t.promoted_at, t.demoted_at, t.demoted_reason, t.seeded, t.modified_at, t.accepted_at, t.standing_source, t.origin, t.kept_demoted_at, (SELECT COUNT(*) FROM document_tag dt WHERE dt.tag_id = t.id) AS document_count
 FROM tag t
 JOIN (
     SELECT id FROM tag ORDER BY created_at DESC LIMIT $1 OFFSET $2
@@ -1406,6 +1490,7 @@ type ListTagsWithDocumentCountRow struct {
 	AcceptedAt     sql.NullTime
 	StandingSource string
 	Origin         string
+	KeptDemotedAt  sql.NullTime
 	DocumentCount  int64
 }
 
@@ -1431,6 +1516,7 @@ func (q *Queries) ListTagsWithDocumentCount(ctx context.Context, arg ListTagsWit
 			&i.AcceptedAt,
 			&i.StandingSource,
 			&i.Origin,
+			&i.KeptDemotedAt,
 			&i.DocumentCount,
 		); err != nil {
 			return nil, err
@@ -1536,6 +1622,7 @@ UPDATE tag SET
     demoted_at = NULL,
     demoted_reason = NULL,
     accepted_at = NULL,
+    kept_demoted_at = NULL,
     standing_source = $1::text,
     modified_at = now()
 WHERE id = ANY($2::bigint[])
@@ -1605,6 +1692,7 @@ SELECT EXISTS (
     SELECT 1 FROM tag t
     WHERE t.promoted_at IS NULL
       AND t.demoted_reason IS DISTINCT FROM $1::text
+      AND t.kept_demoted_at IS NULL
       AND (t.created_at < $2::timestamptz
            OR t.demoted_at IS NOT NULL)
 )
@@ -1642,7 +1730,7 @@ func (q *Queries) RetentionTagProbe(ctx context.Context, cutoff time.Time) (bool
 }
 
 const searchTagsByName = `-- name: SearchTagsByName :many
-SELECT id, name, created_at, orphaned_since, promoted_at, demoted_at, demoted_reason, seeded, modified_at, accepted_at, standing_source, origin FROM tag WHERE name ILIKE $1 ORDER BY name ASC LIMIT $2 OFFSET $3
+SELECT id, name, created_at, orphaned_since, promoted_at, demoted_at, demoted_reason, seeded, modified_at, accepted_at, standing_source, origin, kept_demoted_at FROM tag WHERE name ILIKE $1 ORDER BY name ASC LIMIT $2 OFFSET $3
 `
 
 type SearchTagsByNameParams struct {
@@ -1673,6 +1761,7 @@ func (q *Queries) SearchTagsByName(ctx context.Context, arg SearchTagsByNamePara
 			&i.AcceptedAt,
 			&i.StandingSource,
 			&i.Origin,
+			&i.KeptDemotedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -1688,7 +1777,7 @@ func (q *Queries) SearchTagsByName(ctx context.Context, arg SearchTagsByNamePara
 }
 
 const searchTagsByNameWithDocumentCount = `-- name: SearchTagsByNameWithDocumentCount :many
-SELECT t.id, t.name, t.created_at, t.orphaned_since, t.promoted_at, t.demoted_at, t.demoted_reason, t.seeded, t.modified_at, t.accepted_at, t.standing_source, t.origin, (SELECT COUNT(*) FROM document_tag dt WHERE dt.tag_id = t.id) AS document_count
+SELECT t.id, t.name, t.created_at, t.orphaned_since, t.promoted_at, t.demoted_at, t.demoted_reason, t.seeded, t.modified_at, t.accepted_at, t.standing_source, t.origin, t.kept_demoted_at, (SELECT COUNT(*) FROM document_tag dt WHERE dt.tag_id = t.id) AS document_count
 FROM tag t
 JOIN (
     SELECT t.id FROM tag t
@@ -1718,6 +1807,7 @@ type SearchTagsByNameWithDocumentCountRow struct {
 	AcceptedAt     sql.NullTime
 	StandingSource string
 	Origin         string
+	KeptDemotedAt  sql.NullTime
 	DocumentCount  int64
 }
 
@@ -1743,6 +1833,7 @@ func (q *Queries) SearchTagsByNameWithDocumentCount(ctx context.Context, arg Sea
 			&i.AcceptedAt,
 			&i.StandingSource,
 			&i.Origin,
+			&i.KeptDemotedAt,
 			&i.DocumentCount,
 		); err != nil {
 			return nil, err

@@ -3442,6 +3442,52 @@ paths:
             text/plain; charset=utf-8:
               schema:
                 type: string
+  /api/v1/tags/{id}/keep-demoted:
+    post:
+      summary: KeepDemotedTag records the operator's decision to keep one demoted value demoted, withdrawing the floor-recovery prompt and removing the row from the automatic promotion worklist.
+      operationId: postApiV1TagsByIdKeepDemoted
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "204":
+          description: No Content
+        "400":
+          description: Bad Request
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: string
+            text/plain; charset=utf-8:
+              schema:
+                type: string
+        "404":
+          description: Not Found
+          content:
+            text/plain; charset=utf-8:
+              schema:
+                type: string
+        "409":
+          description: Conflict
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: string
+        "500":
+          description: Internal Server Error
+          content:
+            text/plain; charset=utf-8:
+              schema:
+                type: string
   /api/v1/tags/{id}/promote:
     post:
       summary: PromoteTag promotes one provisional tag, recording the reason.
@@ -7803,10 +7849,12 @@ components:
       description: |-
         ProvisionalTagResponse describes a tag awaiting review, with its latest verdict and what keeps it
         provisional. AcceptedAt is set whenever an operator acceptance is stamped: the waiver is durable, so a
-        later verdict never re-opens the deferral it waived. CriteriaDisagreement carries the current verdict's
-        non-admission reason beside an acceptance, so the queue can show that the operator decision outranks the
-        fresh judgment. IdentityFoldClass carries the judge's fold-relation class behind the identity hold, empty
-        when the hold has none or predates it.
+        later verdict never re-opens the deferral it waived. FloorReached marks a demoted value whose current
+        verdict defers, whose live mass has reached the recurrence floor, and that no identity or composition
+        hold withholds, so the queue offers the recovery actions. CriteriaDisagreement carries the current
+        verdict's non-admission reason beside an acceptance, so the queue can show that the operator decision
+        outranks the fresh judgment. IdentityFoldClass carries the judge's fold-relation class behind the
+        identity hold, empty when the hold has none or predates it.
       properties:
         accepted_at:
           type: string
@@ -7840,6 +7888,8 @@ components:
           type: string
         document_count:
           type: integer
+        floor_reached:
+          type: boolean
         id:
           type: integer
         identity_fold_class:

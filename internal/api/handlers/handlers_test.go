@@ -4054,6 +4054,93 @@ func TestAcceptTag(t *testing.T) {
 	})
 }
 
+func TestKeepDemotedTag(t *testing.T) {
+	env := newHandlerTestEnv(t)
+	ctx := context.Background()
+	h := NewTagHandler(env.tagSvc, env.tagIdentity, env.tagAudit, env.tagRejudge, func() *config.Config { return config.DefaultConfig("/tmp/test") }, env.logger)
+
+	keepDemoted := func(id string) *httptest.ResponseRecorder {
+		w := rec()
+		r := req(t, "POST", "/api/v1/tags/"+id+"/keep-demoted", nil)
+		r.SetPathValue("id", id)
+		h.KeepDemotedTag(w, r)
+		return w
+	}
+	assertConflict := func(t *testing.T, w *httptest.ResponseRecorder, wantError string) {
+		t.Helper()
+		testutil.AssertEqual(t, w.Code, http.StatusConflict, "status")
+		var body map[string]string
+		if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil {
+			t.Fatalf("409 body must be JSON: %v", err)
+		}
+		testutil.AssertEqual(t, body["error"], wantError, "conflict error text")
+	}
+	seedDemoted := func(t *testing.T, name string) int64 {
+		t.Helper()
+		id := database.MustCreateTag(t, env.client.Queries, name)
+		if _, err := env.client.DB().ExecContext(ctx,
+			"UPDATE tag SET promoted_at = NULL, demoted_at = now(), demoted_reason = 'mass_decay' WHERE id = $1", id); err != nil {
+			t.Fatalf("seed the demotion: %v", err)
+		}
+		return id
+	}
+
+	t.Run("keeping a demoted value answers 204 and stamps kept_demoted_at", func(t *testing.T) {
+		id := seedDemoted(t, "keep demoted handler value")
+
+		testutil.AssertEqual(t, keepDemoted(fmt.Sprintf("%d", id)).Code, http.StatusNoContent, "status")
+		var stamped bool
+		testutil.AssertNoError(t,
+			env.client.DB().QueryRowContext(ctx,
+				"SELECT kept_demoted_at IS NOT NULL FROM tag WHERE id = $1", id).Scan(&stamped),
+			"read kept_demoted_at")
+		testutil.AssertEqual(t, stamped, true, "kept_demoted_at stamped")
+	})
+
+	t.Run("a promoted value answers 409", func(t *testing.T) {
+		id := seedDemoted(t, "keep demoted handler promoted")
+		if _, err := env.client.DB().ExecContext(ctx,
+			"UPDATE tag SET promoted_at = now(), demoted_at = NULL, demoted_reason = NULL WHERE id = $1", id); err != nil {
+			t.Fatalf("set standing: %v", err)
+		}
+
+		assertConflict(t, keepDemoted(fmt.Sprintf("%d", id)), "Tag is not demoted")
+	})
+
+	t.Run("an operator demotion answers 409", func(t *testing.T) {
+		id := seedDemoted(t, "keep demoted handler operator")
+		if _, err := env.client.DB().ExecContext(ctx, "UPDATE tag SET demoted_reason = 'operator' WHERE id = $1", id); err != nil {
+			t.Fatalf("re-stamp the demotion: %v", err)
+		}
+
+		assertConflict(t, keepDemoted(fmt.Sprintf("%d", id)), "Operator demotions are never re-derived")
+	})
+
+	t.Run("an accepted value answers 409", func(t *testing.T) {
+		id := seedDemoted(t, "keep demoted handler accepted")
+		if _, err := env.client.DB().ExecContext(ctx, "UPDATE tag SET accepted_at = now() WHERE id = $1", id); err != nil {
+			t.Fatalf("set acceptance: %v", err)
+		}
+
+		assertConflict(t, keepDemoted(fmt.Sprintf("%d", id)), "Tag is accepted and awaiting promotion")
+	})
+
+	t.Run("a kept-demoted value answers 409", func(t *testing.T) {
+		id := seedDemoted(t, "keep demoted handler twice")
+		testutil.AssertEqual(t, keepDemoted(fmt.Sprintf("%d", id)).Code, http.StatusNoContent, "first keep")
+
+		assertConflict(t, keepDemoted(fmt.Sprintf("%d", id)), "Tag is already kept demoted")
+	})
+
+	t.Run("not found answers 404", func(t *testing.T) {
+		testutil.AssertEqual(t, keepDemoted("999999").Code, http.StatusNotFound, "status")
+	})
+
+	t.Run("invalid id answers 400", func(t *testing.T) {
+		testutil.AssertEqual(t, keepDemoted("abc").Code, http.StatusBadRequest, "status")
+	})
+}
+
 // TestSeparateTag pins the separation endpoint: a held value answers 204 and its hold clears, a
 // promoted value and a value without a hold answer 409, and an unknown or malformed id answers
 // 404/400 without touching the store.
@@ -4674,6 +4761,7 @@ func TestListProvisionalStateFilter(t *testing.T) {
 			"split_hold":       1,
 			"degraded":         1,
 			"demoted":          1,
+			"floor_reached":    0,
 			"needs_decision":   1,
 			"unblocked":        2,
 		}, "state facets")
@@ -4785,6 +4873,7 @@ func TestListProvisionalCounts(t *testing.T) {
 			"split_hold":       0,
 			"degraded":         0,
 			"demoted":          0,
+			"floor_reached":    0,
 			"needs_decision":   1,
 			"unblocked":        1,
 		}, "state facets")
@@ -4795,6 +4884,67 @@ func TestListProvisionalCounts(t *testing.T) {
 		h.ListProvisionalCounts(w, req(t, "GET", "/api/v1/tags/provisional/counts?state=bogus", nil))
 		testutil.AssertEqual(t, w.Code, http.StatusBadRequest, "status")
 	})
+}
+
+// TestListProvisionalFloorReachedHolds pins that the per-row recovery signal applies the authoritative
+// hold reads: the list query's hold flags are journal-gated off on an unfiltered load, so a held row must
+// still report no floor-reached recovery action while an unheld row does.
+func TestListProvisionalFloorReachedHolds(t *testing.T) {
+	env := newHandlerTestEnv(t)
+	ctx := context.Background()
+	cfg := config.DefaultConfig("/tmp/test")
+	cfg.Enricher.TagReconcile.RecurrenceFloor = 1
+	h := NewTagHandler(env.tagSvc, env.tagIdentity, env.tagAudit, env.tagRejudge, func() *config.Config { return cfg }, env.logger)
+
+	database.MustCreateTag(t, env.client.Queries, "floor flag anchor")
+	docID := database.CreateUniqueDocument(t, env.client.Queries, "floor flag doc")
+
+	seed := func(name string) int64 {
+		id := database.MustCreateTag(t, env.client.Queries, name)
+		_, err := env.client.DB().ExecContext(ctx, "UPDATE tag SET promoted_at = NULL WHERE id = $1", id)
+		testutil.AssertNoError(t, err, "set provisional")
+		database.MustAddDocumentTag(t, env.client.Queries, docID, id)
+		row, err := env.client.Queries.GetTag(ctx, id)
+		testutil.AssertNoError(t, err, "read fixture tag")
+		_, err = env.client.Queries.InsertTagQualityEvent(ctx, database.InsertTagQualityEventParams{
+			DocumentID:    docID,
+			TagName:       row.Name,
+			Criteria:      json.RawMessage(`{"defer":true}`),
+			Pass:          false,
+			Outcome:       sql.NullString{String: "defer", Valid: true},
+			VerdictModel:  sql.NullString{String: "test-judge", Valid: true},
+			PolicyVersion: analyzer.TagQualityVersion,
+		})
+		testutil.AssertNoError(t, err, "insert quality event")
+		_, err = env.client.DB().ExecContext(ctx,
+			"UPDATE tag SET demoted_at = now(), demoted_reason = 'mass_decay' WHERE id = $1", id)
+		testutil.AssertNoError(t, err, "demote fixture")
+		return id
+	}
+
+	heldID := seed("floor flag held")
+	openID := seed("floor flag open")
+	_, err := env.client.Queries.InsertTagIdentityEvent(ctx, database.InsertTagIdentityEventParams{
+		Kind:           tags.IdentityKindFoldGate,
+		Candidate:      "floor flag held",
+		Criteria:       json.RawMessage(`{"proposed_fold":"floor flag anchor"}`),
+		Verdict:        sql.NullString{String: tags.IdentityVerdictRejected, Valid: true},
+		RuleSetVersion: tags.IdentityRuleSetVersion,
+	})
+	testutil.AssertNoError(t, err, "seed refused fold gate")
+
+	w := rec()
+	h.ListProvisional(w, req(t, "GET", "/api/v1/tags/provisional?q=floor%20flag", nil))
+	testutil.AssertEqual(t, w.Code, http.StatusOK, "status")
+
+	var resp ProvisionalTagListResponse
+	testutil.AssertNoError(t, json.NewDecoder(w.Body).Decode(&resp), "decode")
+	flags := make(map[int64]bool, len(resp.Results))
+	for _, row := range resp.Results {
+		flags[row.ID] = row.FloorReached
+	}
+	testutil.AssertEqual(t, flags[openID], true, "unheld row reaches the floor")
+	testutil.AssertEqual(t, flags[heldID], false, "held row withholds the recovery actions")
 }
 
 // TestListProvisionalOutOfRangePageKeepsTotal pins the recovery path for an out-of-range page: when

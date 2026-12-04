@@ -216,7 +216,7 @@ func (q *Queries) DeleteDocumentTagsForTag(ctx context.Context, tagID int64) (in
 }
 
 const getDocumentTags = `-- name: GetDocumentTags :many
-SELECT t.id, t.name, t.created_at, t.orphaned_since, t.promoted_at, t.demoted_at, t.demoted_reason, t.seeded, t.modified_at, t.accepted_at, t.standing_source, t.origin FROM tag t
+SELECT t.id, t.name, t.created_at, t.orphaned_since, t.promoted_at, t.demoted_at, t.demoted_reason, t.seeded, t.modified_at, t.accepted_at, t.standing_source, t.origin, t.kept_demoted_at FROM tag t
 JOIN document_tag dt ON t.id = dt.tag_id
 WHERE dt.document_id = $1
 `
@@ -243,6 +243,7 @@ func (q *Queries) GetDocumentTags(ctx context.Context, documentID int64) ([]Tag,
 			&i.AcceptedAt,
 			&i.StandingSource,
 			&i.Origin,
+			&i.KeptDemotedAt,
 		); err != nil {
 			return nil, err
 		}

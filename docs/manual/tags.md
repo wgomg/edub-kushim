@@ -28,9 +28,11 @@ mass-decay sweep waits until the tag is older than `demotion_grace_days`, disabl
 fresh judgment may reject or defer it, a decided compound drop may go through, or an editor may demote
 it from the Vocabulary tab. A demoted value keeps its documents and its history and returns to the
 review queue: approving it restores its standing immediately, and the scheduled pass promotes it again
-once live mass returns to the floor with an admitting verdict or an operator-accepted deferral. An
-editor's demotion is never undone automatically, and a deferred or rejected value still waits for
-review. A demotion the rules produced can instead be cleared with **Restore**, which re-judges the
+once live mass returns to the floor with an admitting verdict or an operator-accepted deferral. A
+demoted value whose verdict still defers and whose live mass returns to the floor gets a recovery
+prompt in the review queue; its badge and the two actions are listed below. An editor's
+demotion is never undone automatically, and a deferred or rejected value still waits for review. A
+demotion the rules produced can instead be cleared with **Restore**, which re-judges the
 value. Editor decisions outrank later rule changes: a value approved or accepted by an editor keeps
 its standing through a criteria-version re-judgment —
 the run records the disagreement, shown by the amber `current criteria` pill, but revokes nothing —
@@ -104,6 +106,7 @@ matching section of the guide.
 | `split hold → *reason*` | amber | the composition judge could not settle the compound |
 | `composition → judge_unavailable` | grey | the last composition decision predates the current rules and needs a re-judge |
 | `demoted → *reason*` | amber | the value's standing was revoked and it is provisional again |
+| `floor reached` | green | a demoted deferral's live mass has returned to the recurrence floor, so it can be accepted or kept demoted |
 
 ### Split-hold reasons
 
@@ -148,6 +151,7 @@ Vocabulary row, and the manual split is offered there too, overriding whatever t
 | **Reject** | deletes the tag *and blocklists the name*, so enrichment never proposes it again (restorable from the Deleted tab) |
 | **Retire** | deletes the tag without blocklisting the name, so enrichment may propose the value again |
 | **Accept as provisional** | waives a review deferral: the tag stops being deferred and waits for the promotion floor like any admitted value, promoting once enough live documents carry it; the waiver is durable — a newer verdict, including a rubric version change or a re-judge, never re-opens it, and only promotion, rejection or retirement ends it; offered only when no identity or split hold still withholds the tag |
+| **Keep demoted** | withdraws the floor-recovery prompt of a demoted value that reached the recurrence floor: the value stays demoted and out of automatic promotion, with its original demotion reason intact; promotion, a later acceptance or a restore ends the decision |
 | **Restore to provisional** | clears a rule-driven demotion and queues a fresh judgment under the current rules: the value returns to plain provisional standing with no demoted badge, and the fresh verdict promotes it at the floor, leaves it for review, or rejects it; mass-decay and editor demotions are not restorable |
 | **Rename** | changes the name in place; the journals are keyed by name, so the tag shows no verdict until it is judged again under the new name |
 | **Fold into *value*** | collapses this tag onto its held store value: documents move, this name becomes an alias and leaves the vocabulary |

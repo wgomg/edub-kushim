@@ -47,6 +47,7 @@ UPDATE tag SET
     demoted_at = NULL,
     demoted_reason = NULL,
     accepted_at = NULL,
+    kept_demoted_at = NULL,
     standing_source = @standing_source::text,
     modified_at = now()
 WHERE id = ANY(@tag_ids::bigint[])
@@ -64,9 +65,17 @@ WHERE id = ANY(@tag_ids::bigint[])
   AND NOT seeded;
 
 -- name: AcceptTag :exec
-UPDATE tag SET accepted_at = now()
+UPDATE tag SET accepted_at = now(), kept_demoted_at = NULL
 WHERE id = $1
   AND promoted_at IS NULL;
+
+-- name: KeepDemotedTag :exec
+UPDATE tag SET kept_demoted_at = now(), modified_at = now()
+WHERE id = $1
+  AND promoted_at IS NULL
+  AND demoted_at IS NOT NULL
+  AND accepted_at IS NULL
+  AND kept_demoted_at IS NULL;
 
 -- name: ListPromotedTagsForDemotion :many
 SELECT id, name, promoted_at, created_at, standing_source FROM tag
@@ -141,19 +150,17 @@ WHERE id = ANY(@tag_ids::bigint[])
 -- name: ListProvisionalTagsWithDocumentCount :many
 SELECT page.id, page.name, page.created_at, page.demoted_at, page.demoted_reason,
        page.accepted_at, page.standing_source, page.total,
-       (SELECT COUNT(*) FROM document_tag dt
-        JOIN document d ON d.id = dt.document_id
-        WHERE dt.tag_id = page.id AND d.deleted_at IS NULL) AS document_count
+       page.live_count AS document_count, page.floor_reached
 FROM (
     SELECT s.id, s.name, s.created_at, s.demoted_at, s.demoted_reason,
-           s.accepted_at, s.standing_source, s.total
+           s.accepted_at, s.standing_source, s.total, s.live_count, s.floor_reached
     FROM (
         SELECT m.id, m.name, m.created_at, m.demoted_at, m.demoted_reason,
-               m.accepted_at, m.standing_source, m.state_match,
+               m.accepted_at, m.standing_source, m.live_count, m.floor_reached, m.state_match,
                count(*) FILTER (WHERE m.state_match) OVER () AS total
         FROM (
             SELECT v.id, v.name, v.created_at, v.demoted_at, v.demoted_reason,
-                   v.accepted_at, v.standing_source,
+                   v.accepted_at, v.standing_source, v.kept_demoted, v.live_count,
                    (@verdict_state::text = ''
                     OR (@verdict_state::text = 'none' AND v.no_verdict)
                     OR (@verdict_state::text <> 'none'
@@ -177,6 +184,13 @@ FROM (
                         OR ('degraded' = ANY(@states::text[])
                             AND v.degraded_unversioned AND NOT v.split_hold)
                         OR ('demoted' = ANY(@states::text[]) AND v.demoted)
+                        OR ('floor_reached' = ANY(@states::text[])
+                            AND v.demoted AND NOT v.accepted AND NOT v.no_verdict
+                            AND v.outcome_class = 'defer'
+                            AND NOT v.identity_hold AND NOT v.split_hold
+                            AND NOT v.kept_demoted
+                            AND v.demoted_reason IS DISTINCT FROM @operator_reason::text
+                            AND v.live_count >= @floor::bigint)
                         OR ('needs_decision' = ANY(@states::text[])
                             AND NOT v.no_verdict AND NOT v.accepted AND v.outcome_class = 'defer'
                             AND NOT v.demoted AND NOT v.identity_hold AND NOT v.composition_blocks)
@@ -184,7 +198,15 @@ FROM (
                             AND ((NOT v.no_verdict AND NOT v.accepted AND v.outcome_class = 'admit')
                                  OR v.accepted)
                             AND NOT v.identity_pending AND NOT v.identity_hold AND NOT v.split_hold
-                            AND NOT v.degraded_unversioned AND NOT v.demoted)) AS state_match
+                            AND NOT v.degraded_unversioned AND NOT v.demoted)) AS state_match,
+                   -- the two hold flags are journal-gated, so an unfiltered load reads them false; the
+                   -- handler applies its authoritative hold reads, the same ones Accept checks
+                   (v.demoted AND NOT v.accepted AND NOT v.no_verdict
+                    AND v.outcome_class = 'defer'
+                    AND NOT v.identity_hold AND NOT v.split_hold
+                    AND NOT v.kept_demoted
+                    AND v.demoted_reason IS DISTINCT FROM @operator_reason::text
+                    AND v.live_count >= @floor::bigint) AS floor_reached
             FROM (
                 SELECT t.id, t.name, coalesce(t.created_at, now()) AS created_at,
                        t.demoted_at, t.demoted_reason, t.accepted_at, t.standing_source,
@@ -195,7 +217,9 @@ FROM (
                                      ELSE 'reject' END) AS outcome_class,
                        t.accepted_at IS NOT NULL AS accepted,
                        flag.identity_pending, flag.identity_hold, flag.split_hold,
-                       flag.degraded_unversioned, flag.composition_blocks, flag.demoted
+                       flag.degraded_unversioned, flag.composition_blocks, flag.demoted,
+                       t.kept_demoted_at IS NOT NULL AS kept_demoted,
+                       lc.live_count
                 FROM tag t
                 LEFT JOIN LATERAL (
                     SELECT e.criteria, e.pass, e.outcome
@@ -268,6 +292,12 @@ FROM (
                                  false) AS composition_blocks,
                         t.demoted_at IS NOT NULL AS demoted
                 ) flag ON true
+                LEFT JOIN LATERAL (
+                    SELECT COUNT(*) AS live_count
+                    FROM document_tag dt
+                    JOIN document d ON d.id = dt.document_id
+                    WHERE dt.tag_id = t.id AND d.deleted_at IS NULL
+                ) lc ON true
                 WHERE t.promoted_at IS NULL
                   AND EXISTS (SELECT 1 FROM document_tag dt WHERE dt.tag_id = t.id)
                   AND (@name_pattern::text = '' OR t.name ILIKE @name_pattern::text)
@@ -331,6 +361,13 @@ SELECT
              OR ('degraded' = ANY(@states::text[])
                  AND v.degraded_unversioned AND NOT v.split_hold)
              OR ('demoted' = ANY(@states::text[]) AND v.demoted)
+             OR ('floor_reached' = ANY(@states::text[])
+                 AND v.demoted AND NOT v.accepted AND NOT v.no_verdict
+                 AND v.outcome_class = 'defer'
+                 AND NOT v.identity_hold AND NOT v.split_hold
+                 AND NOT v.kept_demoted
+                 AND v.demoted_reason IS DISTINCT FROM @operator_reason::text
+                 AND v.live_count >= @floor::bigint)
              OR ('needs_decision' = ANY(@states::text[])
                  AND NOT v.no_verdict AND NOT v.accepted AND v.outcome_class = 'defer'
                  AND NOT v.demoted AND NOT v.identity_hold AND NOT v.composition_blocks)
@@ -352,6 +389,12 @@ SELECT
     count(*) FILTER (WHERE v.split_hold) AS split_hold,
     count(*) FILTER (WHERE v.degraded_unversioned AND NOT v.split_hold) AS degraded,
     count(*) FILTER (WHERE v.demoted) AS demoted,
+    count(*) FILTER (WHERE v.demoted AND NOT v.accepted AND NOT v.no_verdict
+                          AND v.outcome_class = 'defer'
+                          AND NOT v.identity_hold AND NOT v.split_hold
+                          AND NOT v.kept_demoted
+                          AND v.demoted_reason IS DISTINCT FROM @operator_reason::text
+                          AND v.live_count >= @floor::bigint) AS floor_reached,
     count(*) FILTER (WHERE NOT v.no_verdict AND NOT v.accepted
                           AND v.outcome_class = 'defer'
                           AND NOT v.demoted AND NOT v.identity_hold
@@ -368,8 +411,11 @@ FROM (
                          WHEN (qe.criteria ->> 'defer')::boolean IS TRUE THEN 'defer'
                          ELSE 'reject' END) AS outcome_class,
            t.accepted_at IS NOT NULL AS accepted,
+           t.demoted_reason,
            flag.identity_pending, flag.identity_hold, flag.split_hold,
-           flag.degraded_unversioned, flag.composition_blocks, flag.demoted
+           flag.degraded_unversioned, flag.composition_blocks, flag.demoted,
+           t.kept_demoted_at IS NOT NULL AS kept_demoted,
+           lc.live_count
     FROM tag t
     LEFT JOIN LATERAL (
         SELECT e.criteria, e.pass, e.outcome
@@ -430,6 +476,15 @@ FROM (
                      false) AS composition_blocks,
             t.demoted_at IS NOT NULL AS demoted
     ) flag ON true
+    -- the live count is read only by the floor-reached total arm and facet, so the gate keeps the
+    -- per-row aggregate out of the facets=false path the page loads with
+    LEFT JOIN LATERAL (
+        SELECT COUNT(*) AS live_count
+        FROM document_tag dt
+        JOIN document d ON d.id = dt.document_id
+        WHERE @needs_live_count::boolean
+          AND dt.tag_id = t.id AND d.deleted_at IS NULL
+    ) lc ON true
     WHERE t.promoted_at IS NULL
       AND EXISTS (SELECT 1 FROM document_tag dt WHERE dt.tag_id = t.id)
       AND (@name_pattern::text = '' OR t.name ILIKE @name_pattern::text)
@@ -449,11 +504,12 @@ FROM (
 
 -- name: ListProvisionalTagsOlderThan :many
 -- Demoted rows skip the age gate: the grace lets newborn candidates accumulate recurrence evidence before
--- the sweep re-checks them, and a demoted value already held standing. Operator demotions stay out of the
--- automatic promotion worklist.
+-- the sweep re-checks them, and a demoted value already held standing. Operator demotions and rows an
+-- operator kept demoted stay out of the automatic promotion worklist.
 SELECT t.id, t.name, t.created_at, t.accepted_at, t.demoted_at FROM tag t
 WHERE t.promoted_at IS NULL
   AND t.demoted_reason IS DISTINCT FROM @operator_reason::text
+  AND t.kept_demoted_at IS NULL
   AND (t.created_at < @cutoff::timestamptz
        OR t.demoted_at IS NOT NULL)
 ORDER BY t.created_at;
@@ -532,7 +588,8 @@ WHERE promoted_at IS NULL
   AND demoted_reason = ANY(@reasons::text[]);
 
 -- name: ClearDemotionStamps :execrows
-UPDATE tag SET demoted_at = NULL, demoted_reason = NULL, modified_at = now()
+UPDATE tag SET demoted_at = NULL, demoted_reason = NULL, kept_demoted_at = NULL,
+    modified_at = now()
 WHERE id = ANY(@tag_ids::bigint[])
   AND promoted_at IS NULL
   AND demoted_reason = ANY(@reasons::text[]);
@@ -585,6 +642,7 @@ SELECT EXISTS (
     SELECT 1 FROM tag t
     WHERE t.promoted_at IS NULL
       AND t.demoted_reason IS DISTINCT FROM @operator_reason::text
+      AND t.kept_demoted_at IS NULL
       AND (t.created_at < @cutoff::timestamptz
            OR t.demoted_at IS NOT NULL)
 );

@@ -323,7 +323,7 @@ func TestTag_ListProvisional(t *testing.T) {
 	database.MustAddDocumentTag(t, client.Queries, docID, tagID)
 
 	// ListProvisional must return the provisional tag.
-	rows, err := svc.ListProvisional(ctx, ProvisionalFilter{}, 50, 0)
+	rows, err := svc.ListProvisional(ctx, ProvisionalFilter{}, 0, 50, 0)
 	testutil.AssertNoError(t, err, "list provisional")
 	if len(rows) == 0 {
 		t.Fatal("expected at least one provisional tag")
@@ -342,7 +342,7 @@ func TestTag_ListProvisional(t *testing.T) {
 	}
 
 	// CountProvisional must match.
-	count, _, err := svc.CountProvisional(ctx, ProvisionalFilter{}, false)
+	count, _, err := svc.CountProvisional(ctx, ProvisionalFilter{}, 0, false)
 	testutil.AssertNoError(t, err, "count provisional")
 	if count < 1 {
 		t.Errorf("CountProvisional = %d, want >= 1", count)
@@ -367,9 +367,9 @@ func TestTag_ListProvisionalOrder(t *testing.T) {
 	olderID := seed("order older tag", "2026-01-01T00:00:00Z")
 	newerID := seed("order newer tag", "2026-02-01T00:00:00Z")
 
-	newest, err := svc.ListProvisional(ctx, ProvisionalFilter{}, 1000, 0)
+	newest, err := svc.ListProvisional(ctx, ProvisionalFilter{}, 0, 1000, 0)
 	testutil.AssertNoError(t, err, "list newest")
-	oldest, err := svc.ListProvisional(ctx, ProvisionalFilter{OldestFirst: true}, 1000, 0)
+	oldest, err := svc.ListProvisional(ctx, ProvisionalFilter{OldestFirst: true}, 0, 1000, 0)
 	testutil.AssertNoError(t, err, "list oldest")
 
 	position := func(rows []database.ListProvisionalTagsWithDocumentCountRow, id int64) int {
@@ -545,9 +545,9 @@ func TestTag_ListProvisionalFilters(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			rows, err := svc.ListProvisional(ctx, tc.filter, 500, 0)
+			rows, err := svc.ListProvisional(ctx, tc.filter, 0, 500, 0)
 			testutil.AssertNoError(t, err, "list provisional")
-			count, _, err := svc.CountProvisional(ctx, tc.filter, false)
+			count, _, err := svc.CountProvisional(ctx, tc.filter, 0, false)
 			testutil.AssertNoError(t, err, "count provisional")
 			if count != int64(len(rows)) {
 				t.Errorf("filtered count = %d, len(rows) = %d, they must agree", count, len(rows))
@@ -614,15 +614,15 @@ func TestTag_CountProvisionalStateFacets(t *testing.T) {
 
 	filter := ProvisionalFilter{NameContains: "prov facets "}
 
-	_, withoutFacets, err := svc.CountProvisional(ctx, filter, false)
+	_, withoutFacets, err := svc.CountProvisional(ctx, filter, 0, false)
 	testutil.AssertNoError(t, err, "count without facets")
 	if withoutFacets != nil {
 		t.Errorf("facets = %v, must stay nil when not requested", withoutFacets)
 	}
 
-	total, facets, err := svc.CountProvisional(ctx, filter, true)
+	total, facets, err := svc.CountProvisional(ctx, filter, 0, true)
 	testutil.AssertNoError(t, err, "count with facets")
-	rows, err := svc.ListProvisional(ctx, filter, 500, 0)
+	rows, err := svc.ListProvisional(ctx, filter, 0, 500, 0)
 	testutil.AssertNoError(t, err, "list scoped fixtures")
 	if total != int64(len(rows)) {
 		t.Errorf("facet total = %d, len(rows) = %d, they must agree", total, len(rows))
@@ -639,6 +639,7 @@ func TestTag_CountProvisionalStateFacets(t *testing.T) {
 		"split_hold":       0,
 		"degraded":         0,
 		"demoted":          0,
+		"floor_reached":    0,
 		"needs_decision":   1,
 		"unblocked":        1,
 	}
@@ -662,7 +663,7 @@ func TestTag_CountProvisionalStateFacets(t *testing.T) {
 		stateRows, err := svc.ListProvisional(ctx, ProvisionalFilter{
 			NameContains: filter.NameContains,
 			States:       []string{value},
-		}, 500, 0)
+		}, 0, 500, 0)
 		testutil.AssertNoError(t, err, "list by state")
 		if int64(len(stateRows)) != facets[value] {
 			t.Errorf("state %q: list returned %d rows, facet reports %d", value, len(stateRows), facets[value])
@@ -673,7 +674,7 @@ func TestTag_CountProvisionalStateFacets(t *testing.T) {
 	narrowed, narrowedFacets, err := svc.CountProvisional(ctx, ProvisionalFilter{
 		NameContains: filter.NameContains,
 		States:       []string{"deferred"},
-	}, true)
+	}, 0, true)
 	testutil.AssertNoError(t, err, "count narrowed by state")
 	if narrowed != 1 {
 		t.Errorf("narrowed total = %d, want 1", narrowed)
@@ -681,6 +682,79 @@ func TestTag_CountProvisionalStateFacets(t *testing.T) {
 	if narrowedFacets["admitted"] != 1 {
 		t.Errorf("facet admitted = %d under a deferred filter, want the base-set count 1", narrowedFacets["admitted"])
 	}
+}
+
+func TestTag_ProvisionalFloorReached(t *testing.T) {
+	svc, client := newTestTag(t)
+	ctx := context.Background()
+
+	seed := func(name, reason string, docs int, keptDemoted bool) int64 {
+		id := database.MustCreateTag(t, client.Queries, name)
+		_, err := client.DB().ExecContext(ctx, "UPDATE tag SET promoted_at = NULL WHERE id = $1", id)
+		testutil.AssertNoError(t, err, "set provisional")
+		row, err := client.Queries.GetTag(ctx, id)
+		testutil.AssertNoError(t, err, "read fixture tag")
+		var firstDocID int64
+		for i := range docs {
+			docID := database.CreateUniqueDocument(t, client.Queries, name)
+			if i == 0 {
+				firstDocID = docID
+			}
+			database.MustAddDocumentTag(t, client.Queries, docID, id)
+		}
+		insertProvisionalVerdict(t, client, firstDocID, row.Name, `{"defer":true}`, false, "")
+		_, err = client.DB().ExecContext(ctx,
+			"UPDATE tag SET demoted_at = now(), demoted_reason = $2 WHERE id = $1", id, reason)
+		testutil.AssertNoError(t, err, "demote fixture")
+		if keptDemoted {
+			_, err = client.DB().ExecContext(ctx,
+				"UPDATE tag SET kept_demoted_at = now() WHERE id = $1", id)
+			testutil.AssertNoError(t, err, "keep-demoted fixture")
+		}
+		return id
+	}
+
+	reachedID := seed("prov floor reached", "mass_decay", 2, false)
+	belowID := seed("prov floor below", "mass_decay", 1, false)
+	operatorID := seed("prov floor operator", "operator", 2, false)
+	keptDemotedID := seed("prov floor kept demoted", "mass_decay", 2, true)
+
+	rows, err := svc.ListProvisional(ctx, ProvisionalFilter{
+		NameContains: "prov floor ",
+		States:       []string{"floor_reached"},
+	}, 2, 50, 0)
+	testutil.AssertNoError(t, err, "list floor reached")
+	if len(rows) != 1 || rows[0].ID != reachedID {
+		t.Fatalf("floor_reached list = %v, want only %d", rows, reachedID)
+	}
+	if !rows[0].FloorReached.Bool {
+		t.Errorf("the reported row's floor_reached column is false")
+	}
+
+	all, err := svc.ListProvisional(ctx, ProvisionalFilter{NameContains: "prov floor "}, 2, 50, 0)
+	testutil.AssertNoError(t, err, "list all fixtures")
+	flags := make(map[int64]bool, len(all))
+	for _, row := range all {
+		flags[row.ID] = row.FloorReached.Bool
+	}
+	for id, want := range map[int64]bool{
+		reachedID:     true,
+		belowID:       false,
+		operatorID:    false,
+		keptDemotedID: false,
+	} {
+		if flags[id] != want {
+			t.Errorf("tag %d floor_reached = %t, want %t", id, flags[id], want)
+		}
+	}
+
+	total, facets, err := svc.CountProvisional(ctx, ProvisionalFilter{
+		NameContains: "prov floor ",
+		States:       []string{"floor_reached"},
+	}, 2, true)
+	testutil.AssertNoError(t, err, "count floor reached")
+	testutil.AssertEqual(t, total, int64(1), "narrowed total")
+	testutil.AssertEqual(t, facets["floor_reached"], int64(1), "floor reached facet")
 }
 
 func TestTag_LatestQualityEventsForNames(t *testing.T) {
@@ -1518,6 +1592,25 @@ func TestTag_Accept(t *testing.T) {
 		testutil.AssertEqual(t, acceptedAt(t, id), false, "promote clears the acceptance")
 	})
 
+	t.Run("clears a keep-demoted stamp", func(t *testing.T) {
+		id := seedDeferred(t, "accept kept demoted value", "defer")
+		if _, err := client.DB().ExecContext(ctx, `
+			UPDATE tag SET demoted_at = now(), demoted_reason = 'mass_decay',
+			    kept_demoted_at = now() WHERE id = $1`, id); err != nil {
+			t.Fatalf("seed the keep-demoted stamp: %v", err)
+		}
+
+		status, err := svc.Accept(ctx, id)
+		testutil.AssertNoError(t, err, "accept")
+		testutil.AssertEqual(t, status, types.AcceptApplied, "status")
+		var keptDemoted bool
+		if err := client.DB().QueryRowContext(ctx,
+			"SELECT kept_demoted_at IS NOT NULL FROM tag WHERE id = $1", id).Scan(&keptDemoted); err != nil {
+			t.Fatalf("read kept_demoted_at: %v", err)
+		}
+		testutil.AssertEqual(t, keptDemoted, false, "accept clears the keep-demoted stamp")
+	})
+
 	t.Run("refuses a promoted value", func(t *testing.T) {
 		id := seedDeferred(t, "accept promoted value", "defer")
 		if _, err := client.DB().ExecContext(ctx, "UPDATE tag SET promoted_at = now() WHERE id = $1", id); err != nil {
@@ -1603,6 +1696,90 @@ func TestTag_Accept(t *testing.T) {
 		status, err := svc.Accept(ctx, 999999)
 		testutil.AssertNoError(t, err, "accept")
 		testutil.AssertEqual(t, status, types.AcceptNotFound, "status")
+	})
+}
+
+// TestTag_KeepDemoted pins the operator's keep-demoted decision: a demoted unaccepted non-operator value
+// gets stamped and leaves the automatic promotion worklist, every value outside the class is refused
+// through the status without touching its stamps, and a missing row reports not found.
+func TestTag_KeepDemoted(t *testing.T) {
+	svc, client := newTestTag(t)
+	ctx := context.Background()
+
+	seedDemoted := func(t *testing.T, name, reason string) int64 {
+		t.Helper()
+		id := database.MustCreateTag(t, client.Queries, name)
+		if _, err := client.DB().ExecContext(ctx,
+			"UPDATE tag SET promoted_at = NULL, demoted_at = now(), demoted_reason = $2 WHERE id = $1", id, reason); err != nil {
+			t.Fatalf("seed the demotion: %v", err)
+		}
+		return id
+	}
+	keptDemotedAt := func(t *testing.T, id int64) bool {
+		t.Helper()
+		var ok bool
+		if err := client.DB().QueryRowContext(ctx,
+			"SELECT kept_demoted_at IS NOT NULL FROM tag WHERE id = $1", id).Scan(&ok); err != nil {
+			t.Fatalf("read kept_demoted_at: %v", err)
+		}
+		return ok
+	}
+
+	t.Run("stamps a demoted value", func(t *testing.T) {
+		id := seedDemoted(t, "keep demoted value", "mass_decay")
+
+		status, err := svc.KeepDemoted(ctx, id)
+		testutil.AssertNoError(t, err, "keep demoted")
+		testutil.AssertEqual(t, status, types.KeepDemotedApplied, "status")
+		testutil.AssertEqual(t, keptDemotedAt(t, id), true, "kept_demoted_at stamped")
+	})
+
+	t.Run("refuses values outside the class", func(t *testing.T) {
+		promoted := seedDemoted(t, "keep demoted promoted", "mass_decay")
+		if _, err := client.DB().ExecContext(ctx,
+			"UPDATE tag SET promoted_at = now(), demoted_at = NULL, demoted_reason = NULL WHERE id = $1", promoted); err != nil {
+			t.Fatalf("set standing: %v", err)
+		}
+		undemoted := database.MustCreateTag(t, client.Queries, "keep demoted undemoted")
+		if _, err := client.DB().ExecContext(ctx, "UPDATE tag SET promoted_at = NULL WHERE id = $1", undemoted); err != nil {
+			t.Fatalf("set provisional: %v", err)
+		}
+		operator := seedDemoted(t, "keep demoted operator", "operator")
+		accepted := seedDemoted(t, "keep demoted accepted", "mass_decay")
+		if _, err := client.DB().ExecContext(ctx, "UPDATE tag SET accepted_at = now() WHERE id = $1", accepted); err != nil {
+			t.Fatalf("set acceptance: %v", err)
+		}
+
+		status, err := svc.KeepDemoted(ctx, promoted)
+		testutil.AssertNoError(t, err, "keep demoted")
+		testutil.AssertEqual(t, status, types.KeepDemotedNotDemoted, "promoted status")
+		testutil.AssertEqual(t, keptDemotedAt(t, promoted), false, "no stamp on a promoted value")
+
+		status, err = svc.KeepDemoted(ctx, undemoted)
+		testutil.AssertNoError(t, err, "keep demoted")
+		testutil.AssertEqual(t, status, types.KeepDemotedNotDemoted, "undemoted status")
+
+		status, err = svc.KeepDemoted(ctx, operator)
+		testutil.AssertNoError(t, err, "keep demoted")
+		testutil.AssertEqual(t, status, types.KeepDemotedNotEligible, "operator status")
+
+		status, err = svc.KeepDemoted(ctx, accepted)
+		testutil.AssertNoError(t, err, "keep demoted")
+		testutil.AssertEqual(t, status, types.KeepDemotedAccepted, "accepted status")
+
+		kept := seedDemoted(t, "keep demoted twice", "mass_decay")
+		if _, err := svc.KeepDemoted(ctx, kept); err != nil {
+			t.Fatalf("first keep demoted: %v", err)
+		}
+		status, err = svc.KeepDemoted(ctx, kept)
+		testutil.AssertNoError(t, err, "keep demoted")
+		testutil.AssertEqual(t, status, types.KeepDemotedAlready, "already status")
+	})
+
+	t.Run("reports a missing value", func(t *testing.T) {
+		status, err := svc.KeepDemoted(ctx, 999999)
+		testutil.AssertNoError(t, err, "keep demoted")
+		testutil.AssertEqual(t, status, types.KeepDemotedNotFound, "status")
 	})
 }
 

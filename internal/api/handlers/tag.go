@@ -368,6 +368,7 @@ func (h *TagHandler) ListProvisional(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
+	floor := int64(h.getConfig().Enricher.TagReconcile.RecurrenceFloor)
 
 	limit := pb.GetInt64("limit", 50, 1, 100)
 	offset := max(pb.GetInt64("offset", 0, 0, 100000), 0)
@@ -383,7 +384,7 @@ func (h *TagHandler) ListProvisional(w http.ResponseWriter, r *http.Request) {
 	wg.Go(func() {
 		pendingIdentityTotal, errs[2] = h.tag.CountPendingIdentity(ctx)
 	})
-	rows, errs[0] = h.tag.ListProvisional(ctx, filter, int32(limit), int32(offset))
+	rows, errs[0] = h.tag.ListProvisional(ctx, filter, floor, int32(limit), int32(offset))
 	wg.Wait()
 	if errs[0] != nil {
 		writeServiceError(w, h.logger, reqID, "list provisional tags", errs[0])
@@ -412,7 +413,7 @@ func (h *TagHandler) ListProvisional(w http.ResponseWriter, r *http.Request) {
 		)
 		if needCount {
 			wg.Go(func() {
-				total, stateFacets, errs[1] = h.tag.CountProvisional(ctx, filter, facets)
+				total, stateFacets, errs[1] = h.tag.CountProvisional(ctx, filter, floor, facets)
 			})
 		}
 		wg.Go(func() {
@@ -466,7 +467,8 @@ func (h *TagHandler) ListProvisional(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		for i, t := range rows {
-			hold := held[t.Name]
+			hold, identityHeld := held[t.Name]
+			_, compositionHeldReason := compositionHeld[t.Name]
 			responses[i] = ProvisionalTagResponse{
 				ID:            t.ID,
 				Name:          t.Name,
@@ -479,7 +481,10 @@ func (h *TagHandler) ListProvisional(w http.ResponseWriter, r *http.Request) {
 				CompositionHold:   compositionHeld[t.Name],
 				DemotedReason:     t.DemotedReason.String,
 				StandingSource:    t.StandingSource,
-				Compound:          tags.ClassifyShape(t.Name) == tags.ShapeCompound,
+				// the list query's hold flags are journal-gated, so an unfiltered load reads them false;
+				// the authoritative reads above decide whether the recovery actions are actually available
+				FloorReached: t.FloorReached.Bool && !identityHeld && !compositionHeldReason,
+				Compound:     tags.ClassifyShape(t.Name) == tags.ShapeCompound,
 			}
 			if composition, ok := compositionByCandidate[t.Name]; ok {
 				responses[i].CompositionReason = composition.Reason
@@ -500,7 +505,7 @@ func (h *TagHandler) ListProvisional(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	} else if needCount {
-		total, stateFacets, errs[1] = h.tag.CountProvisional(ctx, filter, facets)
+		total, stateFacets, errs[1] = h.tag.CountProvisional(ctx, filter, floor, facets)
 	}
 
 	// the error slots are checked in the sequential order this handler used to run its calls, so a single
@@ -550,8 +555,9 @@ func (h *TagHandler) ListProvisionalCounts(w http.ResponseWriter, r *http.Reques
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
+	floor := int64(h.getConfig().Enricher.TagReconcile.RecurrenceFloor)
 
-	total, stateFacets, err := h.tag.CountProvisional(ctx, filter, pb.GetBool("facets", false))
+	total, stateFacets, err := h.tag.CountProvisional(ctx, filter, floor, pb.GetBool("facets", false))
 	if err != nil {
 		writeServiceError(w, h.logger, reqID, "count provisional tags", err)
 		return
@@ -959,6 +965,43 @@ func (h *TagHandler) AcceptTag(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusConflict, map[string]string{"error": "Tag is not deferred to review"})
 	default:
 		writeJSON(w, http.StatusConflict, map[string]string{"error": "Another review concern still holds this tag"})
+	}
+}
+
+// KeepDemotedTag records the operator's decision to keep one demoted value demoted, withdrawing the
+// floor-recovery prompt and removing the row from the automatic promotion worklist.
+func (h *TagHandler) KeepDemotedTag(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	reqID := log.ReqIDFrom(ctx)
+
+	idStr := r.PathValue("id")
+	id, err := strconv.ParseInt(strings.TrimSpace(idStr), 10, 64)
+	if err != nil {
+		http.Error(w, "Invalid id", http.StatusBadRequest)
+		return
+	}
+
+	status, err := h.tag.KeepDemoted(ctx, id)
+	if err != nil {
+		writeServiceError(w, h.logger, reqID, "keep tag demoted", err)
+		return
+	}
+
+	switch status {
+	case types.KeepDemotedApplied:
+		w.WriteHeader(http.StatusNoContent)
+	case types.KeepDemotedNotFound:
+		http.Error(w, "Tag not found", http.StatusNotFound)
+	case types.KeepDemotedNotDemoted:
+		writeJSON(w, http.StatusConflict, map[string]string{"error": "Tag is not demoted"})
+	case types.KeepDemotedNotEligible:
+		writeJSON(w, http.StatusConflict, map[string]string{"error": "Operator demotions are never re-derived"})
+	case types.KeepDemotedAccepted:
+		writeJSON(w, http.StatusConflict, map[string]string{"error": "Tag is accepted and awaiting promotion"})
+	case types.KeepDemotedAlready:
+		writeJSON(w, http.StatusConflict, map[string]string{"error": "Tag is already kept demoted"})
+	default:
+		http.Error(w, "Unknown keep-demoted status", http.StatusInternalServerError)
 	}
 }
 
@@ -1524,10 +1567,12 @@ type TagQualityVerdictInfo struct {
 
 // ProvisionalTagResponse describes a tag awaiting review, with its latest verdict and what keeps it
 // provisional. AcceptedAt is set whenever an operator acceptance is stamped: the waiver is durable, so a
-// later verdict never re-opens the deferral it waived. CriteriaDisagreement carries the current verdict's
-// non-admission reason beside an acceptance, so the queue can show that the operator decision outranks the
-// fresh judgment. IdentityFoldClass carries the judge's fold-relation class behind the identity hold, empty
-// when the hold has none or predates it.
+// later verdict never re-opens the deferral it waived. FloorReached marks a demoted value whose current
+// verdict defers, whose live mass has reached the recurrence floor, and that no identity or composition
+// hold withholds, so the queue offers the recovery actions. CriteriaDisagreement carries the current
+// verdict's non-admission reason beside an acceptance, so the queue can show that the operator decision
+// outranks the fresh judgment. IdentityFoldClass carries the judge's fold-relation class behind the
+// identity hold, empty when the hold has none or predates it.
 type ProvisionalTagResponse struct {
 	ID                   int64                  `json:"id"`
 	Name                 string                 `json:"name"`
@@ -1545,6 +1590,7 @@ type ProvisionalTagResponse struct {
 	DemotedReason        string                 `json:"demoted_reason,omitempty"`
 	AcceptedAt           *time.Time             `json:"accepted_at,omitempty"`
 	StandingSource       string                 `json:"standing_source,omitempty"`
+	FloorReached         bool                   `json:"floor_reached,omitempty"`
 	CriteriaDisagreement string                 `json:"criteria_disagreement,omitempty"`
 	Compound             bool                   `json:"compound,omitempty"`
 }

@@ -288,7 +288,7 @@ func TestPromotedTagMassDecayProbe_AgeAndFloor(t *testing.T) {
 
 // TestProvisionalTagProbe_DemotedRowsMirrorTheWorklist pins the probe against the widened worklist: a
 // demoted non-operator row is due work at any age, a young never-demoted provisional row is not, and
-// operator demotions are invisible to the automatic promotion gate.
+// operator demotions and rows the operator kept demoted are invisible to the automatic promotion gate.
 func TestProvisionalTagProbe_DemotedRowsMirrorTheWorklist(t *testing.T) {
 	if os.Getenv("TEST_DATABASE_URL") == "" {
 		t.Skip("TEST_DATABASE_URL not set")
@@ -329,5 +329,25 @@ func TestProvisionalTagProbe_DemotedRowsMirrorTheWorklist(t *testing.T) {
 	}
 	if probe(t) {
 		t.Error("an operator demotion never counts as automatic promotion work")
+	}
+
+	// a keep-demoted stamp leaves the automatic worklist and the gate: the operator decided, no rule re-opens it
+	keptID := database.MustCreateTag(t, client.Queries, "probe kept demoted row")
+	if _, err := client.DB().ExecContext(ctx,
+		"UPDATE tag SET demoted_at = now(), demoted_reason = 'mass_decay', kept_demoted_at = now() WHERE id = $1", keptID); err != nil {
+		t.Fatalf("stamp the keep-demoted decision: %v", err)
+	}
+	if probe(t) {
+		t.Error("a row the operator kept demoted never counts as automatic promotion work")
+	}
+	worklist, err := client.Queries.ListProvisionalTagsOlderThan(ctx, database.ListProvisionalTagsOlderThanParams{
+		OperatorReason: tags.DemotionOperator,
+		Cutoff:         time.Now().Add(-30 * 24 * time.Hour),
+	})
+	if err != nil {
+		t.Fatalf("list the automatic promotion worklist: %v", err)
+	}
+	if len(worklist) != 0 {
+		t.Errorf("the automatic worklist lists %d rows, want none outside the operator and keep-demoted classes", len(worklist))
 	}
 }

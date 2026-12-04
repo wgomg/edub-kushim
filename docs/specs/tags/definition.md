@@ -648,10 +648,11 @@ The questions the definition leaves to policy, and their decided answers:
     contested — answers `uncertain` rather than guessing, so eponym names that are also
     subjects (`washington`, `tesla`) defer instead of admitting; that recall cost is
     accepted in exchange for never dropping a legitimate dimension as a person.
-13. **Operator adjudication — durable.** Approving, accepting, separating and restoring are
-    lifecycle adjudications, not preference signals: they outrank the verdicts they resolved,
-    including a later criteria-version re-judgment. An operator-granted standing survives a
-    re-judgment — the sweep records the fresh verdict and reports the disagreement, but
+13. **Operator adjudication — durable.** Approving, accepting, separating, restoring and keeping a
+    value demoted are lifecycle adjudications, not preference signals: they outrank the verdicts they
+    resolved, including a later criteria-version re-judgment. A keep-demoted decision survives later
+    verdicts and ends only with promotion, a later acceptance or a restore. An operator-granted
+    standing survives a re-judgment — the sweep records the fresh verdict and reports the disagreement, but
     revokes nothing, and only mass decay (item 4) still applies; an accepted deferral
     survives while the value is provisional, through re-judges and rule-set changes alike.
     Retention never removes an accepted row (item 11). An operator separation is terminal for

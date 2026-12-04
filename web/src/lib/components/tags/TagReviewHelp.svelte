@@ -98,6 +98,11 @@
 			text: 'Waives a review deferral: the tag is no longer deferred and waits for the promotion floor like any admitted value, promoting once enough live documents carry it. The waiver is durable: a newer verdict — including a rubric version change — never re-opens the deferral while the acceptance stands, and only promotion, rejection or retirement ends it. Offered only when no identity or split hold still withholds the tag.'
 		},
 		{
+			icon: 'demote',
+			name: 'Keep demoted',
+			text: 'Withdraws the floor-recovery prompt of a demoted value whose live mass reached the recurrence floor: the value stays demoted, leaves the automatic promotion worklist, and its original demotion reason stays recorded. Promotion, a later acceptance or a restore clears the dismissal, and Approve remains the direct way back to standing.'
+		},
+		{
 			icon: 'restore',
 			name: 'Restore to provisional',
 			text: 'Clears a rule-driven demotion (single_signal, judge_defer, corroborated_failures, person_facet, person_review, deterministic_only, no_dimension, part_rejected) and re-judges the value under the current rules. The value returns to plain provisional standing with no demoted badge and promotes only if the fresh verdict admits it at the floor. Mass-decay and operator demotions are not restorable — no rule re-derives them.'
@@ -297,6 +302,18 @@
 				</li>
 			{/each}
 		</ul>
+	</section>
+
+	<section id="help-floor-reached">
+		<h3 class={sectionTitle}>Floor reached</h3>
+		<p class={text}>
+			The demoted value's live documents have reached the recurrence floor while its current verdict
+			still defers, so it can recover. <b class="text-parchment-300">Accept as provisional</b>
+			waives the deferral: the next reconciliation sweep promotes the value at the floor, and the promotion
+			carries operator standing. <b class="text-parchment-300">Keep demoted</b> records the opposite decision:
+			the prompt is withdrawn, the value stays demoted outside the automatic worklist, and only an operator
+			action — Approve, Reject, Retire, a later acceptance or a restore — can change that.
+		</p>
 	</section>
 
 	<section id="help-accepted">

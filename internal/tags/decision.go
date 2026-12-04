@@ -297,7 +297,9 @@ func DecideComposition(f CompositionFeatures) CompositionDecision {
 //     values at any age, an accepted defer promotes through the waiver, an admit verdict promotes at the
 //     floor, a verdict-less row is re-judged before promoting, and operator demotions leave the automatic
 //     promotion worklist.
-const DecisionRuleSetVersion = "v15"
+//   - v16 removes kept-demoted rows from the automatic promotion worklist and the opening gate, so an
+//     operator's keep-demoted decision outlives later verdicts; the decision ladder is unchanged.
+const DecisionRuleSetVersion = "v16"
 
 // DecidePromotion reports whether an admitted candidate at or above the configured floor promotes.
 func DecidePromotion(outcome AdmissionOutcome, liveMass int64, floor int64) bool {

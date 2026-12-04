@@ -20,9 +20,10 @@ import (
 // the stamp is set, and only promotion (which consumes it), an operator reject, or an operator retire ends
 // it. A value that already carries the stamp is refused as already accepted. The hold refusals exist
 // because waiving the deferral alone could not move a held value; a promoted value keeps Demote as its
-// path. The row is locked and re-checked, so concurrent promotions and acceptances are refused rather than
-// overwritten. The verdict stays in the journal untouched — only the standing stamp records the operator's
-// decision.
+// path. The row is locked and re-checked, so concurrent promotions and acceptances are refused rather
+// than overwritten. A keep-demoted stamp is cleared in the same write, so a later operator acceptance
+// supersedes that decision instead of leaving an acceptance the sweep never sees. The verdict stays in
+// the journal untouched — only the standing stamp records the operator's decision.
 func (s *Tag) Accept(ctx context.Context, id int64) (types.AcceptStatus, error) {
 	tx, err := s.client.BeginTx(ctx, nil)
 	if err != nil {
@@ -82,6 +83,53 @@ func (s *Tag) Accept(ctx context.Context, id int64) (types.AcceptStatus, error) 
 	s.logger.Info("", "tagquality[%s]: accept %q (reason=human-accept)",
 		analyzer.TagQualityVersion, tag.Name)
 	return types.AcceptApplied, nil
+}
+
+// KeepDemoted records the operator's decision to keep one demoted value demoted: the floor-recovery
+// prompt is withdrawn for this demotion episode and the value leaves the automatic promotion worklist.
+// The original demotion reason is untouched, so the audit keeps naming the trigger, and promotion, a
+// later acceptance, or either restore path clears the stamp and starts a fresh episode. Operator demotions
+// are refused — they are standing decisions no rule re-derives — and so are accepted rows, whose promotion
+// is already pending. The row is locked, so a concurrent promotion, acceptance or keep-demoted decision is
+// refused rather than overwritten.
+func (s *Tag) KeepDemoted(ctx context.Context, id int64) (types.KeepDemotedStatus, error) {
+	tx, err := s.client.BeginTx(ctx, nil)
+	if err != nil {
+		return types.KeepDemotedNotFound, errs.FromDB(err, "begin keep tag demoted")
+	}
+	defer tx.Rollback()
+	txQ := s.client.WithTx(tx)
+
+	tag, err := txQ.GetTagForUpdate(ctx, id)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return types.KeepDemotedNotFound, nil
+		}
+		return types.KeepDemotedNotFound, errs.FromDB(err, "lock keep-demoted tag")
+	}
+	if !tag.DemotedAt.Valid {
+		return types.KeepDemotedNotDemoted, nil
+	}
+	if tag.DemotedReason.String == tags.DemotionOperator {
+		return types.KeepDemotedNotEligible, nil
+	}
+	if tag.AcceptedAt.Valid {
+		return types.KeepDemotedAccepted, nil
+	}
+	if tag.KeptDemotedAt.Valid {
+		return types.KeepDemotedAlready, nil
+	}
+
+	if err := txQ.KeepDemotedTag(ctx, id); err != nil {
+		return types.KeepDemotedNotFound, errs.FromDB(err, "keep tag demoted")
+	}
+	if err := tx.Commit(); err != nil {
+		return types.KeepDemotedNotFound, errs.FromDB(err, "commit keep tag demoted")
+	}
+
+	s.logger.Info("", "tagquality[%s]: keep-demoted %q (reason=human-keep-demoted)",
+		analyzer.TagQualityVersion, tag.Name)
+	return types.KeepDemotedApplied, nil
 }
 
 // Promote promotes one provisional tag and embeds it; already-promoted and not-found cases are reported
