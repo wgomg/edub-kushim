@@ -150,17 +150,29 @@ WHERE id = ANY(@tag_ids::bigint[])
 -- name: ListProvisionalTagsWithDocumentCount :many
 SELECT page.id, page.name, page.created_at, page.demoted_at, page.demoted_reason,
        page.accepted_at, page.standing_source, page.total,
-       page.live_count AS document_count, page.floor_reached
+       lc.document_count,
+       -- the hold flags are journal-gated and read false on an unfiltered load; the handler applies
+       -- its authoritative hold reads, the same ones the accept precondition checks
+       (page.demoted AND NOT page.accepted AND NOT page.no_verdict
+        AND page.outcome_class = 'defer'
+        AND NOT page.identity_hold AND NOT page.split_hold
+        AND NOT page.kept_demoted
+        AND page.demoted_reason IS DISTINCT FROM @operator_reason::text
+        AND lc.document_count >= @floor::bigint) AS floor_reached
 FROM (
     SELECT s.id, s.name, s.created_at, s.demoted_at, s.demoted_reason,
-           s.accepted_at, s.standing_source, s.total, s.live_count, s.floor_reached
+           s.accepted_at, s.standing_source, s.total, s.no_verdict, s.outcome_class,
+           s.accepted, s.identity_hold, s.split_hold, s.kept_demoted, s.demoted
     FROM (
         SELECT m.id, m.name, m.created_at, m.demoted_at, m.demoted_reason,
-               m.accepted_at, m.standing_source, m.live_count, m.floor_reached, m.state_match,
+               m.accepted_at, m.standing_source, m.no_verdict, m.outcome_class, m.accepted,
+               m.identity_hold, m.split_hold, m.kept_demoted, m.demoted, m.state_match,
                count(*) FILTER (WHERE m.state_match) OVER () AS total
         FROM (
             SELECT v.id, v.name, v.created_at, v.demoted_at, v.demoted_reason,
-                   v.accepted_at, v.standing_source, v.kept_demoted, v.live_count,
+                   v.accepted_at, v.standing_source, v.kept_demoted,
+                   v.no_verdict, v.outcome_class, v.accepted, v.identity_hold, v.split_hold,
+                   v.demoted,
                    (@verdict_state::text = ''
                     OR (@verdict_state::text = 'none' AND v.no_verdict)
                     OR (@verdict_state::text <> 'none'
@@ -198,15 +210,7 @@ FROM (
                             AND ((NOT v.no_verdict AND NOT v.accepted AND v.outcome_class = 'admit')
                                  OR v.accepted)
                             AND NOT v.identity_pending AND NOT v.identity_hold AND NOT v.split_hold
-                            AND NOT v.degraded_unversioned AND NOT v.demoted)) AS state_match,
-                   -- the two hold flags are journal-gated, so an unfiltered load reads them false; the
-                   -- handler applies its authoritative hold reads, the same ones Accept checks
-                   (v.demoted AND NOT v.accepted AND NOT v.no_verdict
-                    AND v.outcome_class = 'defer'
-                    AND NOT v.identity_hold AND NOT v.split_hold
-                    AND NOT v.kept_demoted
-                    AND v.demoted_reason IS DISTINCT FROM @operator_reason::text
-                    AND v.live_count >= @floor::bigint) AS floor_reached
+                            AND NOT v.degraded_unversioned AND NOT v.demoted)) AS state_match
             FROM (
                 SELECT t.id, t.name, coalesce(t.created_at, now()) AS created_at,
                        t.demoted_at, t.demoted_reason, t.accepted_at, t.standing_source,
@@ -292,11 +296,14 @@ FROM (
                                  false) AS composition_blocks,
                         t.demoted_at IS NOT NULL AS demoted
                 ) flag ON true
+                -- the live count is read only by the floor_reached state arm, so the gate keeps the per-row
+                -- aggregate out of every load that does not select that state
                 LEFT JOIN LATERAL (
                     SELECT COUNT(*) AS live_count
                     FROM document_tag dt
                     JOIN document d ON d.id = dt.document_id
-                    WHERE dt.tag_id = t.id AND d.deleted_at IS NULL
+                    WHERE @needs_live_count::boolean
+                      AND dt.tag_id = t.id AND d.deleted_at IS NULL
                 ) lc ON true
                 WHERE t.promoted_at IS NULL
                   AND EXISTS (SELECT 1 FROM document_tag dt WHERE dt.tag_id = t.id)
@@ -328,6 +335,12 @@ FROM (
              CASE WHEN NOT @oldest_first::boolean THEN s.id END DESC
     LIMIT @page_limit OFFSET @page_offset
 ) page
+LEFT JOIN LATERAL (
+    SELECT COUNT(*) AS document_count
+    FROM document_tag dt
+    JOIN document d ON d.id = dt.document_id
+    WHERE dt.tag_id = page.id AND d.deleted_at IS NULL
+) lc ON true
 ORDER BY CASE WHEN @oldest_first::boolean THEN page.created_at END ASC,
          CASE WHEN @oldest_first::boolean THEN page.id END ASC,
          CASE WHEN NOT @oldest_first::boolean THEN page.created_at END DESC,

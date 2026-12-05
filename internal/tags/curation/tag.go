@@ -174,13 +174,15 @@ func ProvisionalStateValues() []string {
 
 // ListProvisional pages the not-yet-promoted tags with their live document counts, keeping only the
 // rows matching the filter. Floor is the recurrence floor the floor_reached state compares live mass
-// against; a zero floor makes that state match every qualifying demotion.
+// against; a zero floor makes that state match every qualifying demotion, and the live-mass read runs
+// only when that state is selected.
 func (s *Tag) ListProvisional(ctx context.Context, filter ProvisionalFilter, floor int64, limit, offset int32) ([]database.ListProvisionalTagsWithDocumentCountRow, error) {
 	tags, err := s.client.Queries.ListProvisionalTagsWithDocumentCount(ctx, database.ListProvisionalTagsWithDocumentCountParams{
 		PolicyVersion:          analyzer.TagQualityVersion,
 		States:                 filter.States,
 		OperatorReason:         tags.DemotionOperator,
 		Floor:                  floor,
+		NeedsLiveCount:         needsLiveCount(filter.States, false),
 		JournalFlags:           needsJournalFlags(filter.States),
 		IdentityHoldKinds:      tags.IdentityHoldKinds(),
 		SplitCriteriaVersion:   analyzer.TagSplitVersion,
@@ -262,8 +264,9 @@ func needsJournalFlags(states []string) bool {
 	return false
 }
 
-// needsLiveCount reports whether the count query's live mass is read: the floor-reached facet needs it
-// when facets are requested, and the narrowed total needs it when that state is selected.
+// needsLiveCount reports whether the live mass is read: the list query needs it when the floor_reached
+// state is selected, and the count query needs it for the floor-reached facet when facets are requested
+// and for the narrowed total when that state is selected.
 func needsLiveCount(states []string, facets bool) bool {
 	if facets {
 		return true

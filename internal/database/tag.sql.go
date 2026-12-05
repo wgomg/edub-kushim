@@ -921,63 +921,67 @@ func (q *Queries) ListProvisionalTagsOlderThan(ctx context.Context, arg ListProv
 const listProvisionalTagsWithDocumentCount = `-- name: ListProvisionalTagsWithDocumentCount :many
 SELECT page.id, page.name, page.created_at, page.demoted_at, page.demoted_reason,
        page.accepted_at, page.standing_source, page.total,
-       page.live_count AS document_count, page.floor_reached
+       lc.document_count,
+       -- the hold flags are journal-gated and read false on an unfiltered load; the handler applies
+       -- its authoritative hold reads, the same ones the accept precondition checks
+       (page.demoted AND NOT page.accepted AND NOT page.no_verdict
+        AND page.outcome_class = 'defer'
+        AND NOT page.identity_hold AND NOT page.split_hold
+        AND NOT page.kept_demoted
+        AND page.demoted_reason IS DISTINCT FROM $1::text
+        AND lc.document_count >= $2::bigint) AS floor_reached
 FROM (
     SELECT s.id, s.name, s.created_at, s.demoted_at, s.demoted_reason,
-           s.accepted_at, s.standing_source, s.total, s.live_count, s.floor_reached
+           s.accepted_at, s.standing_source, s.total, s.no_verdict, s.outcome_class,
+           s.accepted, s.identity_hold, s.split_hold, s.kept_demoted, s.demoted
     FROM (
         SELECT m.id, m.name, m.created_at, m.demoted_at, m.demoted_reason,
-               m.accepted_at, m.standing_source, m.live_count, m.floor_reached, m.state_match,
+               m.accepted_at, m.standing_source, m.no_verdict, m.outcome_class, m.accepted,
+               m.identity_hold, m.split_hold, m.kept_demoted, m.demoted, m.state_match,
                count(*) FILTER (WHERE m.state_match) OVER () AS total
         FROM (
             SELECT v.id, v.name, v.created_at, v.demoted_at, v.demoted_reason,
-                   v.accepted_at, v.standing_source, v.kept_demoted, v.live_count,
-                   ($1::text = ''
-                    OR ($1::text = 'none' AND v.no_verdict)
-                    OR ($1::text <> 'none'
+                   v.accepted_at, v.standing_source, v.kept_demoted,
+                   v.no_verdict, v.outcome_class, v.accepted, v.identity_hold, v.split_hold,
+                   v.demoted,
+                   ($3::text = ''
+                    OR ($3::text = 'none' AND v.no_verdict)
+                    OR ($3::text <> 'none'
                         AND NOT v.no_verdict
                         AND CASE WHEN v.accepted AND v.outcome_class = 'defer' THEN 'admit'
-                                 ELSE v.outcome_class END = $1::text))
+                                 ELSE v.outcome_class END = $3::text))
                    -- state values are alternatives, so one matching flag is enough; the accepted class is
                    -- its own state, so the verdict classes exclude an active acceptance
-                   AND (coalesce(cardinality($2::text[]), 0) = 0
-                        OR ('no_verdict' = ANY($2::text[]) AND v.no_verdict)
-                        OR ('admitted' = ANY($2::text[])
+                   AND (coalesce(cardinality($4::text[]), 0) = 0
+                        OR ('no_verdict' = ANY($4::text[]) AND v.no_verdict)
+                        OR ('admitted' = ANY($4::text[])
                             AND NOT v.no_verdict AND NOT v.accepted AND v.outcome_class = 'admit')
-                        OR ('deferred' = ANY($2::text[])
+                        OR ('deferred' = ANY($4::text[])
                             AND NOT v.no_verdict AND NOT v.accepted AND v.outcome_class = 'defer')
-                        OR ('rejected' = ANY($2::text[])
+                        OR ('rejected' = ANY($4::text[])
                             AND NOT v.no_verdict AND NOT v.accepted AND v.outcome_class = 'reject')
-                        OR ('accepted' = ANY($2::text[]) AND v.accepted)
-                        OR ('identity_pending' = ANY($2::text[]) AND v.identity_pending)
-                        OR ('identity_hold' = ANY($2::text[]) AND v.identity_hold)
-                        OR ('split_hold' = ANY($2::text[]) AND v.split_hold)
-                        OR ('degraded' = ANY($2::text[])
+                        OR ('accepted' = ANY($4::text[]) AND v.accepted)
+                        OR ('identity_pending' = ANY($4::text[]) AND v.identity_pending)
+                        OR ('identity_hold' = ANY($4::text[]) AND v.identity_hold)
+                        OR ('split_hold' = ANY($4::text[]) AND v.split_hold)
+                        OR ('degraded' = ANY($4::text[])
                             AND v.degraded_unversioned AND NOT v.split_hold)
-                        OR ('demoted' = ANY($2::text[]) AND v.demoted)
-                        OR ('floor_reached' = ANY($2::text[])
+                        OR ('demoted' = ANY($4::text[]) AND v.demoted)
+                        OR ('floor_reached' = ANY($4::text[])
                             AND v.demoted AND NOT v.accepted AND NOT v.no_verdict
                             AND v.outcome_class = 'defer'
                             AND NOT v.identity_hold AND NOT v.split_hold
                             AND NOT v.kept_demoted
-                            AND v.demoted_reason IS DISTINCT FROM $3::text
-                            AND v.live_count >= $4::bigint)
-                        OR ('needs_decision' = ANY($2::text[])
+                            AND v.demoted_reason IS DISTINCT FROM $1::text
+                            AND v.live_count >= $2::bigint)
+                        OR ('needs_decision' = ANY($4::text[])
                             AND NOT v.no_verdict AND NOT v.accepted AND v.outcome_class = 'defer'
                             AND NOT v.demoted AND NOT v.identity_hold AND NOT v.composition_blocks)
-                        OR ('unblocked' = ANY($2::text[])
+                        OR ('unblocked' = ANY($4::text[])
                             AND ((NOT v.no_verdict AND NOT v.accepted AND v.outcome_class = 'admit')
                                  OR v.accepted)
                             AND NOT v.identity_pending AND NOT v.identity_hold AND NOT v.split_hold
-                            AND NOT v.degraded_unversioned AND NOT v.demoted)) AS state_match,
-                   -- the two hold flags are journal-gated, so an unfiltered load reads them false; the
-                   -- handler applies its authoritative hold reads, the same ones Accept checks
-                   (v.demoted AND NOT v.accepted AND NOT v.no_verdict
-                    AND v.outcome_class = 'defer'
-                    AND NOT v.identity_hold AND NOT v.split_hold
-                    AND NOT v.kept_demoted
-                    AND v.demoted_reason IS DISTINCT FROM $3::text
-                    AND v.live_count >= $4::bigint) AS floor_reached
+                            AND NOT v.degraded_unversioned AND NOT v.demoted)) AS state_match
             FROM (
                 SELECT t.id, t.name, coalesce(t.created_at, now()) AS created_at,
                        t.demoted_at, t.demoted_reason, t.accepted_at, t.standing_source,
@@ -1063,27 +1067,30 @@ FROM (
                                  false) AS composition_blocks,
                         t.demoted_at IS NOT NULL AS demoted
                 ) flag ON true
+                -- the live count is read only by the floor_reached state arm, so the gate keeps the per-row
+                -- aggregate out of every load that does not select that state
                 LEFT JOIN LATERAL (
                     SELECT COUNT(*) AS live_count
                     FROM document_tag dt
                     JOIN document d ON d.id = dt.document_id
-                    WHERE dt.tag_id = t.id AND d.deleted_at IS NULL
+                    WHERE $10::boolean
+                      AND dt.tag_id = t.id AND d.deleted_at IS NULL
                 ) lc ON true
                 WHERE t.promoted_at IS NULL
                   AND EXISTS (SELECT 1 FROM document_tag dt WHERE dt.tag_id = t.id)
-                  AND ($10::text = '' OR t.name ILIKE $10::text)
-                  AND ($11::text = ''
-                       OR coalesce(qe.criteria ->> 'subject_matter', 'absent') = $11::text)
+                  AND ($11::text = '' OR t.name ILIKE $11::text)
                   AND ($12::text = ''
-                       OR coalesce(qe.criteria ->> 'dimension', 'absent') = $12::text)
+                       OR coalesce(qe.criteria ->> 'subject_matter', 'absent') = $12::text)
                   AND ($13::text = ''
-                       OR coalesce(qe.criteria ->> 'person_class', 'absent') = $13::text)
+                       OR coalesce(qe.criteria ->> 'dimension', 'absent') = $13::text)
                   AND ($14::text = ''
-                       OR coalesce(qe.criteria ->> 'atomic', 'absent') = $14::text)
+                       OR coalesce(qe.criteria ->> 'person_class', 'absent') = $14::text)
                   AND ($15::text = ''
-                       OR coalesce(qe.criteria ->> 'not_form_genre', 'absent') = $15::text)
+                       OR coalesce(qe.criteria ->> 'atomic', 'absent') = $15::text)
                   AND ($16::text = ''
-                       OR coalesce(qe.criteria ->> 'defer', 'absent') = $16::text)
+                       OR coalesce(qe.criteria ->> 'not_form_genre', 'absent') = $16::text)
+                  AND ($17::text = ''
+                       OR coalesce(qe.criteria ->> 'defer', 'absent') = $17::text)
             ) v
         ) m
     ) s
@@ -1093,28 +1100,35 @@ FROM (
     WHERE s.state_match
     -- one boolean parameter cannot be spliced into an ORDER BY, so each direction gets its own key and the
     -- inactive arm collapses to NULL for every row, leaving the active direction to decide the order
-    ORDER BY CASE WHEN $17::boolean THEN s.created_at END ASC,
-             CASE WHEN $17::boolean THEN s.id END ASC,
-             CASE WHEN NOT $17::boolean THEN s.created_at END DESC,
-             CASE WHEN NOT $17::boolean THEN s.id END DESC
-    LIMIT $19 OFFSET $18
+    ORDER BY CASE WHEN $18::boolean THEN s.created_at END ASC,
+             CASE WHEN $18::boolean THEN s.id END ASC,
+             CASE WHEN NOT $18::boolean THEN s.created_at END DESC,
+             CASE WHEN NOT $18::boolean THEN s.id END DESC
+    LIMIT $20 OFFSET $19
 ) page
-ORDER BY CASE WHEN $17::boolean THEN page.created_at END ASC,
-         CASE WHEN $17::boolean THEN page.id END ASC,
-         CASE WHEN NOT $17::boolean THEN page.created_at END DESC,
-         CASE WHEN NOT $17::boolean THEN page.id END DESC
+LEFT JOIN LATERAL (
+    SELECT COUNT(*) AS document_count
+    FROM document_tag dt
+    JOIN document d ON d.id = dt.document_id
+    WHERE dt.tag_id = page.id AND d.deleted_at IS NULL
+) lc ON true
+ORDER BY CASE WHEN $18::boolean THEN page.created_at END ASC,
+         CASE WHEN $18::boolean THEN page.id END ASC,
+         CASE WHEN NOT $18::boolean THEN page.created_at END DESC,
+         CASE WHEN NOT $18::boolean THEN page.id END DESC
 `
 
 type ListProvisionalTagsWithDocumentCountParams struct {
-	VerdictState           string
-	States                 []string
 	OperatorReason         string
 	Floor                  int64
+	VerdictState           string
+	States                 []string
 	PolicyVersion          string
 	JournalFlags           bool
 	IdentityHoldKinds      []string
 	SplitCriteriaVersion   string
 	CompositionHoldReasons []string
+	NeedsLiveCount         bool
 	NamePattern            string
 	SubjectMatterState     string
 	DimensionState         string
@@ -1142,15 +1156,16 @@ type ListProvisionalTagsWithDocumentCountRow struct {
 
 func (q *Queries) ListProvisionalTagsWithDocumentCount(ctx context.Context, arg ListProvisionalTagsWithDocumentCountParams) ([]ListProvisionalTagsWithDocumentCountRow, error) {
 	rows, err := q.db.QueryContext(ctx, listProvisionalTagsWithDocumentCount,
-		arg.VerdictState,
-		pq.Array(arg.States),
 		arg.OperatorReason,
 		arg.Floor,
+		arg.VerdictState,
+		pq.Array(arg.States),
 		arg.PolicyVersion,
 		arg.JournalFlags,
 		pq.Array(arg.IdentityHoldKinds),
 		arg.SplitCriteriaVersion,
 		pq.Array(arg.CompositionHoldReasons),
+		arg.NeedsLiveCount,
 		arg.NamePattern,
 		arg.SubjectMatterState,
 		arg.DimensionState,
