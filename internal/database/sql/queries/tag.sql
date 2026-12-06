@@ -489,13 +489,15 @@ FROM (
                      false) AS composition_blocks,
             t.demoted_at IS NOT NULL AS demoted
     ) flag ON true
-    -- the live count is read only by the floor-reached total arm and facet, so the gate keeps the
-    -- per-row aggregate out of the facets=false path the page loads with
+    -- the live count is read only by the floor-reached total arm and facet, so the gate keeps the per-row
+    -- aggregate out of the facets=false badge path; the floor-reached arm requires demotion, so non-demoted
+    -- rows read zero and cannot match
     LEFT JOIN LATERAL (
         SELECT COUNT(*) AS live_count
         FROM document_tag dt
         JOIN document d ON d.id = dt.document_id
         WHERE @needs_live_count::boolean
+          AND t.demoted_at IS NOT NULL
           AND dt.tag_id = t.id AND d.deleted_at IS NULL
     ) lc ON true
     WHERE t.promoted_at IS NULL
