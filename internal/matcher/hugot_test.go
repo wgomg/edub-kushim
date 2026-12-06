@@ -43,9 +43,6 @@ func TestVerifySHA256_Mismatch(t *testing.T) {
 }
 
 func TestEncodeChunked_CacheHitSkipsInference(t *testing.T) {
-	if os.Getenv("TEST_DATABASE_URL") == "" {
-		t.Skip("TEST_DATABASE_URL not set")
-	}
 	q, db := database.NewTestQueries(t)
 	defer db.Close()
 	ctx := context.Background()
@@ -97,9 +94,6 @@ func newTestTokenizer(t *testing.T) *backends.Tokenizer {
 }
 
 func TestEncode_ShortCacheHitSkipsInference(t *testing.T) {
-	if os.Getenv("TEST_DATABASE_URL") == "" {
-		t.Skip("TEST_DATABASE_URL not set")
-	}
 	q, db := database.NewTestQueries(t)
 	defer db.Close()
 	ctx := context.Background()

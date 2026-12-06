@@ -3,7 +3,6 @@ package reconcile
 import (
 	"context"
 	"fmt"
-	"os"
 	"slices"
 	"testing"
 	"time"
@@ -41,9 +40,6 @@ func contains(values []string, want string) bool {
 // multi-compound leg takes a young abstention only when more than one compound carried it while it was in
 // force — a compound judged before the abstention existed never counts.
 func TestReaskEligibilityLegs(t *testing.T) {
-	if os.Getenv("TEST_DATABASE_URL") == "" {
-		t.Skip("TEST_DATABASE_URL not set")
-	}
 	client := database.NewTestClient(t)
 	ctx := context.Background()
 	for _, table := range []string{"tag_part_dimension_event", "tag_composition_event"} {

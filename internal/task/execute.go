@@ -314,6 +314,19 @@ func adoptPID(deps BatchRunDeps) int {
 	return os.Getpid()
 }
 
+// ParseExecToken parses the execution token the dispatcher or batch run passes with --from-batch. The
+// token is required: the bare selector is no longer a self-claim path.
+func ParseExecToken(value string) (uuid.UUID, error) {
+	if value == "" {
+		return uuid.Nil, fmt.Errorf("--from-batch requires --exec-token: run 'kushim batch run <id>' to execute a queued batch")
+	}
+	token, err := uuid.Parse(value)
+	if err != nil {
+		return uuid.Nil, fmt.Errorf("invalid exec token %q: %w", value, err)
+	}
+	return token, nil
+}
+
 // RunBatch is the leased task-CLI child. It adopts the execution lease the launcher claimed under token and
 // heartbeats it from adoption on, repairs the batch's entry state (processing-task reset and the host's file
 // quarantine), keeps the batch's locks fresh and drains their waiters, runs the batch's pending tasks through

@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
-	"os"
 	"strings"
 	"testing"
 	"time"
@@ -202,9 +201,6 @@ func twinConfigFunc(cfg *config.Config) func() *config.Config {
 // unheld provisional name needs through its shared store target, and skips the held one even though the
 // knowledge base nominates both. ReportOnly counts without writing.
 func TestMintSweepSkipsHeldProvisional(t *testing.T) {
-	if os.Getenv("TEST_DATABASE_URL") == "" {
-		t.Skip("TEST_DATABASE_URL not set")
-	}
 	ctx := context.Background()
 	tagCfg := twinSweepConfig(10, 1000)
 
@@ -337,9 +333,6 @@ func countPendingTwins(t *testing.T, client *database.Client) int {
 // proposed aliases onto the PreferCanonical winner with no judge call, and the loser's name survives as an
 // alias rather than being deleted.
 func TestSweepTwins_MechanicalVariantAliases(t *testing.T) {
-	if os.Getenv("TEST_DATABASE_URL") == "" {
-		t.Skip("TEST_DATABASE_URL not set")
-	}
 	ctx := context.Background()
 	client := database.NewTestClient(t)
 	database.ResetTestDatabase(client.DB())
@@ -386,9 +379,6 @@ func TestSweepTwins_MechanicalVariantAliases(t *testing.T) {
 // exact tokenization twin pair aliases onto the spaced canonical with no judge call, exactly like the
 // orthographic leg above.
 func TestSweepTwins_TokenizationVariantAliases(t *testing.T) {
-	if os.Getenv("TEST_DATABASE_URL") == "" {
-		t.Skip("TEST_DATABASE_URL not set")
-	}
 	ctx := context.Background()
 	client := database.NewTestClient(t)
 	database.ResetTestDatabase(client.DB())
@@ -431,9 +421,6 @@ func TestSweepTwins_TokenizationVariantAliases(t *testing.T) {
 // band worklist is not re-questioned, a duplicate worklist entry is deduped, and a dead name is skipped —
 // only the one eligible pair leaves pending evidence behind.
 func TestSweepTwins_Filters(t *testing.T) {
-	if os.Getenv("TEST_DATABASE_URL") == "" {
-		t.Skip("TEST_DATABASE_URL not set")
-	}
 	ctx := context.Background()
 	client := database.NewTestClient(t)
 	database.ResetTestDatabase(client.DB())
@@ -510,9 +497,6 @@ func TestSweepTwins_Filters(t *testing.T) {
 // TestSweepTwins_ReportOnlyPlansWithoutWriting pins the report-only contract: the arm names what it would
 // alias and what it would queue, and touches neither the alias table nor the identity journal.
 func TestSweepTwins_ReportOnlyPlansWithoutWriting(t *testing.T) {
-	if os.Getenv("TEST_DATABASE_URL") == "" {
-		t.Skip("TEST_DATABASE_URL not set")
-	}
 	ctx := context.Background()
 	client := database.NewTestClient(t)
 	database.ResetTestDatabase(client.DB())
@@ -546,9 +530,6 @@ func TestSweepTwins_ReportOnlyPlansWithoutWriting(t *testing.T) {
 // TestSweepTwins_RejudgeCapBoundsTheWorklist pins the budget: the measured worklist counts every proposed
 // pair, but only MaxRejudge pairs reach a disposition and the rest wait for the next run.
 func TestSweepTwins_RejudgeCapBoundsTheWorklist(t *testing.T) {
-	if os.Getenv("TEST_DATABASE_URL") == "" {
-		t.Skip("TEST_DATABASE_URL not set")
-	}
 	ctx := context.Background()
 	client := database.NewTestClient(t)
 	database.ResetTestDatabase(client.DB())
@@ -579,9 +560,6 @@ func TestSweepTwins_RejudgeCapBoundsTheWorklist(t *testing.T) {
 // one batch, truncated to the run's MaxRetag upper bound with each loser's live mass as the estimate, and
 // the deferred pairs are tallied rather than silently dropped.
 func TestBoundTwinAliases_RespectsRetagBudget(t *testing.T) {
-	if os.Getenv("TEST_DATABASE_URL") == "" {
-		t.Skip("TEST_DATABASE_URL not set")
-	}
 	ctx := context.Background()
 	client := database.NewTestClient(t)
 	database.ResetTestDatabase(client.DB())
@@ -657,9 +635,6 @@ const kbNotSubjectSweepCriteria = `{"subject_matter":false,"dimension":true,"per
 // are removed with their evidence and counted, accepted rows are protected, and a report-only run plans
 // instead of removing.
 func TestSweepKBNotSubject(t *testing.T) {
-	if os.Getenv("TEST_DATABASE_URL") == "" {
-		t.Skip("TEST_DATABASE_URL not set")
-	}
 
 	testDiscard := func(t *testing.T, reportOnly bool) {
 		t.Helper()
@@ -740,9 +715,6 @@ func TestSweepKBNotSubject(t *testing.T) {
 // removal in the report-only disabled run the gate test harness uses. The removal itself is pinned in
 // TestSweepKBNotSubject.
 func TestKBNotSubjectRetireProbeDueWork(t *testing.T) {
-	if os.Getenv("TEST_DATABASE_URL") == "" {
-		t.Skip("TEST_DATABASE_URL not set")
-	}
 
 	probe := func(ctx context.Context, t *testing.T, client *database.Client) bool {
 		t.Helper()

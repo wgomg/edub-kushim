@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/google/uuid"
 	"github.com/wgomg/edub-kushim/internal/ops/consume"
 	"github.com/wgomg/edub-kushim/internal/ops/container"
 	"github.com/wgomg/edub-kushim/internal/task"
@@ -31,11 +30,8 @@ func resolveTagPassSelection(batchID, execToken string) (string, string, error) 
 	if batchID == "" {
 		return "", "", fmt.Errorf("--exec-token requires --from-batch <id>")
 	}
-	if execToken == "" {
-		return "", "", fmt.Errorf("--from-batch requires --exec-token: run 'kushim batch run <id>' to execute a queued batch")
-	}
-	if _, err := uuid.Parse(execToken); err != nil {
-		return "", "", fmt.Errorf("invalid exec token %q: %w", execToken, err)
+	if _, err := task.ParseExecToken(execToken); err != nil {
+		return "", "", err
 	}
 	return batchID, execToken, nil
 }

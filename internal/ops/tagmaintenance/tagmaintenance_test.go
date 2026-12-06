@@ -2,8 +2,14 @@ package tagmaintenance
 
 import (
 	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 
+	"github.com/wgomg/edub-kushim/internal/config"
+	"github.com/wgomg/edub-kushim/internal/log"
+	"github.com/wgomg/edub-kushim/internal/ops/container"
 	"github.com/wgomg/edub-kushim/internal/tags"
 	"github.com/wgomg/edub-kushim/internal/tags/curation"
 )
@@ -34,5 +40,32 @@ func TestRoutineDedupKeysAreScoped(t *testing.T) {
 					tt.name, tt.got)
 			}
 		})
+	}
+}
+
+// TestRunRejectsInvalidExecTokenBeforeDatabase pins the batch-mode contract's ordering: a malformed or
+// missing execution token is rejected before any database access. The container points at a dead port, so
+// reaching the database would fail the test with a connection error instead of the token error.
+func TestRunRejectsInvalidExecTokenBeforeDatabase(t *testing.T) {
+	configDir := t.TempDir()
+	yaml := "consumer:\n  ocr:\n    languages:\n      - eng\ndatabase:\n  host: 127.0.0.1\n  port: 1\n"
+	if err := os.WriteFile(filepath.Join(configDir, "config.yaml"), []byte(yaml), 0644); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := config.Load(configDir)
+	if err != nil {
+		t.Fatalf("config.Load: %v", err)
+	}
+	c := container.NewContainer(cfg, log.NewLogger("error"))
+	t.Cleanup(func() { c.Close() })
+
+	err = Run(c, []string{"--from-batch", "batch-1", "--exec-token", "not-a-uuid"})
+	if err == nil || !strings.Contains(err.Error(), "invalid exec token") {
+		t.Errorf("--exec-token with a non-uuid: got %v, want an invalid-token error", err)
+	}
+
+	err = Run(c, []string{"--from-batch", "batch-1"})
+	if err == nil || !strings.Contains(err.Error(), "--from-batch requires --exec-token") {
+		t.Errorf("--from-batch without a token: got %v, want the token-required error", err)
 	}
 }

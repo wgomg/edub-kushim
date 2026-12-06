@@ -15,6 +15,33 @@ import (
 	"github.com/wgomg/edub-kushim/internal/types"
 )
 
+// TestParseExecToken pins the executor contract: the token is required and adopted unchanged, and a
+// malformed token is refused loudly. The bare selector is no longer a self-claim path.
+func TestParseExecToken(t *testing.T) {
+	t.Run("an empty value is refused", func(t *testing.T) {
+		if _, err := ParseExecToken(""); err == nil {
+			t.Fatal("an empty exec token must be refused")
+		}
+	})
+
+	t.Run("a dispatcher token is adopted unchanged", func(t *testing.T) {
+		want := uuid.New()
+		token, err := ParseExecToken(want.String())
+		if err != nil {
+			t.Fatalf("ParseExecToken(%s): %v", want, err)
+		}
+		if token != want {
+			t.Fatalf("token = %s, want %s", token, want)
+		}
+	})
+
+	t.Run("a malformed token is refused", func(t *testing.T) {
+		if _, err := ParseExecToken("not-a-uuid"); err == nil {
+			t.Fatal("a malformed token must be refused")
+		}
+	})
+}
+
 // runBatchCatalog answers Definition for the one type RunBatch's tests drive, carrying that type's worker
 // count so the library's concurrency read is exercised.
 type runBatchCatalog struct{}

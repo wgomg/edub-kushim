@@ -70,6 +70,10 @@ func migrateBatchHandler(c *container.Container, args []string) error {
 		return fmt.Errorf("--from-batch <id> is required: run 'kushim batch run <id>' to execute a queued migration")
 	}
 
+	if _, err := task.ParseExecToken(execTokenParam); err != nil {
+		return err
+	}
+
 	client, err := c.GetClient()
 	if err != nil {
 		return fmt.Errorf("database: %w", err)

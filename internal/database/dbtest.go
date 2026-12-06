@@ -20,6 +20,7 @@ import (
 // *testing.T and *testing.B alike.
 type TB interface {
 	Fatalf(format string, args ...any)
+	Skipf(format string, args ...any)
 	Helper()
 	Cleanup(func())
 }
@@ -29,15 +30,14 @@ var (
 	testDBRefCountsMu sync.Mutex
 )
 
-// NewTestDB gives the test its own per-package database, initialized with
-// the schema and shared by reference counting across parallel tests;
-// dropped with FORCE when the last user releases it. Requires
-// TEST_DATABASE_URL.
+// NewTestDB gives the test its own per-package database, initialized with the schema and shared by a
+// reference-counting scheme across parallel tests; it is dropped with FORCE when its last user releases it.
+// Skips the test when TEST_DATABASE_URL is unset.
 func NewTestDB(t TB) *sql.DB {
 	t.Helper()
 	baseDSN := os.Getenv("TEST_DATABASE_URL")
 	if baseDSN == "" {
-		t.Fatalf("TEST_DATABASE_URL not set — set it to a Postgres connection string")
+		t.Skipf("TEST_DATABASE_URL not set — skipping database test")
 	}
 	dir := testPackageDir()
 	dbName := "edub_test_" + dir
@@ -62,13 +62,13 @@ func NewTestDB(t TB) *sql.DB {
 	return db
 }
 
-// TestDSN returns the TEST_DATABASE_URL connection string, failing the
-// test when it is not set.
+// TestDSN returns the DSN of the calling package's test database — the TEST_DATABASE_URL connection
+// string with the database name replaced — skipping the test when the variable is not set.
 func TestDSN(t TB) string {
 	t.Helper()
 	baseDSN := os.Getenv("TEST_DATABASE_URL")
 	if baseDSN == "" {
-		t.Fatalf("TEST_DATABASE_URL not set — set it to a Postgres connection string")
+		t.Skipf("TEST_DATABASE_URL not set — skipping database test")
 	}
 	return replaceDBName(baseDSN, "edub_test_"+testPackageDir())
 }

@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
 	"reflect"
 	"slices"
 	"strings"
@@ -219,9 +218,6 @@ func (r *suggestionRecorder) Endpoint() (string, string) {
 // analysis seam and asserts what the matcher suggestions the injection bar
 // let through, including the designed empty result when nothing clears it.
 func TestEnrich_SuggestionInjectionBar(t *testing.T) {
-	if os.Getenv("TEST_DATABASE_URL") == "" {
-		t.Skip("TEST_DATABASE_URL not set")
-	}
 	logger := log.NewDiscardLogger()
 
 	newEnricher := func(t *testing.T, bar float64, matches []matcher.Candidate) (*Enricher, *suggestionRecorder) {
@@ -349,9 +345,6 @@ func TestCreditPause(t *testing.T) {
 // promote — one with no composition row, one carrying the released reconstructible named-unit keep —
 // so the hold alone decides between them.
 func TestPromoteEligible_CompositionHold(t *testing.T) {
-	if os.Getenv("TEST_DATABASE_URL") == "" {
-		t.Skip("TEST_DATABASE_URL not set")
-	}
 	logger := log.NewDiscardLogger()
 	client := database.NewTestClient(t)
 	database.ResetTestDatabase(client.DB())
@@ -414,9 +407,6 @@ func TestPromoteEligible_CompositionHold(t *testing.T) {
 // floor of 3 a candidate with three documents promotes and one with two does not — the shipped default
 // of 10 would leave both provisional.
 func TestPromoteEligible_ConfigurableFloor(t *testing.T) {
-	if os.Getenv("TEST_DATABASE_URL") == "" {
-		t.Skip("TEST_DATABASE_URL not set")
-	}
 	logger := log.NewDiscardLogger()
 	client := database.NewTestClient(t)
 	database.ResetTestDatabase(client.DB())
@@ -471,9 +461,6 @@ func TestPromoteEligible_ConfigurableFloor(t *testing.T) {
 // acceptance stamp, and only the accepted one promotes — without the stamp the deferred value never
 // reaches the promotion path no matter its mass.
 func TestPromoteEligible_Acceptance(t *testing.T) {
-	if os.Getenv("TEST_DATABASE_URL") == "" {
-		t.Skip("TEST_DATABASE_URL not set")
-	}
 	logger := log.NewDiscardLogger()
 	client := database.NewTestClient(t)
 	database.ResetTestDatabase(client.DB())
@@ -768,9 +755,6 @@ func (s *stubEnrichJudge) JudgeTagAudit(context.Context, string, []analyzer.TagA
 // a partial-parts keep: whether the in-run gate admits or rejects it, a verdict row must exist before
 // persist, and a rejected compound must leave neither a tag row nor a document assignment.
 func TestEnrich_ReKeptCompoundIsJudgedInline(t *testing.T) {
-	if os.Getenv("TEST_DATABASE_URL") == "" {
-		t.Skip("TEST_DATABASE_URL not set")
-	}
 	const compound = "quartz widget"
 	tests := []struct {
 		name        string
@@ -856,9 +840,6 @@ func TestEnrich_ReKeptCompoundIsJudgedInline(t *testing.T) {
 // canonical's alias action is withdrawn. The plans model the registrations PlanIdentity mints for those
 // landings.
 func TestApplyRuleGuard_SubstitutesRuledLandings(t *testing.T) {
-	if os.Getenv("TEST_DATABASE_URL") == "" {
-		t.Skip("TEST_DATABASE_URL not set")
-	}
 	client := database.NewTestClient(t)
 	database.ResetTestDatabase(client.DB())
 	ctx := context.Background()

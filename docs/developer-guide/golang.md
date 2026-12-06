@@ -1289,7 +1289,7 @@ handler tests.
 request (`internal/api/handlers/handlers_test.go:132`).
 
 **Isolated databases.** `database.NewTestDB(t)` (`internal/database/dbtest.go:16`)
-requires `TEST_DATABASE_URL` and creates a per-package database
+skips the test when `TEST_DATABASE_URL` is unset, otherwise creates a per-package database
 (`edub_test_<pkg_dir>`, named by walking `runtime.Caller`), seeds it from the
 embedded schema, registers `t.Cleanup` to close and drop it (`DROP DATABASE ...
 WITH (FORCE)`, so even live connections are killed). Tests in one package share

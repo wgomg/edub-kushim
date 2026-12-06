@@ -259,110 +259,109 @@ vuln-cgo:
 # These are safe for any environment and cover ~95% of the codebase.
 .PHONY: test-short test test-verbose
 
+# Packages whose tests run in the DB-less CGO_ENABLED=0 tier; database tests inside them skip only when
+# TEST_DATABASE_URL is unset, because the database test helpers skip on the missing variable.
+TEST_PKGS := \
+	./internal/llm/ \
+	./internal/config/ \
+	./internal/tools/ \
+	./internal/tools/textreducer/ \
+	./internal/log/ \
+	./internal/textnorm/ \
+	./internal/matcher/ \
+	./internal/documents/mime/ \
+	./internal/documents/storage/ \
+	./internal/documents/converter/ \
+	./internal/documents/pdfoptimizer/ \
+	./internal/auth/ \
+	./internal/api/ \
+	./internal/api/wizard/ \
+	./cmd/apidocs/ \
+	./internal/llm/analyzer/ \
+	./internal/llm/autofill/ \
+	./internal/errs/ \
+	./internal/task/ \
+	./internal/backup/ \
+	./internal/types/ \
+	./internal/tags/ \
+	./internal/ops/flags/ \
+	./internal/ops/container/ \
+	./internal/ops/tagmaintenance/ \
+	./internal/service/ \
+	./internal/search/ \
+	./internal/database/ \
+	./internal/documents/consumption/ \
+	./internal/ops/consume/ \
+	./internal/ops/setup/ \
+	./internal/ops/configtask/ \
+	./internal/ops/dispatch/ \
+	./internal/enrichment/ \
+	./internal/tags/admission/ \
+	./internal/tags/reconcile/ \
+	./internal/api/handlers/ \
+	./internal/tags/curation/
+
 test-short:
-	CGO_ENABLED=0 go test -tags "XLA,ORT" -count=1 -timeout 60s \
-		./internal/llm/ \
-		./internal/config/ \
-		./internal/tools/ \
-		./internal/tools/textreducer/ \
-		./internal/log/ \
-		./internal/textnorm/ \
-		./internal/matcher/ \
-		./internal/documents/mime/ \
-		./internal/documents/storage/ \
-		./internal/documents/converter/ \
-		./internal/documents/pdfoptimizer/ \
-		./internal/auth/ \
-		./internal/api/ \
-		./internal/api/wizard/ \
-		./cmd/apidocs/ \
-		./internal/llm/analyzer/ \
-		./internal/llm/autofill/ \
-		./internal/errs/ \
-		./internal/task/ \
-		./internal/backup/ \
-		./internal/types/ \
-		./internal/tags/ \
-		./internal/ops/flags/ \
-		./internal/ops/container/ \
-		./internal/ops/tagmaintenance/ \
+	CGO_ENABLED=0 go test -tags "XLA,ORT" -count=1 -timeout 60s $(TEST_PKGS)
 
 # Default test target (same as test-short for now).
 test: test-short
 
 # Verbose output, useful during development.
 test-verbose:
-	CGO_ENABLED=0 go test -tags "XLA,ORT" -count=1 -v -timeout 60s \
-		./internal/llm/ \
-		./internal/config/ \
-		./internal/tools/ \
-		./internal/tools/textreducer/ \
-		./internal/log/ \
-		./internal/textnorm/ \
-		./internal/matcher/ \
-		./internal/documents/mime/ \
-		./internal/documents/storage/ \
-		./internal/documents/converter/ \
-		./internal/documents/pdfoptimizer/ \
-		./internal/auth/ \
-		./internal/api/ \
-		./internal/api/wizard/ \
-		./cmd/apidocs/ \
-		./internal/llm/analyzer/ \
-		./internal/llm/autofill/ \
-		./internal/errs/ \
-		./internal/task/ \
-		./internal/backup/ \
-		./internal/types/ \
-		./internal/tags/ \
-		./internal/ops/flags/ \
-		./internal/ops/container/ \
-		./internal/ops/tagmaintenance/ \
+	CGO_ENABLED=0 go test -tags "XLA,ORT" -count=1 -v -timeout 60s $(TEST_PKGS)
 
-# Database-dependent tests (requires PostgreSQL 16+).
+# Database-dependent tests (requires PostgreSQL 16+ via TEST_DATABASE_URL). Tests that need psql use
+# database.runtime=podman in their config and exec into the edub-test-pg test container, so no local
+# psql install is needed.
 .PHONY: test-db
+
+TEST_DB_PKGS := \
+	./internal/database/ \
+	./internal/kb/ \
+	./internal/search/ \
+	./internal/task/ \
+	./internal/service/ \
+	./internal/tags/ \
+	./internal/tags/curation/ \
+	./internal/tools/textreducer/ \
+	./internal/api/handlers/ \
+	./internal/ops/dispatch/ \
+	./internal/documents/consumption/ \
+	./internal/ops/configtask/
+
 test-db:
-	CGO_ENABLED=0 go test -tags "XLA,ORT" -count=1 -timeout 120s \
-		./internal/database/ \
-		./internal/kb/ \
-		./internal/search/ \
-		./internal/task/ \
-		./internal/service/ \
-		./internal/tags/ \
-		./internal/tags/curation/ \
-		./internal/tools/textreducer/ \
-		./internal/api/handlers/ \
-		./internal/ops/dispatch/ \
-		./internal/documents/consumption/
+	$(if $(TEST_DATABASE_URL),,$(error TEST_DATABASE_URL is not set; this target requires a reachable PostgreSQL))
+	CGO_ENABLED=0 go test -tags "XLA,ORT" -count=1 -timeout 120s $(TEST_DB_PKGS)
 
 # Backup tests also require PostgreSQL via TEST_DATABASE_URL.
 .PHONY: test-backup
 
 test-backup:
+	$(if $(TEST_DATABASE_URL),,$(error TEST_DATABASE_URL is not set; this target requires a reachable PostgreSQL))
 	CGO_ENABLED=0 go test -tags "XLA,ORT" -count=1 -timeout 120s ./internal/backup/
 
-# Consumption + configtask + enrichment with CGo + DB — requires make build-deps + TEST_DATABASE_URL.
-# Tests that need psql use database.runtime=podman in their config and exec
-# into the edub-test-pg test container, so no local psql install is needed.
+# Consumption + queue + tag passes with CGo + DB — requires make build-deps + TEST_DATABASE_URL.
 .PHONY: test-cgo-db
 
+TEST_CGO_DB_PKGS := \
+	./internal/documents/consumption/ \
+	./internal/ops/cli/ \
+	./internal/ops/container/ \
+	./internal/ops/dispatch/ \
+	./internal/ops/queue/ \
+	./internal/enrichment/ \
+	./internal/matcher/ \
+	./internal/service/ \
+	./internal/tags/ \
+	./internal/tags/admission/ \
+	./internal/tags/curation/ \
+	./internal/tags/reconcile/ \
+	./internal/api/handlers/
+
 test-cgo-db:
-	CGO_ENABLED=1 go test -tags "XLA,ORT" -count=1 -timeout 120s \
-		./internal/documents/consumption/ \
-		./internal/ops/configtask/ \
-		./internal/ops/cli/ \
-		./internal/ops/container/ \
-		./internal/ops/consume/ \
-		./internal/ops/dispatch/ \
-		./internal/ops/queue/ \
-		./internal/enrichment/ \
-		./internal/matcher/ \
-		./internal/service/ \
-		./internal/tags/ \
-		./internal/tags/admission/ \
-		./internal/tags/curation/ \
-		./internal/tags/reconcile/ \
-		./internal/api/handlers/
+	$(if $(TEST_DATABASE_URL),,$(error TEST_DATABASE_URL is not set; this target requires a reachable PostgreSQL))
+	CGO_ENABLED=1 go test -tags "XLA,ORT" -count=1 -timeout 120s $(TEST_CGO_DB_PKGS)
 
 # Single-package run for development. Filter with RUN, e.g.:
 #   make test-one PKG=./internal/errs/ RUN=TestSleepAfterRequest
@@ -389,27 +388,34 @@ test-web-e2e:
 # or run via test-cgo-glibc / test-cgo-musl in the container images).
 .PHONY: test-cgo test-cgo-glibc test-cgo-musl
 
+TEST_CGO_PKGS := \
+	./internal/cgo/ \
+	./internal/documents/ocr/ \
+	./internal/documents/textextractor/ \
+	./internal/documents/thumbnail/ \
+	./internal/matcher/ \
+	./internal/tools/ \
+	./internal/api/ \
+	./internal/api/wizard/ \
+	./internal/ops/container/ \
+	./internal/ops/cli/ \
+	./internal/ops/consume/ \
+	./internal/ops/queue/ \
+	./internal/ops/setup/ \
+	./internal/ops/tagmaintenance/ \
+	./internal/enrichment/ \
+	./internal/tags/ \
+	./internal/tags/admission/ \
+	./internal/tags/reconcile/ \
+	./internal/service/ \
+	./internal/api/handlers/ \
+	./internal/tags/curation/ \
+	./internal/documents/consumption/ \
+	./internal/ops/dispatch/ \
+	./internal/search/
+
 test-cgo:
-	CGO_ENABLED=1 go test -tags "XLA,ORT" -count=1 -timeout 120s \
-		./internal/cgo/ \
-		./internal/documents/ocr/ \
-		./internal/documents/textextractor/ \
-		./internal/documents/thumbnail/ \
-		./internal/llm/analyzer/ \
-		./internal/matcher/ \
-		./internal/tools/ \
-		./internal/api/ \
-		./internal/api/wizard/ \
-		./internal/ops/container/ \
-		./internal/ops/cli/ \
-		./internal/ops/consume/ \
-		./internal/ops/queue/ \
-		./internal/ops/setup/ \
-		./internal/ops/tagmaintenance/ \
-		./internal/enrichment/ \
-		./internal/tags/ \
-		./internal/tags/admission/ \
-		./internal/tags/reconcile/
+	CGO_ENABLED=1 go test -tags "XLA,ORT" -count=1 -timeout 120s $(TEST_CGO_PKGS)
 
 test-cgo-glibc:
 	podman run --rm \

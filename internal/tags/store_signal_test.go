@@ -3,7 +3,6 @@ package tags
 import (
 	"context"
 	"errors"
-	"os"
 	"testing"
 
 	"github.com/wgomg/edub-kushim/internal/database"
@@ -13,9 +12,6 @@ import (
 // changed and clears in one committed step, a clear flag stays clear without another write, a failed
 // run re-arms it, and a missing row counts as changed rather than letting a gate skip.
 func TestOpenStoreSignal(t *testing.T) {
-	if os.Getenv("TEST_DATABASE_URL") == "" {
-		t.Skip("TEST_DATABASE_URL not set")
-	}
 
 	client := database.NewTestClient(t)
 	ctx := context.Background()

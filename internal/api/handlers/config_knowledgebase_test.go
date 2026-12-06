@@ -3,7 +3,6 @@ package handlers
 import (
 	"context"
 	"database/sql"
-	"os"
 	"slices"
 	"testing"
 
@@ -34,9 +33,6 @@ ON CONFLICT (source) DO NOTHING`)
 }
 
 func TestMissingAssetsKnowledgeBaseOffline(t *testing.T) {
-	if os.Getenv("TEST_DATABASE_URL") == "" {
-		t.Skip("TEST_DATABASE_URL not set")
-	}
 
 	for _, tc := range []struct {
 		name      string

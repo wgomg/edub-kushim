@@ -2,7 +2,6 @@ package tags
 
 import (
 	"context"
-	"os"
 	"testing"
 	"time"
 
@@ -11,9 +10,6 @@ import (
 )
 
 func TestReconstructibilityBatch(t *testing.T) {
-	if os.Getenv("TEST_DATABASE_URL") == "" {
-		t.Skip("TEST_DATABASE_URL not set")
-	}
 
 	client := database.NewTestClient(t)
 	database.ResetTestDatabase(client.DB())
@@ -85,9 +81,6 @@ func TestReconstructibilityBatch(t *testing.T) {
 }
 
 func TestSiblingWorklist(t *testing.T) {
-	if os.Getenv("TEST_DATABASE_URL") == "" {
-		t.Skip("TEST_DATABASE_URL not set")
-	}
 
 	client := database.NewTestClient(t)
 	database.ResetTestDatabase(client.DB())

@@ -89,6 +89,9 @@ func enrichHandler(c *container.Container, args []string) error {
 		if batchID == "" {
 			return fmt.Errorf("--exec-token requires --from-batch <id>")
 		}
+		if _, err := task.ParseExecToken(execTokenParam); err != nil {
+			return err
+		}
 		return runEnrichBatch(c, batchID, execTokenParam)
 	}
 

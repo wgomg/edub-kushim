@@ -2,7 +2,6 @@ package admission
 
 import (
 	"context"
-	"os"
 	"testing"
 
 	"github.com/google/uuid"
@@ -56,9 +55,6 @@ func auditFixture(t *testing.T, client *database.Client) (docID, tagID int64) {
 // the durable pending-coverage rows, and the following run over the same store skips the store-wide
 // read — the rows stand untouched — while the sweep still samples.
 func TestRunDerivesThenSkipsOnClearSignal(t *testing.T) {
-	if os.Getenv("TEST_DATABASE_URL") == "" {
-		t.Skip("TEST_DATABASE_URL not set")
-	}
 
 	client := database.NewTestClient(t)
 	docID, tagID := auditFixture(t, client)
@@ -143,9 +139,6 @@ func TestRunDerivesThenSkipsOnClearSignal(t *testing.T) {
 // pre-failure mutation's derivation would stay skipped forever. The failure is injected by renaming the
 // store-view table the run reads right after its open; the rename is restored on cleanup.
 func TestRunRearmsSignalWhenRunFails(t *testing.T) {
-	if os.Getenv("TEST_DATABASE_URL") == "" {
-		t.Skip("TEST_DATABASE_URL not set")
-	}
 
 	client := database.NewTestClient(t)
 	logger := log.NewDiscardLogger()

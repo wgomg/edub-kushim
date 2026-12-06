@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
-	"os"
 	"testing"
 
 	"github.com/wgomg/edub-kushim/internal/config"
@@ -20,9 +19,6 @@ import (
 
 func newIdentityResolver(t *testing.T, adjudicatorEnabled bool) (*IdentityResolver, *database.Client, *mockAdjudicator) {
 	t.Helper()
-	if os.Getenv("TEST_DATABASE_URL") == "" {
-		t.Skip("TEST_DATABASE_URL not set")
-	}
 	client := database.NewTestClient(t)
 	t.Cleanup(func() { client.DB().Close() })
 	database.ResetTestDatabase(client.DB())
@@ -229,9 +225,6 @@ func TestResolvePending_Fold(t *testing.T) {
 // the resolver would otherwise alias away a name the other passes leave standing. The sweep itself lives in
 // the reconcile package, whose sweeps_test.go pins the guard with seed and count.
 func TestMintSweepSkipsHeldNames(t *testing.T) {
-	if os.Getenv("TEST_DATABASE_URL") == "" {
-		t.Skip("TEST_DATABASE_URL not set")
-	}
 	t.Log("mint sweep hold guard: see TestMintSweepSkipsHeldProvisional in internal/tags/reconcile")
 }
 

@@ -49,9 +49,6 @@ func containerRuntime(t *testing.T) (string, string) {
 
 func TestMigrateDBTask(t *testing.T) {
 	baseDSN := os.Getenv("TEST_DATABASE_URL")
-	if baseDSN == "" {
-		t.Skip("TEST_DATABASE_URL not set")
-	}
 	ctx := context.Background()
 
 	queries, srcDB := database.NewTestQueries(t)
@@ -220,9 +217,6 @@ func dropTestDatabase(t *testing.T, baseDSN, dbName string) {
 
 func TestMigrateDBTask_RefusesForeignDestination(t *testing.T) {
 	baseDSN := os.Getenv("TEST_DATABASE_URL")
-	if baseDSN == "" {
-		t.Skip("TEST_DATABASE_URL not set")
-	}
 
 	ctx := context.Background()
 
@@ -304,9 +298,6 @@ func TestMigrateDBTask_RefusesForeignDestination(t *testing.T) {
 
 func TestMigrateStorageTask(t *testing.T) {
 	baseDSN := os.Getenv("TEST_DATABASE_URL")
-	if baseDSN == "" {
-		t.Skip("TEST_DATABASE_URL not set")
-	}
 
 	previousRelocate := relocateFiles
 	relocateFiles = func(ctx context.Context, logger *log.Logger, rel relocation, report task.ProgressFunc) error {

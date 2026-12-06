@@ -76,11 +76,7 @@ func freshSetupSettingsBody(t *testing.T, configDir, baseDSN string) map[string]
 
 func requireTestDSN(t *testing.T) string {
 	t.Helper()
-	baseDSN := os.Getenv("TEST_DATABASE_URL")
-	if baseDSN == "" {
-		t.Skip("TEST_DATABASE_URL not set")
-	}
-	return baseDSN
+	return os.Getenv("TEST_DATABASE_URL")
 }
 
 // replaceDSNDatabase returns baseDSN pointing at dbName instead of its current database.

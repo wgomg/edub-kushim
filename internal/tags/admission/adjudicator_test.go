@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
 	"reflect"
 	"strings"
 	"testing"
@@ -52,9 +51,6 @@ func TestKBPairTargetsOrdersExactBeforeSimilar(t *testing.T) {
 }
 
 func TestPlanIdentity_LogsPendingPairs(t *testing.T) {
-	if os.Getenv("TEST_DATABASE_URL") == "" {
-		t.Skip("TEST_DATABASE_URL not set")
-	}
 	q, db := database.NewTestQueries(t)
 	t.Cleanup(func() { db.Close() })
 
@@ -110,9 +106,6 @@ func TestPlanIdentity_LogsPendingPairs(t *testing.T) {
 }
 
 func TestPlanIdentity_SameConceptTieRecordsWithoutFold(t *testing.T) {
-	if os.Getenv("TEST_DATABASE_URL") == "" {
-		t.Skip("TEST_DATABASE_URL not set")
-	}
 	q, db := database.NewTestQueries(t)
 	t.Cleanup(func() { db.Close() })
 	if _, err := db.Exec("DELETE FROM tag_identity_event"); err != nil {
@@ -248,9 +241,6 @@ func countPlanIdentityVerdicts(t *testing.T, q *database.Queries, candidate, par
 }
 
 func TestPlanIdentity_FoldStaysPendingWithoutJudge(t *testing.T) {
-	if os.Getenv("TEST_DATABASE_URL") == "" {
-		t.Skip("TEST_DATABASE_URL not set")
-	}
 	q, db := database.NewTestQueries(t)
 	t.Cleanup(func() { db.Close() })
 	if _, err := db.Exec("DELETE FROM tag_identity_event"); err != nil {
@@ -303,9 +293,6 @@ func TestPlanIdentity_FoldStaysPendingWithoutJudge(t *testing.T) {
 }
 
 func TestPlanIdentity_JudgeFailureWarns(t *testing.T) {
-	if os.Getenv("TEST_DATABASE_URL") == "" {
-		t.Skip("TEST_DATABASE_URL not set")
-	}
 	q, db := database.NewTestQueries(t)
 	t.Cleanup(func() { db.Close() })
 	if _, err := db.Exec("DELETE FROM tag_identity_event"); err != nil {
@@ -357,9 +344,6 @@ func TestPlanIdentity_JudgeFailureWarns(t *testing.T) {
 }
 
 func TestPlanIdentity_StoreExactAppliesOntoExistingRow(t *testing.T) {
-	if os.Getenv("TEST_DATABASE_URL") == "" {
-		t.Skip("TEST_DATABASE_URL not set")
-	}
 	q, db := database.NewTestQueries(t)
 	t.Cleanup(func() { db.Close() })
 
@@ -401,9 +385,6 @@ func TestPlanIdentity_StoreExactAppliesOntoExistingRow(t *testing.T) {
 }
 
 func TestPlanIdentity_ConfirmedFoldAppliesWithoutPendingRows(t *testing.T) {
-	if os.Getenv("TEST_DATABASE_URL") == "" {
-		t.Skip("TEST_DATABASE_URL not set")
-	}
 	q, db := database.NewTestQueries(t)
 	t.Cleanup(func() { db.Close() })
 	// verdicts are cached by rule set, so a row left by another test would
@@ -485,9 +466,6 @@ func TestPlanIdentity_ConfirmedFoldAppliesWithoutPendingRows(t *testing.T) {
 // own row under the gate stamp, mints no fold evidence, and keeps the fold judge out of the call, so a junk
 // proposal never reaches the state that can hold the tag.
 func TestPlanIdentity_GateUnrelatedDropsFold(t *testing.T) {
-	if os.Getenv("TEST_DATABASE_URL") == "" {
-		t.Skip("TEST_DATABASE_URL not set")
-	}
 	q, db := database.NewTestQueries(t)
 	t.Cleanup(func() { db.Close() })
 	if _, err := db.Exec("DELETE FROM tag_identity_event"); err != nil {
@@ -564,9 +542,6 @@ func TestPlanIdentity_GateUnrelatedDropsFold(t *testing.T) {
 // TestPlanIdentity_CachedGateUnrelatedSkipsJudge pins the cache contract: a persisted unrelated verdict for
 // the same candidate and anchor drops the proposal with no judge call at all, and mints no new evidence.
 func TestPlanIdentity_CachedGateUnrelatedSkipsJudge(t *testing.T) {
-	if os.Getenv("TEST_DATABASE_URL") == "" {
-		t.Skip("TEST_DATABASE_URL not set")
-	}
 	q, db := database.NewTestQueries(t)
 	t.Cleanup(func() { db.Close() })
 	if _, err := db.Exec("DELETE FROM tag_identity_event"); err != nil {
@@ -642,9 +617,6 @@ func TestPlanIdentity_CachedGateUnrelatedSkipsJudge(t *testing.T) {
 // TestPlanIdentity_CachedGateAnchorMismatchRejudges pins the anchor check on the cache: a verdict answering
 // a proposal the store no longer makes must be re-judged instead of silently applied to the new anchor.
 func TestPlanIdentity_CachedGateAnchorMismatchRejudges(t *testing.T) {
-	if os.Getenv("TEST_DATABASE_URL") == "" {
-		t.Skip("TEST_DATABASE_URL not set")
-	}
 	q, db := database.NewTestQueries(t)
 	t.Cleanup(func() { db.Close() })
 	if _, err := db.Exec("DELETE FROM tag_identity_event"); err != nil {
@@ -709,9 +681,6 @@ func TestPlanIdentity_CachedGateAnchorMismatchRejudges(t *testing.T) {
 }
 
 func TestPlanIdentity_DerivationalFoldResolvesOntoStoreNoun(t *testing.T) {
-	if os.Getenv("TEST_DATABASE_URL") == "" {
-		t.Skip("TEST_DATABASE_URL not set")
-	}
 	q, db := database.NewTestQueries(t)
 	t.Cleanup(func() { db.Close() })
 	if _, err := db.Exec("DELETE FROM tag_identity_event"); err != nil {
@@ -921,9 +890,6 @@ func setUnexportedField(t *testing.T, target any, fieldName string, value any) {
 
 func newTestAdjudicator(t *testing.T) (*Adjudicator, *database.Queries, *mockAdjudicator) {
 	t.Helper()
-	if os.Getenv("TEST_DATABASE_URL") == "" {
-		t.Skip("TEST_DATABASE_URL not set")
-	}
 	q, db := database.NewTestQueries(t)
 	t.Cleanup(func() { db.Close() })
 
@@ -1199,9 +1165,6 @@ func TestWriteVerdictEvent_ConflictReReadsStoredVerdict(t *testing.T) {
 }
 
 func TestTagQualityEvent_InsertAndCacheRead(t *testing.T) {
-	if os.Getenv("TEST_DATABASE_URL") == "" {
-		t.Skip("TEST_DATABASE_URL not set")
-	}
 	q, db := database.NewTestQueries(t)
 	t.Cleanup(func() { db.Close() })
 
@@ -2172,9 +2135,6 @@ func newSplitAdjudicator(t *testing.T, adj *mockAdjudicator, buf *bytes.Buffer) 
 	if adj != nil {
 		setUnexportedField(t, runner, "tagAdjudicator", adj)
 		setUnexportedField(t, runner, "tagLexicalGate", adj)
-	}
-	if os.Getenv("TEST_DATABASE_URL") == "" {
-		t.Skip("TEST_DATABASE_URL not set")
 	}
 	q, db := database.NewTestQueries(t)
 	t.Cleanup(func() { db.Close() })

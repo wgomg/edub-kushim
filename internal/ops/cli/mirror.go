@@ -48,6 +48,9 @@ func mirrorHandler(c *container.Container, args []string) error {
 		if overridePath != "" || noWait {
 			return fmt.Errorf("--from-batch cannot be combined with the direct-mode flags")
 		}
+		if _, err := task.ParseExecToken(execTokenParam); err != nil {
+			return err
+		}
 		return runMirrorBatch(c, batchID, execTokenParam)
 	}
 

@@ -90,6 +90,9 @@ func backupHandler(c *container.Container, args []string) error {
 		if overridePath != "" || mode != "" || noWait {
 			return fmt.Errorf("--from-batch cannot be combined with the direct-mode flags")
 		}
+		if _, err := task.ParseExecToken(execTokenParam); err != nil {
+			return err
+		}
 		return runBackupBatch(c, batchID, execTokenParam)
 	}
 

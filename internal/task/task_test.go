@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"os"
 	"strings"
 	"sync"
 	"testing"
@@ -90,9 +89,6 @@ func createTaskRow(
 
 func setupTaskTest(t *testing.T) (*Store, *Registry, *database.Queries) {
 	t.Helper()
-	if os.Getenv("TEST_DATABASE_URL") == "" {
-		t.Skip("TEST_DATABASE_URL not set")
-	}
 	q, db := database.NewTestQueries(t)
 	database.ResetTestDatabase(db)
 	store := NewStore(database.NewClient(db))
@@ -224,9 +220,6 @@ func (c testCatalog) Definition(taskType types.TaskType) (TypeDefinition, error)
 
 func newEnqueuerForTest(t *testing.T) (*Enqueuer, *database.Client) {
 	t.Helper()
-	if os.Getenv("TEST_DATABASE_URL") == "" {
-		t.Skip("TEST_DATABASE_URL not set")
-	}
 	_, db := database.NewTestQueries(t)
 	database.ResetTestDatabase(db)
 	client := database.NewClient(db)
@@ -397,9 +390,6 @@ func TestEnqueuerCustomID(t *testing.T) {
 // shape a boundary produces when it wires only part of its enqueue surface.
 func newHooklessEnqueuerForTest(t *testing.T) (*Enqueuer, *database.Client) {
 	t.Helper()
-	if os.Getenv("TEST_DATABASE_URL") == "" {
-		t.Skip("TEST_DATABASE_URL not set")
-	}
 	_, db := database.NewTestQueries(t)
 	database.ResetTestDatabase(db)
 	client := database.NewClient(db)
@@ -687,9 +677,6 @@ func TestClaimNextPendingGating(t *testing.T) {
 
 func setupTaskTestClient(t *testing.T) (*Store, *Registry, *database.Client) {
 	t.Helper()
-	if os.Getenv("TEST_DATABASE_URL") == "" {
-		t.Skip("TEST_DATABASE_URL not set")
-	}
 	_, db := database.NewTestQueries(t)
 	database.ResetTestDatabase(db)
 	store := NewStore(database.NewClient(db))

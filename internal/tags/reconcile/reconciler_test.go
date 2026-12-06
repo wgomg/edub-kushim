@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
-	"os"
 	"testing"
 
 	"github.com/wgomg/edub-kushim/internal/config"
@@ -274,9 +273,6 @@ func TestEntryReasonField(t *testing.T) {
 }
 
 func TestBuildCompoundWorklist(t *testing.T) {
-	if os.Getenv("TEST_DATABASE_URL") == "" {
-		t.Skip("TEST_DATABASE_URL not set")
-	}
 	ctx := context.Background()
 	client := database.NewTestClient(t)
 	t.Cleanup(func() { client.DB().Close() })
@@ -323,9 +319,6 @@ func TestBuildCompoundWorklist(t *testing.T) {
 }
 
 func TestBuildCompoundWorklist_IncludesEveryCompound(t *testing.T) {
-	if os.Getenv("TEST_DATABASE_URL") == "" {
-		t.Skip("TEST_DATABASE_URL not set")
-	}
 	ctx := context.Background()
 	client := database.NewTestClient(t)
 	t.Cleanup(func() { client.DB().Close() })
@@ -345,9 +338,6 @@ func TestBuildCompoundWorklist_IncludesEveryCompound(t *testing.T) {
 // the current criteria version, and the opening gate sees the same work — a criteria bump cannot re-judge
 // the row into a keep while emissions keep substituting the rule's parts.
 func TestBuildCompoundWorklist_OperatorRulePartsWin(t *testing.T) {
-	if os.Getenv("TEST_DATABASE_URL") == "" {
-		t.Skip("TEST_DATABASE_URL not set")
-	}
 	ctx := context.Background()
 	client := database.NewTestClient(t)
 	t.Cleanup(func() { client.DB().Close() })
@@ -430,9 +420,6 @@ func TestLogDeletedTagKeepFlip(t *testing.T) {
 // return early without creating the query tag. This prevents the reconciler
 // from polluting the tag store with unattributed names.
 func TestApplyKeepFlip_ZeroDocsCreatesNoTag(t *testing.T) {
-	if os.Getenv("TEST_DATABASE_URL") == "" {
-		t.Skip("TEST_DATABASE_URL not set")
-	}
 
 	ctx := context.Background()
 	client := database.NewTestClient(t)
@@ -515,9 +502,6 @@ func TestReportJSONKeys(t *testing.T) {
 // TestApplyAliasFlips_AppliesAndTalliesSkips pins the batched flip seam: an applied action reports the
 // plan's real re-pointed count and records its verdict, while a skipped action only tallies.
 func TestApplyAliasFlips_AppliesAndTalliesSkips(t *testing.T) {
-	if os.Getenv("TEST_DATABASE_URL") == "" {
-		t.Skip("TEST_DATABASE_URL not set")
-	}
 
 	ctx := context.Background()
 	client := database.NewTestClient(t)
@@ -580,9 +564,6 @@ func TestApplyAliasFlips_AppliesAndTalliesSkips(t *testing.T) {
 // gets its alias removed and its name recreated with the documents back on it, while an alias onto
 // another canonical is left alone.
 func TestApplyKeepFlip_WithdrawsAlias(t *testing.T) {
-	if os.Getenv("TEST_DATABASE_URL") == "" {
-		t.Skip("TEST_DATABASE_URL not set")
-	}
 
 	ctx := context.Background()
 	client := database.NewTestClient(t)
@@ -815,9 +796,6 @@ func TestProvisionalOutcome(t *testing.T) {
 // grace cutoff is counted as skipped before the verdict lookup, so it neither promotes nor enters
 // the re-judge budget — which this run could not serve anyway without a configured quality judge.
 func TestSweepProvisionalTags_CompositionHold(t *testing.T) {
-	if os.Getenv("TEST_DATABASE_URL") == "" {
-		t.Skip("TEST_DATABASE_URL not set")
-	}
 
 	ctx := context.Background()
 	client := database.NewTestClient(t)
@@ -870,9 +848,6 @@ func TestSweepProvisionalTags_CompositionHold(t *testing.T) {
 // candidate — while an unaccepted deferral at the same mass still stays for review, so the acceptance
 // alone is what admits the value to the promotion paths.
 func TestSweepProvisionalTags_Acceptance(t *testing.T) {
-	if os.Getenv("TEST_DATABASE_URL") == "" {
-		t.Skip("TEST_DATABASE_URL not set")
-	}
 
 	ctx := context.Background()
 	client := database.NewTestClient(t)
@@ -950,9 +925,6 @@ func TestSweepProvisionalTags_Acceptance(t *testing.T) {
 // is, the demotion stamps clear, and the report counts it as a re-promotion; below the floor the demotion
 // stands.
 func TestSweepProvisionalTags_RepromotesDemotedAtFloor(t *testing.T) {
-	if os.Getenv("TEST_DATABASE_URL") == "" {
-		t.Skip("TEST_DATABASE_URL not set")
-	}
 
 	ctx := context.Background()
 	client := database.NewTestClient(t)
@@ -1027,9 +999,6 @@ func TestSweepProvisionalTags_RepromotesDemotedAtFloor(t *testing.T) {
 // re-promotion path: a demotion an editor granted is never undone by the sweep, whatever the row's age,
 // verdict, or mass.
 func TestSweepProvisionalTags_OperatorDemotionNeverRepromotes(t *testing.T) {
-	if os.Getenv("TEST_DATABASE_URL") == "" {
-		t.Skip("TEST_DATABASE_URL not set")
-	}
 
 	ctx := context.Background()
 	client := database.NewTestClient(t)
@@ -1096,9 +1065,6 @@ func TestSweepProvisionalTags_OperatorDemotionNeverRepromotes(t *testing.T) {
 // demotion, and once the mass returns to the floor the deferred value promotes with the operator standing
 // its waiver grants, without waiting out the newborn grace.
 func TestSweepProvisionalTags_AcceptedDemotionRepromotes(t *testing.T) {
-	if os.Getenv("TEST_DATABASE_URL") == "" {
-		t.Skip("TEST_DATABASE_URL not set")
-	}
 
 	ctx := context.Background()
 	client := database.NewTestClient(t)
@@ -1155,9 +1121,6 @@ func TestSweepProvisionalTags_AcceptedDemotionRepromotes(t *testing.T) {
 // TestSweepProvisionalTags_DemotedDeferStaysForReview pins the deferred path's boundary: the recurrence
 // floor alone never re-promotes a demoted deferral — that re-examination belongs to a later change.
 func TestSweepProvisionalTags_DemotedDeferStaysForReview(t *testing.T) {
-	if os.Getenv("TEST_DATABASE_URL") == "" {
-		t.Skip("TEST_DATABASE_URL not set")
-	}
 
 	ctx := context.Background()
 	client := database.NewTestClient(t)
@@ -1214,9 +1177,6 @@ func TestSweepProvisionalTags_DemotedDeferStaysForReview(t *testing.T) {
 // with no verdict is re-judged like any provisional candidate, and a fresh admit at the floor re-promotes
 // it under the re-promotion audit reason.
 func TestSweepProvisionalTags_VerdictlessDemotionRepromotesThroughRejudge(t *testing.T) {
-	if os.Getenv("TEST_DATABASE_URL") == "" {
-		t.Skip("TEST_DATABASE_URL not set")
-	}
 
 	ctx := context.Background()
 	client := database.NewTestClient(t)
@@ -1262,9 +1222,6 @@ func TestSweepProvisionalTags_VerdictlessDemotionRepromotesThroughRejudge(t *tes
 }
 
 func TestBuildCompoundWorklist_DecidedDropQueuesDemotion(t *testing.T) {
-	if os.Getenv("TEST_DATABASE_URL") == "" {
-		t.Skip("TEST_DATABASE_URL not set")
-	}
 
 	ctx := context.Background()
 	client := database.NewTestClient(t)
@@ -1406,9 +1363,6 @@ func TestDecideCompoundSplits_RedisposeKeep(t *testing.T) {
 // untouched; a compound whose verdict changed journals the one changed row; and a degraded row is
 // never journaled, so an outage cannot make the sweep's own hold filter skip the compound later.
 func TestDecideCompoundSplits_ProxyKeepWritesNothing(t *testing.T) {
-	if os.Getenv("TEST_DATABASE_URL") == "" {
-		t.Skip("TEST_DATABASE_URL not set")
-	}
 
 	ctx := context.Background()
 	client := database.NewTestClient(t)
@@ -1526,9 +1480,6 @@ func (s sweepStubGate) JudgeTagCompounds(_ context.Context, candidates []string)
 }
 
 func TestBuildCompoundWorklist_DecidedKeepSkipsJudgment(t *testing.T) {
-	if os.Getenv("TEST_DATABASE_URL") == "" {
-		t.Skip("TEST_DATABASE_URL not set")
-	}
 
 	ctx := context.Background()
 	client := database.NewTestClient(t)
@@ -1558,9 +1509,6 @@ func TestBuildCompoundWorklist_DecidedKeepSkipsJudgment(t *testing.T) {
 }
 
 func TestSweepPromotedTags_MassDecayDemotesAndSparesSeeded(t *testing.T) {
-	if os.Getenv("TEST_DATABASE_URL") == "" {
-		t.Skip("TEST_DATABASE_URL not set")
-	}
 
 	ctx := context.Background()
 	client := database.NewTestClient(t)
@@ -1625,9 +1573,6 @@ func TestSweepPromotedTags_MassDecayDemotesAndSparesSeeded(t *testing.T) {
 }
 
 func TestSweepPromotedTags_RunBoundIsSharedWithRejudge(t *testing.T) {
-	if os.Getenv("TEST_DATABASE_URL") == "" {
-		t.Skip("TEST_DATABASE_URL not set")
-	}
 
 	ctx := context.Background()
 	client := database.NewTestClient(t)
@@ -1686,9 +1631,6 @@ func TestSweepPromotedTags_RunBoundIsSharedWithRejudge(t *testing.T) {
 // a tag younger than the demotion grace keeps its standing, a tag past it decays, and a tag at or above
 // a non-default recurrence floor is never revoked — a baked-in floor of 10 would demote it here.
 func TestSweepPromotedTags_MassDecayGraceAndFloor(t *testing.T) {
-	if os.Getenv("TEST_DATABASE_URL") == "" {
-		t.Skip("TEST_DATABASE_URL not set")
-	}
 
 	ctx := context.Background()
 	client := database.NewTestClient(t)
@@ -1801,9 +1743,6 @@ func newQualityJudgeReconciler(t *testing.T, client *database.Client, judge *fak
 // re-judge that disagrees with an operator-promoted value keeps its standing and reports the reason, while
 // the same fresh verdict demotes an automatically promoted value.
 func TestSweepPromotedTags_OperatorStandingNotifiesWithoutDemoting(t *testing.T) {
-	if os.Getenv("TEST_DATABASE_URL") == "" {
-		t.Skip("TEST_DATABASE_URL not set")
-	}
 
 	ctx := context.Background()
 	client := database.NewTestClient(t)
@@ -1869,9 +1808,6 @@ func TestSweepPromotedTags_OperatorStandingNotifiesWithoutDemoting(t *testing.T)
 // TestSweepProvisionalTags_AcceptanceSurvivesFreshReject pins the durable waiver: a fresh rejection of an
 // accepted value keeps the acceptance, leaves the value for review, and reports the disagreement.
 func TestSweepProvisionalTags_AcceptanceSurvivesFreshReject(t *testing.T) {
-	if os.Getenv("TEST_DATABASE_URL") == "" {
-		t.Skip("TEST_DATABASE_URL not set")
-	}
 
 	ctx := context.Background()
 	client := database.NewTestClient(t)
@@ -1921,9 +1857,6 @@ func TestSweepProvisionalTags_AcceptanceSurvivesFreshReject(t *testing.T) {
 // TestRejudge_QualityScope_HeldTagStaysProvisional pins the hold gate: an admitting re-judge still leaves
 // an identity-held value for review instead of promoting it.
 func TestRejudge_QualityScope_HeldTagStaysProvisional(t *testing.T) {
-	if os.Getenv("TEST_DATABASE_URL") == "" {
-		t.Skip("TEST_DATABASE_URL not set")
-	}
 
 	ctx := context.Background()
 	client := database.NewTestClient(t)
@@ -1976,9 +1909,6 @@ func TestRejudge_QualityScope_HeldTagStaysProvisional(t *testing.T) {
 // TestSweepRetentionTags_SparesAcceptedRows pins the retention exemption: an accepted value past the
 // window is not even a worklist candidate, while an otherwise identical unaccepted value is removed.
 func TestSweepRetentionTags_SparesAcceptedRows(t *testing.T) {
-	if os.Getenv("TEST_DATABASE_URL") == "" {
-		t.Skip("TEST_DATABASE_URL not set")
-	}
 
 	ctx := context.Background()
 	client := database.NewTestClient(t)
@@ -2047,9 +1977,6 @@ func TestSweepRetentionTags_SparesAcceptedRows(t *testing.T) {
 // sweep withholds it in apply mode — while an otherwise identical unheld row is removed. Without the
 // any-version read the released hold would let the sweep hard-delete the row and its assignments.
 func TestSweepRetentionTags_SparesOldStampHeldRows(t *testing.T) {
-	if os.Getenv("TEST_DATABASE_URL") == "" {
-		t.Skip("TEST_DATABASE_URL not set")
-	}
 
 	ctx := context.Background()
 	client := database.NewTestClient(t)
@@ -2124,9 +2051,6 @@ func TestSweepRetentionTags_SparesOldStampHeldRows(t *testing.T) {
 // TestBuildCompoundWorklist_OperatorStandingNotifiesInsteadOfDemoting pins the composition arm of the
 // invariant: a decided drop of an operator-promoted compound is reported, never revoked.
 func TestBuildCompoundWorklist_OperatorStandingNotifiesInsteadOfDemoting(t *testing.T) {
-	if os.Getenv("TEST_DATABASE_URL") == "" {
-		t.Skip("TEST_DATABASE_URL not set")
-	}
 
 	ctx := context.Background()
 	client := database.NewTestClient(t)
@@ -2170,9 +2094,6 @@ func TestBuildCompoundWorklist_OperatorStandingNotifiesInsteadOfDemoting(t *test
 // carries composition_keep with no dimension key — while the same parts abstention defers a compound
 // with no journal row.
 func TestRejudgeStoredName_CompositionOwned(t *testing.T) {
-	if os.Getenv("TEST_DATABASE_URL") == "" {
-		t.Skip("TEST_DATABASE_URL not set")
-	}
 
 	ctx := context.Background()
 	client := database.NewTestClient(t)
@@ -2281,9 +2202,6 @@ func TestRejudgeStoredName_CompositionOwned(t *testing.T) {
 // policy: a fresh row that still rests on the promoted-parts proxy is returned but not journaled, while
 // a changed keep journals the one row the reviewer will see.
 func TestRejudgeComposition_ProxyKeepUnchanged(t *testing.T) {
-	if os.Getenv("TEST_DATABASE_URL") == "" {
-		t.Skip("TEST_DATABASE_URL not set")
-	}
 
 	ctx := context.Background()
 	client := database.NewTestClient(t)

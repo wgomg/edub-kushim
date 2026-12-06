@@ -49,6 +49,26 @@ func TestTagCommandsValidateRunID(t *testing.T) {
 	}
 }
 
+// TestBatchCommandsValidateExecTokenBeforeDatabase pins the same batch-mode contract for the non-tag
+// verbs: a malformed or missing token is rejected before any database access, so the test needs no
+// reachable database at the default DSN.
+func TestBatchCommandsValidateExecTokenBeforeDatabase(t *testing.T) {
+	c, _ := newTestContainer(t)
+	runner := NewCommandRunner(c, "cli")
+
+	for _, name := range []string{"backup", "mirror", "thumbnails", "enrich", "migrate"} {
+		err := runner.ExecuteCommand(name, []string{"--from-batch", "batch-1", "--exec-token", "not-a-uuid"})
+		if err == nil || !strings.Contains(err.Error(), "invalid exec token") {
+			t.Errorf("%s --exec-token with a non-uuid: got %v, want an invalid-token error", name, err)
+		}
+
+		err = runner.ExecuteCommand(name, []string{"--from-batch", "batch-1"})
+		if err == nil || !strings.Contains(err.Error(), "--from-batch requires --exec-token") {
+			t.Errorf("%s --from-batch without a token: got %v, want the token-required error", name, err)
+		}
+	}
+}
+
 // TestTagCommandsWithoutFlagsRunDirect pins the two-mode contract: with no flags the tag verbs run the pass
 // directly instead of demanding --run or enqueueing, and only report the database here — the container
 // points at a dead port, so the direct run is exercised down to the connection.

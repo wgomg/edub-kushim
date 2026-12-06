@@ -6,7 +6,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
-	"os"
 	"strings"
 	"testing"
 
@@ -19,9 +18,6 @@ import (
 // TestLogBatchBookendAggregatesWholeBatch pins the unpaginated whole-batch read: the settle-time summary
 // must count every completed enrich task of the batch, not one page of them.
 func TestLogBatchBookendAggregatesWholeBatch(t *testing.T) {
-	if os.Getenv("TEST_DATABASE_URL") == "" {
-		t.Skip("TEST_DATABASE_URL not set")
-	}
 	client := database.NewTestClient(t)
 	database.ResetTestDatabase(client.DB())
 	t.Cleanup(func() { client.DB().Close() })

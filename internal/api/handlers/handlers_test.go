@@ -822,9 +822,6 @@ func TestTaskEndpoints(t *testing.T) {
 }
 
 func TestGetTagReconcileReport(t *testing.T) {
-	if os.Getenv("TEST_DATABASE_URL") == "" {
-		t.Skip("TEST_DATABASE_URL not set")
-	}
 
 	env := newHandlerTestEnv(t)
 	h := NewTaskHandler(env.services, env.client, env.logger, func() *config.Config { return nil })

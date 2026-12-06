@@ -153,9 +153,6 @@ func writeFixtureArtifact(t *testing.T, manifest fixtureManifest, rows fixtureRo
 
 func setupTestStore(t *testing.T) (*database.Client, *Store) {
 	t.Helper()
-	if os.Getenv("TEST_DATABASE_URL") == "" {
-		t.Skip("TEST_DATABASE_URL not set")
-	}
 	client := database.NewTestClient(t)
 	return client, NewStore(client, t.TempDir(), []string{"kbtest", "cnet"})
 }

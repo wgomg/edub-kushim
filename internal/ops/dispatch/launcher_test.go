@@ -41,9 +41,6 @@ func TestMain(m *testing.M) {
 
 func setupLauncherTest(t *testing.T) (*database.Client, *config.Config) {
 	t.Helper()
-	if os.Getenv("TEST_DATABASE_URL") == "" {
-		t.Skip("TEST_DATABASE_URL not set")
-	}
 	client := database.NewTestClient(t)
 	database.ResetTestDatabase(client.DB())
 	cfg, cleanupCfg := testutil.NewTestConfig(t)

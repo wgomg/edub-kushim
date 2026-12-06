@@ -3,7 +3,6 @@ package dispatch
 import (
 	"context"
 	"encoding/json"
-	"os"
 	"testing"
 	"time"
 
@@ -49,9 +48,6 @@ func seedStalledMigration(t *testing.T, client *database.Client, batchID string,
 }
 
 func TestSuperviseStalledMigrations_RecoversStaleProgress(t *testing.T) {
-	if os.Getenv("TEST_DATABASE_URL") == "" {
-		t.Skip("TEST_DATABASE_URL not set")
-	}
 	client := database.NewTestClient(t)
 	database.ResetTestDatabase(client.DB())
 	ctx := context.Background()
@@ -87,9 +83,6 @@ func TestSuperviseStalledMigrations_RecoversStaleProgress(t *testing.T) {
 }
 
 func TestSuperviseStalledMigrations_LeavesFreshProgressUntouched(t *testing.T) {
-	if os.Getenv("TEST_DATABASE_URL") == "" {
-		t.Skip("TEST_DATABASE_URL not set")
-	}
 	client := database.NewTestClient(t)
 	database.ResetTestDatabase(client.DB())
 	ctx := context.Background()

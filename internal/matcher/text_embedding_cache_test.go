@@ -118,9 +118,6 @@ func TestTextEmbeddingCacheDisabledOnNil(t *testing.T) {
 }
 
 func TestTextEmbeddingCacheRoundTrip(t *testing.T) {
-	if os.Getenv("TEST_DATABASE_URL") == "" {
-		t.Skip("TEST_DATABASE_URL not set")
-	}
 	q, db := database.NewTestQueries(t)
 	defer db.Close()
 	ctx := context.Background()
@@ -154,9 +151,6 @@ func TestTextEmbeddingCacheRoundTrip(t *testing.T) {
 }
 
 func TestTextEmbeddingCacheClearStaleGeneration(t *testing.T) {
-	if os.Getenv("TEST_DATABASE_URL") == "" {
-		t.Skip("TEST_DATABASE_URL not set")
-	}
 	q, db := database.NewTestQueries(t)
 	defer db.Close()
 	ctx := context.Background()

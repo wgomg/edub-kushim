@@ -160,7 +160,7 @@ func runBatchMode(c *container.Container, batchID, execTokenParam string) error 
 // commands whose batches never carry consume tasks. The paused notice is printed here; an error means
 // the run was interrupted or could not start, and the process must exit non-zero.
 func RunClaimedBatch(c *container.Container, batchID, execTokenParam string, store *task.Store, registry *task.Registry, quarantine func(ctx context.Context, taskIDs []string) error) (task.BatchRunResult, error) {
-	token, err := parseExecToken(execTokenParam)
+	token, err := task.ParseExecToken(execTokenParam)
 	if err != nil {
 		return task.BatchRunResult{}, err
 	}
@@ -461,19 +461,6 @@ func directTask(taskType types.TaskType, payload json.RawMessage) task.Task {
 func pauseRequested(err error) bool {
 	tErr, ok := errors.AsType[*task.Error](err)
 	return ok && tErr.PauseBatch
-}
-
-// parseExecToken parses the execution token the dispatcher or batch run passes with --from-batch. The
-// token is required: the bare selector is no longer a self-claim path.
-func parseExecToken(value string) (uuid.UUID, error) {
-	if value == "" {
-		return uuid.Nil, fmt.Errorf("--from-batch requires --exec-token: run 'kushim batch run <id>' to execute a queued batch")
-	}
-	token, err := uuid.Parse(value)
-	if err != nil {
-		return uuid.Nil, fmt.Errorf("invalid exec token %q: %w", value, err)
-	}
-	return token, nil
 }
 
 func batchHasConsumeTasks(ctx context.Context, client *database.Client, batchID string) (bool, error) {

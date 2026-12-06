@@ -2,7 +2,6 @@ package queue
 
 import (
 	"context"
-	"os"
 	"testing"
 
 	"github.com/wgomg/edub-kushim/internal/backup"
@@ -18,9 +17,6 @@ import (
 // zombie-batch sweep: the transactional enqueue can never commit a batch
 // without tasks, so an empty task set leaves no batch row behind.
 func TestEnqueueWithNoTasksCreatesNoBatch(t *testing.T) {
-	if os.Getenv("TEST_DATABASE_URL") == "" {
-		t.Skip("TEST_DATABASE_URL not set")
-	}
 	client := database.NewTestClient(t)
 	database.ResetTestDatabase(client.DB())
 	ctx := context.Background()

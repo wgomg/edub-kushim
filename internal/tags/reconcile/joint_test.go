@@ -3,7 +3,6 @@ package reconcile
 import (
 	"context"
 	"database/sql"
-	"os"
 	"reflect"
 	"strconv"
 	"testing"
@@ -73,9 +72,6 @@ func TestDecideCompoundSplits_DeterministicWithoutAdjudicator(t *testing.T) {
 // composition whose parts are dimensional splits and a named unit whose parts are not dimensional keeps with
 // the decision reason as the report's skip reason.
 func TestDecideCompoundSplits_DisposesThroughDecision(t *testing.T) {
-	if os.Getenv("TEST_DATABASE_URL") == "" {
-		t.Skip("TEST_DATABASE_URL not set")
-	}
 	ctx := context.Background()
 	client := database.NewTestClient(t)
 	t.Cleanup(func() { client.DB().Close() })

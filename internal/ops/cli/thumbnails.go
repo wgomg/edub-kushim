@@ -80,6 +80,9 @@ func backfillThumbnailsHandler(c *container.Container, args []string) error {
 		if batchID == "" {
 			return fmt.Errorf("--exec-token requires --from-batch <id>")
 		}
+		if _, err := task.ParseExecToken(execTokenParam); err != nil {
+			return err
+		}
 		client, err := c.GetClient()
 		if err != nil {
 			return fmt.Errorf("database: %w", err)

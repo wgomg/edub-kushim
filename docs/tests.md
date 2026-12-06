@@ -7,12 +7,13 @@ tests, CGo-gated packages, and the web UI's Vitest and Playwright suites. The au
 membership is the target lists in the Makefile; this file covers the strategy and the patterns
 behind them.
 
-- **`make test`** — the fast CGO_ENABLED=0 tier, no database required: pure-logic packages across
-  the backend (LLM registry and analyzer, configuration, auth, logging, text normalization, task
-  vocabulary, tools runner, TextRank reduction, mirror helpers, API middleware, flag parser, the
-  API-docs renderer).
+- **`make test`** — the fast CGO_ENABLED=0 tier, no database required: backend packages that run
+  without one (LLM registry and analyzer, configuration, auth, logging, text normalization, task
+  vocabulary, tools runner, TextRank reduction, mirror helpers, API middleware, flag parser and
+  the API-docs renderer, among others).
 - **`make test-db`** / **`make test-backup`** — the PostgreSQL-backed suites: database queries,
-  search, task system, service layer, API handlers, consumption pipeline, tag measurement.
+  search, task system, service layer, API handlers, consumption pipeline, tag measurement and
+  configtask migrations.
 - **`make test-cgo`** / **`make test-cgo-db`** — packages that only compile with CGo plus those
   linking the CGo adapters; the `-db` variant adds PostgreSQL.
 - **`make test-web`** — Vitest unit and component tests under `web/` (no database).
@@ -51,8 +52,8 @@ make vuln-cgo      # CGo-enabled variant, full call graph (requires make build-d
 `.github/workflows/ci.yml` runs the Go tiers and the web tests on every push to `dev`/`master` and every PR to `master`:
 
 - `web` job: lints, runs `npm run test` (vitest), and builds the main SPA (`npm ci && npm run lint && npm run test && npm run build` in `web/`), then runs the E2E smokes (`npx playwright install --with-deps chromium && npm run test:e2e` — the E2E `webServer` builds the SPA itself and serves it with an SPA fallback). Then builds the wizard SPA, stages both with `make stage-web`, and uploads them as the `web-assets` artifact. Staging is required because `internal/static/build` and `internal/api/wizard/static` are gitignored but embedded via `//go:embed` — a fresh checkout has no assets to compile against.
-- `test` job (depends on `web`): downloads `web-assets`, stages it with `make stage-web-artifact`, then runs `make test` and `make test-db` against a postgres:17 service container (`TEST_DATABASE_URL` pointing at `localhost:5432`).
-- `test-cgo` job (depends on `web`): installs the C build prerequisites, builds the C libraries with `make build-deps TOKENIZERS_ARCH=amd64` (cached under `build/` keyed by `hashFiles('Makefile')`), then runs `make test-cgo` (no DB; DB-gated tests in `internal/ops/queue`, `internal/enrichment`, `internal/tags`, `internal/tags/admission` and `internal/tags/reconcile` skip) and `make test-cgo-db` (with DB; those tests actually run, plus `internal/ops/dispatch`'s DB-gated tests and the `internal/service` suite) against the same postgres:17 service container. This surfaces the CGo-only packages (`internal/ops/cli`) and the cgo-linked packages (`internal/ops/consume`, `internal/documents/textextractor`, consumption under CGo) on every push/PR.
+- `test` job (depends on `web`): downloads `web-assets`, stages it with `make stage-web-artifact`, then runs `make test` and `make test-db` against a postgres:17 service container (`TEST_DATABASE_URL` pointing at `localhost:5432`, `TEST_DATABASE_CONTAINER=postgres` for the container-exec migrate tests).
+- `test-cgo` job (depends on `web`): stages the web assets, installs the C build prerequisites and builds the C libraries with `make build-deps TOKENIZERS_ARCH=amd64` (cached under `build/` keyed by `hashFiles('Makefile')`), then runs `make test-cgo` with no database service attached. A separate `test-cgo-db` job (depends on `test-cgo`) runs the same C setup with a postgres:17 service and runs `make test-cgo-db` with `TEST_DATABASE_URL` and `TEST_DATABASE_CONTAINER=postgres`. This surfaces the CGo-only packages (`internal/ops/cli`) and the cgo-linked packages (`internal/ops/consume`, `internal/documents/textextractor`, consumption under CGo) on every push/PR.
 - `vulncheck` job (depends on `web`): stages the `web-assets` artifact, installs govulncheck (pinned `@v1.7.0`), and runs `make vuln`. Like `make test`, it runs with `CGO_ENABLED=0`, so the CGo-gated packages (`cmd/kushim`, `internal/ops/cli`, `internal/ops/queue`) are excluded from the CI scan; `make vuln-cgo` covers them locally.
 
 The `global` ruleset requires the `test` and `web` checks to pass before a PR to `master` can merge.
@@ -170,9 +171,9 @@ The Makefile explicitly sets `CGO_ENABLED=0` for test targets, overriding the
 `export CGO_ENABLED := 1` used for build targets. This ensures tests run in
 any environment regardless of C library availability.
 
-The `make test` target list in the Makefile is the authoritative set. The DB-backed tests inside
-`task`, `backup`, `tags` and `tools/textreducer` `t.Skip` when `TEST_DATABASE_URL` is unset, so each
-of these packages runs in this tier and again under `make test-db` / `make test-backup`.
+The `make test` target list in the Makefile is the authoritative set. Database test helpers skip
+when `TEST_DATABASE_URL` is unset, so packages listed here run their database tests under
+`make test-db` / `make test-cgo-db` instead of failing on a missing database.
 
 ### Database-dependent tests (`make test-db`)
 
@@ -191,12 +192,8 @@ instructions) instead of requiring `psql` on the host PATH.
 ### CGo-dependent tests (`make test-cgo`)
 
 These packages' tests require `CGO_ENABLED=1` to compile because their source files
-are tagged `//go:build cgo` (or, for `internal/llm/analyzer`,
-`internal/ops/cli`, `internal/ops/consume`, `internal/ops/queue`,
-`internal/ops/tagmaintenance`, `internal/tools`, `internal/enrichment`,
-`internal/api`, `internal/api/wizard`, `internal/ops/container`,
-`internal/tags`, `internal/tags/admission`, `internal/documents/textextractor`
-and `internal/tags/reconcile`, the packages import or link the cgo-gated adapters).
+are tagged `//go:build cgo` or because the packages import or link the cgo-gated
+adapters (see the tier table below).
 Most use only pure-Go code; only the MuPDF tests and the command handlers
 exercise actual CGo function calls.
 
@@ -217,7 +214,6 @@ make test-cgo-musl     # podman: kushim-musl-builder
 | `internal/cgo` | Yes — MuPDF page render |
 | `internal/documents/ocr` | No (pure Go, build-tag gated) |
 | `internal/documents/textextractor` | No (pure Go tests; package links the cgo adapters transitively) |
-| `internal/llm/analyzer` | No (pure Go tests; package links the cgo adapters transitively) |
 | `internal/matcher` | No (pure Go, build-tag gated) |
 | `internal/tools` | No (pure Go tests; package links the cgo adapters transitively) |
 | `internal/api` | No (pure Go tests; package links the cgo adapters transitively) |
@@ -230,7 +226,13 @@ make test-cgo-musl     # podman: kushim-musl-builder
 | `internal/enrichment` | No (pure Go tests + one DB-gated test; package links the cgo adapters transitively) |
 | `internal/tags` | No (pure Go tests + DB-gated tests; package links the cgo adapters transitively) |
 | `internal/tags/admission` | No (pure Go tests; package links the cgo adapters transitively) |
-| `internal/tags/reconcile` | No (pure Go tests + DB-gated tests; package links the cgo adapters transitively) |
+| `internal/tags/reconcile` | No (pure Go tests + database tests; package links the cgo adapters transitively) |
+| `internal/service` | No (pure Go tests + database tests; package links the cgo adapters transitively) |
+| `internal/api/handlers` | No (pure Go tests + database tests; package links the cgo adapters transitively) |
+| `internal/tags/curation` | No (pure Go tests + database tests; package links the cgo adapters transitively) |
+| `internal/documents/consumption` | No (pure Go tests + database tests; package links the cgo adapters transitively) |
+| `internal/ops/dispatch` | No (pure Go tests + database tests; package links the cgo adapters transitively) |
+| `internal/search` | No (pure Go tests + database tests; package links the cgo adapters transitively) |
 
 `internal/ops/cli` is not part of `make test`: the package only compiles with
 CGo (`hugot.go` imports the `//go:build cgo`-gated matcher engine), and
@@ -238,13 +240,10 @@ kushim — the only binary importing it — is always built with CGo.
 `internal/documents/textextractor` likewise runs only in this tier: it is not
 part of `make test`; its flag tests use a fake binary, while the adapter test
 that runs the real `pdftotext` binary skips when it is absent.
-`internal/tools` runs in both tiers: `make test` builds it without CGo, and
-`make test-cgo` re-runs it with the cgo adapters linked.
-`internal/llm/analyzer` likewise runs in both tiers: `make test` builds it
-without CGo, and `make test-cgo` re-runs it with the cgo adapters linked.
-`internal/api`, `internal/api/wizard` and `internal/ops/container` also run
-in both tiers for the same reason: their packages link the cgo adapters
-transitively, so the cgo-linked build is exercised on every push/PR.
+`internal/tools`, `internal/api`, `internal/api/wizard` and `internal/ops/container`
+run in both tiers: `make test` builds them without CGo and `make test-cgo`
+re-runs them with the cgo adapters linked, so the cgo-linked build is exercised
+on every push/PR.
 
 ### Full CGo+DB run (`make test-cgo-db`)
 
@@ -256,14 +255,6 @@ return 1 unconditionally, so the assertions are deterministic whether MuPDF
 is reachable or not. The tier's value is exercising the full CGo+DB
 pipeline (link paths, transactions, future code paths that touch
 `countPages`) — not asserting on `countPages` output.
-
-Also runs `internal/ops/configtask` (migrate-db/migrate-storage tests). The
-migrate-db tests exec `psql` inside the test DB container via
-`database.runtime=podman|docker` — `containerRuntime(t)` picks the first CLI
-on PATH that can see the running container (so podman on a runner whose
-container runs under docker falls through to docker) — so no host
-`postgresql-client` is needed; the container name comes from
-`TEST_DATABASE_CONTAINER` (default `edub-test-pg`, CI sets `postgres`):
 
 Also runs `internal/ops/queue` (DB-gated tests in a CGo package — the stale-reclaim
 recovery `TestReclaimStaleBatches` and `TestReclaimStaleTasksQuarantinesInboxFiles`).
@@ -277,19 +268,13 @@ against — and never creates — a database the launcher never bootstrapped, wh
 the owner container creates it and applies the schema). The package is listed in
 this tier so the DB-gated test exercises PostgreSQL under the cgo-linked build.
 
-Also runs `internal/ops/consume` (the executor-token, file-count and
-direct-run summary tests — pure Go; the per-batch pool removal left no
-DB-gated test in the package, so nothing here skips).
-
 Also runs `internal/ops/dispatch` (the batch dispatcher's launcher and
 dispatcher tests). Its launcher tests are DB-gated and `t.Skip` when
 `TEST_DATABASE_URL` is unset, so the package is listed in this tier to
 exercise PostgreSQL under the cgo-linked build.
 
 Also runs `internal/service` (the batch read model, the CRUD services and the
-lifecycle ops the API and CLI build on). Its tests are ungated database tests
-requiring `TEST_DATABASE_URL`, so the package is listed only in the DB tier,
-like `internal/api/handlers`.
+lifecycle ops the API and CLI build on) under the cgo-linked build.
 
 Also runs `internal/tags/reconcile` (DB-gated reconciler tests — the opening-gate
 contract `TestRunZeroWorkOnQuietStore`, `TestRunFullAfterStoreMutation`,
@@ -324,8 +309,7 @@ listed in both CGo tiers.
 
 Also runs `internal/tags/curation` (tag CRUD, merge, aliases, composition-evidence
 writes, the operator fold, split, composition-decision and retire paths, and the re-judge
-enqueue). Its tests are ungated database tests, so it is
-listed only in the DB tier, like `internal/api/handlers`.
+enqueue) under the cgo-linked build.
 
 ```bash
 make test-cgo-db   # requires make build-deps first + TEST_DATABASE_URL
@@ -475,16 +459,11 @@ The `internal/database` package also exports:
 
 | Function | Purpose |
 |----------|---------|
-| `NewTestDB(t)` | PostgreSQL via `TEST_DATABASE_URL` — per-package isolated database (`edub_test_<pkg>`), schema initialized, `t.Cleanup` closes connection + drops database on last reference |
+| `NewTestDB(t)` | Skips the test when `TEST_DATABASE_URL` is unset; otherwise a per-package isolated database (`edub_test_<pkg>`), schema initialized, `t.Cleanup` closes connection + drops database on last reference |
 | `NewTestQueries(t)` | Helper returning both `*Queries` and `*sql.DB` |
 | `CreateTestDocument(t, queries, title)` | Inserts a document, returns auto-ID and UUID |
 | `SeedTagByName(t, queries, name)` | Returns a seeded tag (by name or first) |
 | `insertDoc(t, queries, title, md5, sha512)` | Helper for inserting docs with raw checksums (unexported, same-package use) |
-
-### Not wired into any tier
-
-The `internal/documents/converter` and `internal/documents/pdfoptimizer` adapter tests are not
-invoked by any Makefile target.
 
 ---
 

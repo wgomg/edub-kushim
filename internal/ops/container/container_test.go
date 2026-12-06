@@ -3,7 +3,6 @@ package container
 import (
 	"database/sql"
 	"net/url"
-	"os"
 	"strconv"
 	"strings"
 	"testing"
@@ -17,9 +16,6 @@ import (
 // database: a forked batch executor only opens a pool — the launcher owns the schema — while the
 // owner creates the database and applies migrations, seeders and backfills before returning the handle.
 func TestSchemaRoleSplitsTheBootstrap(t *testing.T) {
-	if os.Getenv("TEST_DATABASE_URL") == "" {
-		t.Skip("TEST_DATABASE_URL not set")
-	}
 
 	cfg := testRoleConfig(t)
 	dsn := config.BuildPostgresDSN(cfg.Db)

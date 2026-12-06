@@ -2,7 +2,6 @@ package textreducer
 
 import (
 	"context"
-	"os"
 	"testing"
 
 	"github.com/wgomg/edub-kushim/internal/config"
@@ -43,9 +42,6 @@ func TestReductionCacheDisabledOnNil(t *testing.T) {
 }
 
 func TestReductionCacheRoundTrip(t *testing.T) {
-	if os.Getenv("TEST_DATABASE_URL") == "" {
-		t.Skip("TEST_DATABASE_URL not set")
-	}
 	client := database.NewTestClient(t)
 	resetReductionCacheTable(t, client)
 	ctx := context.Background()
@@ -80,9 +76,6 @@ func TestReductionCacheRoundTrip(t *testing.T) {
 }
 
 func TestReductionCacheGenerationRotation(t *testing.T) {
-	if os.Getenv("TEST_DATABASE_URL") == "" {
-		t.Skip("TEST_DATABASE_URL not set")
-	}
 	client := database.NewTestClient(t)
 	ctx := context.Background()
 	const input = "text stored before the configuration check"

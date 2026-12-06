@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
-	"os"
 	"reflect"
 	"testing"
 
@@ -27,9 +26,6 @@ func newTestVerdictStore(t *testing.T, adj *mockAdjudicator) (*VerdictStore, *da
 // guard reads; a nil set means no value counts as promoted.
 func newTestVerdictStoreWithPromoted(t *testing.T, adj *mockAdjudicator, promoted map[string]struct{}) (*VerdictStore, *database.Queries, int64) {
 	t.Helper()
-	if os.Getenv("TEST_DATABASE_URL") == "" {
-		t.Skip("TEST_DATABASE_URL not set")
-	}
 	q, db := database.NewTestQueries(t)
 	t.Cleanup(func() { db.Close() })
 
@@ -353,9 +349,6 @@ func TestVerdictStore_PartFalseGuard(t *testing.T) {
 // its transaction, after clearing the cache tables so a seeded abstention is the only row in play.
 func newTestVerdictStoreClient(t *testing.T, adj *mockAdjudicator) (*VerdictStore, *database.Client, int64) {
 	t.Helper()
-	if os.Getenv("TEST_DATABASE_URL") == "" {
-		t.Skip("TEST_DATABASE_URL not set")
-	}
 	client := database.NewTestClient(t)
 	logger := log.NewDiscardLogger()
 	runner := &tools.Runner{}

@@ -43,9 +43,6 @@ func hasLeaseRow(ctx context.Context, t *testing.T, client *database.Client, bat
 // is released first, live work is reset and requeued for rediscovery, and work
 // already past the retry bound is quarantined and settled instead.
 func TestReclaimStaleBatches(t *testing.T) {
-	if os.Getenv("TEST_DATABASE_URL") == "" {
-		t.Skip("TEST_DATABASE_URL not set")
-	}
 	client := database.NewTestClient(t)
 	database.ResetTestDatabase(client.DB())
 	ctx := context.Background()
@@ -154,9 +151,6 @@ func TestReclaimStaleBatches(t *testing.T) {
 // hand-off: the consume identities the sweep quarantines have their inbox
 // files moved immediately instead of waiting for the batch's next run.
 func TestReclaimStaleTasksQuarantinesInboxFiles(t *testing.T) {
-	if os.Getenv("TEST_DATABASE_URL") == "" {
-		t.Skip("TEST_DATABASE_URL not set")
-	}
 	client := database.NewTestClient(t)
 	database.ResetTestDatabase(client.DB())
 	ctx := context.Background()

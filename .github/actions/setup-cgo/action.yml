@@ -1,0 +1,33 @@
+name: Setup CGo test environment
+description: >-
+  Installs the C toolchain, restores the C-dependency cache, stages the web assets and builds the C
+  dependencies shared by the CGo test jobs. The caller must check out the repository first.
+
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-go@v7
+      with:
+        go-version-file: go.mod
+    - uses: actions/cache@v6
+      with:
+        path: build
+        key: kushim-test-deps-amd64-${{ hashFiles('Makefile') }}
+    - uses: actions/download-artifact@v8
+      with:
+        name: web-assets
+        path: web-assets
+    - name: Stage web assets
+      run: make stage-web-artifact
+      shell: bash
+    - name: Install C dependencies
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y --no-install-recommends \
+          gcc g++ make autoconf automake libtool pkg-config \
+          zlib1g-dev libfreetype-dev libharfbuzz-dev libjpeg-dev libopenjp2-7-dev \
+          unzip git curl ca-certificates
+      shell: bash
+    - name: Build C dependencies
+      run: make build-deps TOKENIZERS_ARCH=amd64
+      shell: bash

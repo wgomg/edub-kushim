@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
-	"os"
 	"reflect"
 	"testing"
 	"time"
@@ -779,9 +778,6 @@ func TestPlan_DropTagNames(t *testing.T) {
 }
 
 func TestIdentityHeldNames(t *testing.T) {
-	if os.Getenv("TEST_DATABASE_URL") == "" {
-		t.Skip("TEST_DATABASE_URL not set")
-	}
 	client := database.NewTestClient(t)
 	database.ResetTestDatabase(client.DB())
 	ctx := context.Background()
@@ -855,9 +851,6 @@ func TestIdentityHeldNames(t *testing.T) {
 // and an operator separation keeps the pair cleared across stamps — while the current-stamp read stays
 // blind to the older refusal. Explicit created_at values decide "latest" instead of insert timing.
 func TestIdentityHeldNamesAnyVersion(t *testing.T) {
-	if os.Getenv("TEST_DATABASE_URL") == "" {
-		t.Skip("TEST_DATABASE_URL not set")
-	}
 	client := database.NewTestClient(t)
 	database.ResetTestDatabase(client.DB())
 	ctx := context.Background()
@@ -944,9 +937,6 @@ func TestIdentityHeldNamesAnyVersion(t *testing.T) {
 }
 
 func TestCompositionHeldNames(t *testing.T) {
-	if os.Getenv("TEST_DATABASE_URL") == "" {
-		t.Skip("TEST_DATABASE_URL not set")
-	}
 	client := database.NewTestClient(t)
 	database.ResetTestDatabase(client.DB())
 	ctx := context.Background()
@@ -1032,9 +1022,6 @@ func TestCompositionHeldNames(t *testing.T) {
 // journal writes (StoredName), version-filtered, and reports decided exactly when the latest row is not a
 // degraded keep — a compound with no row stays a candidate for judgment, and only current-version rows count.
 func TestCompositionStatesForNames(t *testing.T) {
-	if os.Getenv("TEST_DATABASE_URL") == "" {
-		t.Skip("TEST_DATABASE_URL not set")
-	}
 	client := database.NewTestClient(t)
 	database.ResetTestDatabase(client.DB())
 	ctx := context.Background()
@@ -1176,9 +1163,6 @@ func TestCanonicalLoser(t *testing.T) {
 // hold reasons and the states, and each view matches what its single-view wrapper returns for the same
 // input — a degraded keep appears as a hold and as a state judgment is still owed.
 func TestCompositionReview(t *testing.T) {
-	if os.Getenv("TEST_DATABASE_URL") == "" {
-		t.Skip("TEST_DATABASE_URL not set")
-	}
 	client := database.NewTestClient(t)
 	database.ResetTestDatabase(client.DB())
 	ctx := context.Background()

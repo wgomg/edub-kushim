@@ -14,7 +14,6 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/google/uuid"
 	"github.com/wgomg/edub-kushim/internal/config"
 	"github.com/wgomg/edub-kushim/internal/database"
 	"github.com/wgomg/edub-kushim/internal/log"
@@ -51,9 +50,9 @@ const (
 )
 
 // Run is the kushim tagmaintenance verb. With --from-batch it executes one claimed maintenance batch under
-// the execution token the dispatcher or batch run passed; otherwise it runs the routine immediately,
-// creating no batch or task rows. Use "kushim batch create tagmaintenance" to enqueue a run for the queue
-// daemon.
+// the execution token the dispatcher or batch run passed; a malformed or missing token is rejected before
+// any database access. Otherwise it runs the routine immediately, creating no batch or task rows. Use
+// "kushim batch create tagmaintenance" to enqueue a run for the queue daemon.
 func Run(c *container.Container, args []string) error {
 	fp := flags.NewFlagParser(args)
 	if fp.Help(helpText) {
@@ -79,6 +78,9 @@ func Run(c *container.Container, args []string) error {
 		}
 		if noWait {
 			return fmt.Errorf("--no-wait applies to the direct run only")
+		}
+		if _, err := task.ParseExecToken(execTokenParam); err != nil {
+			return err
 		}
 		return runBatchMode(c, batchID, execTokenParam)
 	}
@@ -189,7 +191,7 @@ func runBatchMode(c *container.Container, batchID, execTokenParam string) error 
 // discarded instead of activated. An error means the run was interrupted or could not start, and the
 // process must exit non-zero.
 func RunClaimedBatch(c *container.Container, batchID, execTokenParam string, store *task.Store, registry *task.Registry) (task.BatchRunResult, error) {
-	token, err := parseExecToken(execTokenParam)
+	token, err := task.ParseExecToken(execTokenParam)
 	if err != nil {
 		return task.BatchRunResult{}, err
 	}
@@ -261,19 +263,6 @@ func watchSignals(ctx context.Context, cancel context.CancelFunc) {
 		}
 		signal.Stop(sigCh)
 	}()
-}
-
-// parseExecToken parses the execution token the dispatcher or batch run passes with --from-batch. The
-// token is required: the bare selector is no longer a self-claim path.
-func parseExecToken(value string) (uuid.UUID, error) {
-	if value == "" {
-		return uuid.Nil, fmt.Errorf("--from-batch requires --exec-token: run 'kushim batch run <id>' to execute a queued batch")
-	}
-	token, err := uuid.Parse(value)
-	if err != nil {
-		return uuid.Nil, fmt.Errorf("invalid exec token %q: %w", value, err)
-	}
-	return token, nil
 }
 
 // newReaskHandler constructs the split re-ask handler over the command's judge runner.

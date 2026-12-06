@@ -3,7 +3,6 @@ package reconcile
 import (
 	"context"
 	"database/sql"
-	"os"
 	"testing"
 	"time"
 
@@ -78,9 +77,6 @@ func reconcileFlagValue(t *testing.T, client *database.Client) string {
 // TestRunZeroWorkOnQuietStore pins the gate's happy path: with a completed run behind it, a clear flag,
 // and every work probe empty, the pass reports zero work and leaves the flag clear.
 func TestRunZeroWorkOnQuietStore(t *testing.T) {
-	if os.Getenv("TEST_DATABASE_URL") == "" {
-		t.Skip("TEST_DATABASE_URL not set")
-	}
 
 	client := database.NewTestClient(t)
 	quietGateStore(t, client)
@@ -101,9 +97,6 @@ func TestRunZeroWorkOnQuietStore(t *testing.T) {
 // TestRunFullAfterStoreMutation pins the signal leg: a mutation re-arms the flag through the trigger,
 // the next run takes the full path instead of skipping, and the completed run clears the flag again.
 func TestRunFullAfterStoreMutation(t *testing.T) {
-	if os.Getenv("TEST_DATABASE_URL") == "" {
-		t.Skip("TEST_DATABASE_URL not set")
-	}
 
 	client := database.NewTestClient(t)
 	quietGateStore(t, client)
@@ -125,9 +118,6 @@ func TestRunFullAfterStoreMutation(t *testing.T) {
 // TestRunWorksWhenProvisionalGraceElapsed pins the probe leg: time creates work a clear signal cannot
 // cover, so a provisional tag past its grace window must reach the arm and be queued for re-judging.
 func TestRunWorksWhenProvisionalGraceElapsed(t *testing.T) {
-	if os.Getenv("TEST_DATABASE_URL") == "" {
-		t.Skip("TEST_DATABASE_URL not set")
-	}
 
 	client := database.NewTestClient(t)
 	quietGateStore(t, client)
@@ -164,9 +154,6 @@ func TestRunWorksWhenProvisionalGraceElapsed(t *testing.T) {
 // TestRunBootstrapsWithoutCompletedRun pins the completed-run leg: the gate must never fire before a
 // first completed run exists, or a store owed its bootstrap report-only pass would never get it.
 func TestRunBootstrapsWithoutCompletedRun(t *testing.T) {
-	if os.Getenv("TEST_DATABASE_URL") == "" {
-		t.Skip("TEST_DATABASE_URL not set")
-	}
 
 	client := database.NewTestClient(t)
 	quietGateStore(t, client)
@@ -188,9 +175,6 @@ func TestRunBootstrapsWithoutCompletedRun(t *testing.T) {
 // cannot read the failed run as an unchanged store. The failure is injected by renaming the bootstrap
 // table the run reads right after its open; the rename is restored on cleanup.
 func TestRunRearmsSignalWhenRunFails(t *testing.T) {
-	if os.Getenv("TEST_DATABASE_URL") == "" {
-		t.Skip("TEST_DATABASE_URL not set")
-	}
 
 	client := database.NewTestClient(t)
 	quietGateStore(t, client)
@@ -225,9 +209,6 @@ func TestRunRearmsSignalWhenRunFails(t *testing.T) {
 // rule: a NULL cutoff counts every promoted tag below the floor, an age cutoff excludes tags younger
 // than the grace, and a mass at or above the floor never counts.
 func TestPromotedTagMassDecayProbe_AgeAndFloor(t *testing.T) {
-	if os.Getenv("TEST_DATABASE_URL") == "" {
-		t.Skip("TEST_DATABASE_URL not set")
-	}
 
 	client := database.NewTestClient(t)
 	quietGateStore(t, client)
@@ -290,9 +271,6 @@ func TestPromotedTagMassDecayProbe_AgeAndFloor(t *testing.T) {
 // demoted non-operator row is due work at any age, a young never-demoted provisional row is not, and
 // operator demotions and rows the operator kept demoted are invisible to the automatic promotion gate.
 func TestProvisionalTagProbe_DemotedRowsMirrorTheWorklist(t *testing.T) {
-	if os.Getenv("TEST_DATABASE_URL") == "" {
-		t.Skip("TEST_DATABASE_URL not set")
-	}
 
 	client := database.NewTestClient(t)
 	quietGateStore(t, client)

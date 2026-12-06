@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"os"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -128,9 +127,6 @@ func TestScheduleEnabledGates(t *testing.T) {
 // a failed one — defers the next occurrence instead of retrying every tick, and an aged terminal batch
 // makes the schedule due again.
 func TestSchedulerDueDerivesFromTerminalBatches(t *testing.T) {
-	if os.Getenv("TEST_DATABASE_URL") == "" {
-		t.Skip("TEST_DATABASE_URL not set")
-	}
 	client := database.NewTestClient(t)
 	database.ResetTestDatabase(client.DB())
 	ctx := context.Background()
@@ -268,9 +264,6 @@ func TestIntervalDue(t *testing.T) {
 // skips the occurrence without surfacing an error and creates no batch, instead of making the daemon log a
 // hard error on every evaluation.
 func TestFireSkipsUnmetPrecondition(t *testing.T) {
-	if os.Getenv("TEST_DATABASE_URL") == "" {
-		t.Skip("TEST_DATABASE_URL not set")
-	}
 	client := database.NewTestClient(t)
 	database.ResetTestDatabase(client.DB())
 	ctx := context.Background()
@@ -332,9 +325,6 @@ func TestFirePropagatesProducerError(t *testing.T) {
 // protection is the active-batch check, which cannot see a batch whose enqueue is still running, so the
 // in-flight flag alone must refuse the next occurrence while one is running.
 func TestThumbnailOccurrenceRefusesWhileInFlight(t *testing.T) {
-	if os.Getenv("TEST_DATABASE_URL") == "" {
-		t.Skip("TEST_DATABASE_URL not set")
-	}
 	client := database.NewTestClient(t)
 	database.ResetTestDatabase(client.DB())
 	ctx := context.Background()

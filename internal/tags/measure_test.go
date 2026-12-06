@@ -3,7 +3,6 @@ package tags
 import (
 	"context"
 	"encoding/json"
-	"os"
 	"testing"
 	"time"
 
@@ -64,9 +63,6 @@ func findRecord(records []storedRecord, operator, firstOperand string) *storedRe
 }
 
 func TestRunnerRunWritesRecords(t *testing.T) {
-	if os.Getenv("TEST_DATABASE_URL") == "" {
-		t.Skip("TEST_DATABASE_URL not set")
-	}
 
 	client := database.NewTestClient(t)
 	database.ResetTestDatabase(client.DB())
@@ -185,9 +181,6 @@ func TestRunnerRunWritesRecords(t *testing.T) {
 }
 
 func TestRunnerRunFailsOnCanceledContext(t *testing.T) {
-	if os.Getenv("TEST_DATABASE_URL") == "" {
-		t.Skip("TEST_DATABASE_URL not set")
-	}
 
 	client := database.NewTestClient(t)
 	ctx, cancel := context.WithCancel(context.Background())
@@ -210,9 +203,6 @@ func sumCounts(counts map[string]int) int {
 // marker rather than an error, and only the newest run's records are derived — an older run whose twins
 // already clear the gray floor must not leak into the worklists.
 func TestLatestWorklists(t *testing.T) {
-	if os.Getenv("TEST_DATABASE_URL") == "" {
-		t.Skip("TEST_DATABASE_URL not set")
-	}
 
 	client := database.NewTestClient(t)
 	database.ResetTestDatabase(client.DB())
@@ -271,9 +261,6 @@ func TestLatestWorklists(t *testing.T) {
 // TestRunnerRunPrunesOutsideKeepRuns pins the sweep's retention: after the sweep commits, runs beyond
 // keep_runs are deleted while the newest coverage run survives the window unconditionally.
 func TestRunnerRunPrunesOutsideKeepRuns(t *testing.T) {
-	if os.Getenv("TEST_DATABASE_URL") == "" {
-		t.Skip("TEST_DATABASE_URL not set")
-	}
 
 	client := database.NewTestClient(t)
 	database.ResetTestDatabase(client.DB())
