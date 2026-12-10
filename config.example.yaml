@@ -82,7 +82,7 @@ consumer:
     languages: [eng] # required — run 'kushim setup --languages eng,spa,...'
     # data_dir: '~/.config/edub-kushim/ocr/tessdata'
     timeout: 120 # 0 = disabled (no artificial deadline)
-    # ocr_workers: 0  # parallel OCR goroutines per document; 0 = auto (cgroup-aware CPU count / (max_concurrent_batches × consumer.workers))
+    # ocr_workers: 0  # parallel OCR goroutines per document; 0 = auto (cgroup-aware CPU count / (max_concurrent_batches × (consumer.workers + enricher.workers)))
 
   thumbnail:
     enabled: true
@@ -154,6 +154,7 @@ enricher:
     hugot:
       model: BAAI/bge-m3
       backend: ort
+      # intra_op_threads: 0  # ORT intra-op threads per matcher inference; 0 = auto (cgroup-aware CPU count / (max_concurrent_batches × (consumer.workers + enricher.workers)))
 
   # tag_adjudicator:             # optional LLM verdicts for ambiguous tag pairs
   #   enabled: false             # disabled by default — enable after configuring LLM

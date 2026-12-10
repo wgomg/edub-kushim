@@ -2760,6 +2760,7 @@ HugotResponse is the embedding-model section's API view.
 | Field | Type | Required |
 |---|---|---|
 | `backend` | string | yes |
+| `intra_op_threads` | integer | yes |
 | `model` | string | yes |
 
 ### KnowledgeBaseConfigResponse

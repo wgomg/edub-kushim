@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -447,12 +448,13 @@ const maxRequestDelaySeconds = 60
 // worst-case duration without bound.
 const maxLlmRetries = 10
 
-// HugotConfig is the embedding model section: model and backend as
-// configured; the resolved paths and runtime toggles are filled at load
-// time.
+// HugotConfig is the embedding model section: model, backend and ORT intra-op threads as configured,
+// plus the resolved paths and runtime toggles filled at load time. A zero or negative intra-op count
+// means the daemon derives it at startup.
 type HugotConfig struct {
 	Model          string `mapstructure:"model" yaml:"model" json:"model"`
 	Backend        string `mapstructure:"backend" yaml:"backend" json:"backend"`
+	IntraOpThreads int    `mapstructure:"intra_op_threads" yaml:"intra_op_threads" json:"intra_op_threads"`
 	ModelPath      string `yaml:"-" json:"model_path"`
 	BackendLibPath string `yaml:"-" json:"backend_lib_path"`
 	CpuMemArena    bool   `yaml:"-"`
@@ -748,10 +750,11 @@ func DefaultConfig(configDir string) *Config {
 				// can OOM small hosts. See docs/developer-guide/semantic-matching.md.
 				ChunkSize: 4096,
 				Hugot: HugotConfig{
-					Model:       "BAAI/bge-m3",
-					Backend:     "ort",
-					CpuMemArena: false,
-					MemPattern:  false,
+					Model:          "BAAI/bge-m3",
+					Backend:        "ort",
+					IntraOpThreads: 0,
+					CpuMemArena:    false,
+					MemPattern:     false,
 				},
 			},
 			TagAdjudicator: TagAdjudicatorConfig{
@@ -798,6 +801,16 @@ func DefaultConfig(configDir string) *Config {
 			},
 		},
 	}
+}
+
+// LaneCPUShare returns the CPUs each concurrent unit of the consume and enrich lanes may use: one OCR page
+// worker per document and one matcher inference both draw this share, so the two lanes together total
+// roughly GOMAXPROCS. Every divisor and the result are floored at one: the configured counts are not
+// validated at load, and a small host must still make progress.
+func LaneCPUShare(cfg *Config) int {
+	denominator := max(cfg.Srv.MaxConcurrentBatches, 1) *
+		(max(cfg.Consumer.Workers, 1) + max(cfg.Enricher.Workers, 1))
+	return max(runtime.GOMAXPROCS(0)/denominator, 1)
 }
 
 // Load reads the YAML configuration from configDir, starting from the

@@ -133,7 +133,7 @@ The ingestion pipeline: which files are accepted and which tools process them.
 - `ocr` — engine `gosseract` (built-in, default) | `ocrmypdf` (external); `languages`
   (**required** — ISO 639-3, set by `kushim setup --languages`); optional `data_dir`
   (tessdata location); `timeout`; `ocr_workers` (parallel page workers per document —
-  `0`/unset = auto: `cgroup-aware CPU count / (max_concurrent_batches × consumer.workers)`,
+  `0`/unset = auto: `cgroup-aware CPU count / (max_concurrent_batches × (consumer.workers + enricher.workers))`,
   clamped to twice the CPU count and to the document's tile count).
 - `thumbnail` — `enabled` (default `true`), engine (`mupdf`, the implemented one), `dpi`
   (`72`), `max_width` (`400` px; height follows a fixed 3:4 crop), `quality` (`80`,
@@ -172,7 +172,8 @@ The classification pipeline. `workers` (default `1`) runs enrich tasks concurren
   model's full context, `8180` tokens for BGE-M3, and can OOM small hosts),
   `min_suggestion_similarity` (injection bar, `0.52` per-model default), `top_n` (`15`
   suggestions reaching the analyzer, minimum `3`), and `hugot` (`model`
-  `BAAI/bge-m3`, `backend` `ort` | `GO`). Full tuning: the
+  `BAAI/bge-m3`, `backend` `ort` | `GO`, `intra_op_threads` (`0` = auto from the
+  shared OCR and matcher CPU budget — see the semantic matching guide)). Full tuning: the
   [semantic matching guide](../developer-guide/semantic-matching.md).
 - `tag_adjudicator` — optional LLM verdicts for tag identity and same-intent pairs
   (`enabled` default `false`; `timeout` default `20` seconds per attempt, `0` disables it;

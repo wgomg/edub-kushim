@@ -44,7 +44,8 @@ element-wise sum with a length guard.
 
 - **`"ort"`** — ONNX Runtime via `hugot.NewORTSession`, with `WithCPUMemArena` and
   `WithMemPattern` mirroring `Hugot.CpuMemArena`/`MemPattern` (both default false — see
-  §8). The ORT backend needs `libonnxruntime.so`, downloaded on first use: the pinned
+  §8) and `WithIntraOpNumThreads` from `Hugot.IntraOpThreads` (resolved at daemon startup —
+  see §9). The ORT backend needs `libonnxruntime.so`, downloaded on first use: the pinned
   archive from GitHub, **verified against a hardcoded SHA-256**, extracted into
   `<config-dir>/tagmatcher/hugot/libs/`. The digest and URL are pinned together —
   updating one without the other breaks the download — and the first run needs `curl` and
@@ -214,6 +215,7 @@ enricher:
     hugot:
       model: BAAI/bge-m3
       backend: ort          # ort (ONNX Runtime) | go
+      intra_op_threads: 0   # ORT threads per inference; 0 = auto from the shared CPU budget
 ```
 
 | Key | Default | Meaning |
@@ -225,6 +227,7 @@ enricher:
 | `top_n` | `15` | Suggestions above the injection bar that reach the analyzer's prompt. Validation requires `≥ 3`. |
 | `hugot.model` | `BAAI/bge-m3` | Model identifier; the path is derived under `<config_dir>/tagmatcher/hugot/models/`. |
 | `hugot.backend` | `ort` | Inference backend: `ort` or `go` (§2). |
+| `hugot.intra_op_threads` | `0` (auto) | ORT intra-op threads per inference; `0`/negative derives `max(1, GOMAXPROCS / (max_concurrent_batches × (consumer.workers + enricher.workers)))` at daemon startup, sharing that CPU budget with OCR page workers. Explicit values are honored. The count is fixed for the daemon's lifetime — restart `kushim hugot` to apply a change. Inert for the `go` backend. |
 
 Several knobs are intentionally **not** YAML-settable because they are auto-derived or
 internal: the doc→tag threshold `min_similarity` (bge-m3 → 0.40), the identity-candidate
@@ -279,8 +282,9 @@ Numbers assume a single matcher process. If you raise `enricher.workers` or
 `consumer.workers`, concurrent RPC requests arrive at the matcher at once and per-request
 peaks can overlap — account for that in your headroom. The matcher is a single process
 and inference is CPU-bound (BGE-M3 is a 570M-parameter encoder; a 4096-token encode is
-hundreds of milliseconds to a couple of seconds depending on core count); both backends
-use all available cores by default. `reduce_target_words: 4000` keeps typical match
+hundreds of milliseconds to a couple of seconds depending on core count); the ORT backend's
+intra-op thread count is bounded at startup by `hugot.intra_op_threads` (§9), while the Go
+backend has no such bound. `reduce_target_words: 4000` keeps typical match
 payloads around 4000 words (~100 KB, bounded by the 4 MiB RPC cap), so in normal
 operation most documents embed in a single 4096-token call and only long documents take
 the chunked path.
@@ -291,7 +295,7 @@ the chunked path.
 | I want the best matching quality and have 32 GB+. | `chunk_size: 0` — full 8180-token context, no chunking. |
 | Why is the matcher using 2.2 GB when idle? | That is the model resident in RAM — loaded once, hot for the process's lifetime. |
 | I switched `hugot.backend`, the model, or `chunk_size` — what happens to cached embeddings? | The matcher detects the stack change on its first start after it and clears its text-embedding cache; texts re-embed on demand. |
-| Does the web UI expose these settings? | The Settings → Enricher → Tag matcher section edits `timeout`, `reduce_target_words`, `chunk_size`, model, and backend. |
+| Does the web UI expose these settings? | The Settings → Enricher → Tag matcher section edits `timeout`, `reduce_target_words`, `chunk_size`, `intra_op_threads`, model, and backend. |
 
 ## 10. The text-embedding cache
 

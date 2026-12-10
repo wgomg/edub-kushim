@@ -157,6 +157,9 @@ func TestConfigResponseFrom_TagMatcherAndAuditSurfaced(t *testing.T) {
 	if resp.Enricher.TagMatcher.TopN != 15 {
 		t.Errorf("default TopN = %d, want 15", resp.Enricher.TagMatcher.TopN)
 	}
+	if resp.Enricher.TagMatcher.Hugot.IntraOpThreads != 0 {
+		t.Errorf("default Hugot.IntraOpThreads = %d, want 0", resp.Enricher.TagMatcher.Hugot.IntraOpThreads)
+	}
 	if resp.Enricher.TagAudit.Enabled {
 		t.Error("default TagAudit.Enabled should be false")
 	}
@@ -171,6 +174,7 @@ func TestConfigResponseFrom_TagMatcherAndAuditSurfaced(t *testing.T) {
 	}
 
 	cfg.Enricher.TagMatcher.TopN = 42
+	cfg.Enricher.TagMatcher.Hugot.IntraOpThreads = 5
 	cfg.Enricher.TagAudit.Enabled = true
 	cfg.Enricher.TagAudit.Interval = 3
 	cfg.Enricher.TagAudit.Time = "05:15"
@@ -179,6 +183,9 @@ func TestConfigResponseFrom_TagMatcherAndAuditSurfaced(t *testing.T) {
 
 	if resp.Enricher.TagMatcher.TopN != 42 {
 		t.Errorf("TopN = %d, want 42 after setting", resp.Enricher.TagMatcher.TopN)
+	}
+	if resp.Enricher.TagMatcher.Hugot.IntraOpThreads != 5 {
+		t.Errorf("Hugot.IntraOpThreads = %d, want 5 after setting", resp.Enricher.TagMatcher.Hugot.IntraOpThreads)
 	}
 	if !resp.Enricher.TagAudit.Enabled ||
 		resp.Enricher.TagAudit.Interval != 3 ||

@@ -550,6 +550,16 @@
 					</select>
 				</div>
 				<UnitField
+					id="tag-matcher-intra-op-threads"
+					label="Intra-op threads"
+					unit="threads"
+					type="number"
+					inputmode="numeric"
+					min="0"
+					hint="0 = auto (shared CPU budget); applies on the next kushim hugot start."
+					bind:value={cfg.enricher.tagmatcher.hugot.intra_op_threads}
+				/>
+				<UnitField
 					id="tag-matcher-hugot-model"
 					label="Hugot model"
 					mono

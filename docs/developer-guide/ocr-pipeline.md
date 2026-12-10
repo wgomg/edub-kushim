@@ -230,7 +230,7 @@ for range numWorkers {
   a guard failure fails the document before any pixmap exists.
 - **Worker sizing**: `ocr_workers: 0` derives the pool from `GOMAXPROCS(0)`
   — cgroup CPU-quota aware on Linux — divided by
-  `max_concurrent_batches × consumer.workers`; the result is clamped to the
+  `max_concurrent_batches × (consumer.workers + enricher.workers)`; the result is clamped to the
   document's tile count and `2 × GOMAXPROCS`. Explicit values are honored up
   to the same clamp. Single-page files never build the pool.
 - **One Tesseract client per worker** — gosseract clients are not
@@ -621,7 +621,7 @@ Under `consumer.ocr` (`internal/config/config.go`):
 |---|---|---|
 | `engine` | `gosseract` | `gosseract` (built-in) or `ocrmypdf` |
 | `languages` | `[eng]` | plus-separated tesseract codes (`eng+spa`) |
-| `ocr_workers` | `0` (auto) | parallel tile workers for multi-page files; auto = cgroup-aware CPU count / (`max_concurrent_batches` × `consumer.workers`), clamped to 2×CPU and the tile count |
+| `ocr_workers` | `0` (auto) | parallel tile workers for multi-page files; auto = cgroup-aware CPU count / (`max_concurrent_batches` × (`consumer.workers` + `enricher.workers`)), clamped to 2×CPU and the tile count |
 | `data_dir` | `<config-dir>/tessdata` | tessdata download location |
 | `timeout` | — | per-document OCR budget (context-cancelled) |
 | `optimizer` | `gs` or `mupdf` | `pdfoptimizer.engine` — which clean pass runs after OCR |

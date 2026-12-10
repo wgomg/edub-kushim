@@ -1306,8 +1306,9 @@ type TagMatcherResponse struct {
 
 // HugotResponse is the embedding-model section's API view.
 type HugotResponse struct {
-	Model   string `json:"model"`
-	Backend string `json:"backend"`
+	Model          string `json:"model"`
+	Backend        string `json:"backend"`
+	IntraOpThreads int    `json:"intra_op_threads"`
 }
 
 // BackupScheduleResponse is one backup schedule's API view.
@@ -1433,6 +1434,7 @@ func ConfigResponseFrom(cfg *config.Config) ConfigResponse {
 	resp.Enricher.TagMatcher.TopN = cfg.Enricher.TagMatcher.TopN
 	resp.Enricher.TagMatcher.Hugot.Model = cfg.Enricher.TagMatcher.Hugot.Model
 	resp.Enricher.TagMatcher.Hugot.Backend = cfg.Enricher.TagMatcher.Hugot.Backend
+	resp.Enricher.TagMatcher.Hugot.IntraOpThreads = cfg.Enricher.TagMatcher.Hugot.IntraOpThreads
 	resp.Enricher.TagAdjudicator.Enabled = cfg.Enricher.TagAdjudicator.Enabled
 	resp.Enricher.TagAdjudicator.Timeout = cfg.Enricher.TagAdjudicator.Timeout
 	resp.Enricher.TagAdjudicator.MaxRetries = cfg.Enricher.TagAdjudicator.MaxRetries

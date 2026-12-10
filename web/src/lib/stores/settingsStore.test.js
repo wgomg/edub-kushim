@@ -405,10 +405,11 @@ describe('settingsStore model list refresh', () => {
 });
 
 describe('settingsStore tag matcher and audit keys', () => {
-	it('heals a missing top_n to the built-in default', async () => {
+	it('heals missing top_n and intra_op_threads to the built-in defaults', async () => {
 		await loadSettings(fullCfg());
 
 		expect(settingsStore.cfg.enricher.tagmatcher.top_n).toBe(15);
+		expect(settingsStore.cfg.enricher.tagmatcher.hugot.intra_op_threads).toBe(0);
 	});
 
 	it('saves top_n, tag_audit sample_size, tag_measure keep_runs and the maintenance schedule, never max_tags', async () => {
@@ -423,6 +424,7 @@ describe('settingsStore tag matcher and audit keys', () => {
 
 		const body = apiMocks.configUpdate.mock.calls[0][0];
 		expect(body['enricher.tagmatcher.top_n']).toBe(42);
+		expect(body['enricher.tagmatcher.hugot.intra_op_threads']).toBe(0);
 		expect(body['enricher.tag_audit.sample_size']).toBe(75);
 		expect(body['enricher.tag_maintenance.enabled']).toBe(true);
 		expect(body['enricher.tag_maintenance.interval']).toBe(3);

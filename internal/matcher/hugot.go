@@ -511,6 +511,7 @@ func getBackendSession(tmCfg config.TagMatcherConfig, logger *log.Logger) (*hugo
 			options.WithOnnxLibraryPath(tmCfg.Hugot.BackendLibPath),
 			options.WithCPUMemArena(tmCfg.Hugot.CpuMemArena),
 			options.WithMemPattern(tmCfg.Hugot.MemPattern),
+			options.WithIntraOpNumThreads(tmCfg.Hugot.IntraOpThreads),
 		)
 	default:
 		logger.Debug("", "tagmatcher used: backend=%s", "go")

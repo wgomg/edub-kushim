@@ -75,8 +75,9 @@ process also has a `MatcherClient` at `internal/api/server.go:56`, but uses it
 only for tag CRUD — encode/consolidate — not enrichment matching.)
 
 The specific mechanism behind the contention is **thread oversubscription**.
-`getBackendSession` (`internal/matcher/hugot.go:450-482`)
-creates the ORT session without calling `options.WithIntraOpNumThreads()`. ORT's
+At the time of this investigation, `getBackendSession`
+(`internal/matcher/hugot.go:450-482`) created the ORT session without calling
+`options.WithIntraOpNumThreads()`. ORT's
 default is to use **all available cores** for a single `Session.Run`'s intra-op
 parallelism. When N concurrent calls each spawn threads across all cores, you get
 N×cores threads competing for cores cores — context-switching overhead on top of
@@ -152,16 +153,15 @@ silently experiencing and recovering from C-level segfaults on abandoned
 requests. This is a risk of relying on timeouts to bound matcher behavior: the
 timeout mechanism itself can destabilize the ORT session's internal state.
 
-## Candidate Mitigations (Future Work)
+## Candidate Mitigations
 
-None of these are in scope for the timeout fix; they are listed for the
-backlog:
+Item 1 has been implemented; the rest remain backlog options. None were in
+scope for the timeout fix that prompted this investigation:
 
-1. **Set `IntraOpNumThreads`** — call `options.WithIntraOpNumThreads()` in
-   `getBackendSession` to limit per-inference thread count (e.g.
-   `runtime.NumCPU() / expected_concurrency`). Eliminates thread
-   oversubscription without adding any queuing or batching infrastructure.
-   Simplest and most targeted fix.
+1. **Set `IntraOpNumThreads`** — implemented as
+   `enricher.tagmatcher.hugot.intra_op_threads`; see §9 of the
+   [semantic matching guide](../developer-guide/semantic-matching.md) for the
+   current contract and the shared CPU budget.
 2. **Server-side inference semaphore** — bound concurrent `h.Match` calls with
    a semaphore in `handleMatch` (or a wrapper around the adapter). Trades
    throughput for latency predictability: requests queue at the server instead

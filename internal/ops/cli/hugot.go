@@ -15,6 +15,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/wgomg/edub-kushim/internal/config"
 	"github.com/wgomg/edub-kushim/internal/log"
 	"github.com/wgomg/edub-kushim/internal/matcher"
 	"github.com/wgomg/edub-kushim/internal/ops/container"
@@ -70,7 +71,12 @@ func serveHugotHandler(c *container.Container, args []string) error {
 		return fmt.Errorf("database: %w", err)
 	}
 
-	hugot, err := matcher.NewHugot(c.GetLogger(), c.GetConfig().Enricher.TagMatcher, "tagmatcher")
+	tmCfg := c.GetConfig().Enricher.TagMatcher
+	if tmCfg.Hugot.IntraOpThreads <= 0 {
+		tmCfg.Hugot.IntraOpThreads = config.LaneCPUShare(c.GetConfig())
+	}
+	c.GetLogger().Info("", "tagmatcher intra_op_threads=%d", tmCfg.Hugot.IntraOpThreads)
+	hugot, err := matcher.NewHugot(c.GetLogger(), tmCfg, "tagmatcher")
 	if err != nil {
 		return fmt.Errorf("tagmatcher: %w", err)
 	}

@@ -47,7 +47,7 @@ function ensureAll() {
 	ensureTagLexicalGateBlock();
 	ensureTagQualityBlock();
 	ensureContentAnalyzerDefaults();
-	ensureTagMatcherTopN();
+	ensureTagMatcherDefaults();
 }
 
 function ensureContentAnalyzerDefaults() {
@@ -57,10 +57,13 @@ function ensureContentAnalyzerDefaults() {
 	if (!(ca.max_retries >= 0)) ca.max_retries = 3;
 }
 
-function ensureTagMatcherTopN() {
+function ensureTagMatcherDefaults() {
 	if (!cfg) return;
 	if (!cfg.enricher.tagmatcher) cfg.enricher.tagmatcher = {};
 	if (!(cfg.enricher.tagmatcher.top_n >= 3)) cfg.enricher.tagmatcher.top_n = 15;
+	if (!cfg.enricher.tagmatcher.hugot) cfg.enricher.tagmatcher.hugot = {};
+	if (!(cfg.enricher.tagmatcher.hugot.intra_op_threads >= 0))
+		cfg.enricher.tagmatcher.hugot.intra_op_threads = 0;
 }
 
 function ensureFallbacksArray() {
@@ -275,6 +278,9 @@ function bodyFromConfig() {
 		'enricher.tagmatcher.top_n': Number(cfg.enricher.tagmatcher.top_n),
 		'enricher.tagmatcher.hugot.model': cfg.enricher.tagmatcher.hugot.model,
 		'enricher.tagmatcher.hugot.backend': cfg.enricher.tagmatcher.hugot.backend,
+		'enricher.tagmatcher.hugot.intra_op_threads': Number(
+			cfg.enricher.tagmatcher.hugot.intra_op_threads
+		),
 		'enricher.tag_adjudicator.enabled': cfg.enricher.tag_adjudicator.enabled,
 		'enricher.tag_adjudicator.timeout': Number(cfg.enricher.tag_adjudicator.timeout),
 		'enricher.tag_adjudicator.max_retries': Number(cfg.enricher.tag_adjudicator.max_retries),

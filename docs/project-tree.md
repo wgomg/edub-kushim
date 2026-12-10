@@ -7,6 +7,8 @@ are absent from the repository. Regenerate with `make docs-tree`; the one-line d
 ```
 edub-kushim/
 ├── .github  # GitHub configuration
+│   ├── actions  # composite GitHub actions
+│   │   └── setup-cgo  # composite action: CGo test environment setup
 │   └── workflows  # ci.yml (tests, CGo, web, vulncheck) and release.yml
 ├── assets  # distributed data assets
 │   └── kb  # offline lexical knowledge base artifacts (Git LFS) with their licenses

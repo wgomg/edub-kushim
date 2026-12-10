@@ -7299,11 +7299,14 @@ components:
       properties:
         backend:
           type: string
+        intra_op_threads:
+          type: integer
         model:
           type: string
       required:
         - model
         - backend
+        - intra_op_threads
     KnowledgeBaseConfigResponse:
       type: object
       description: KnowledgeBaseConfigResponse is the knowledge base section's API view.

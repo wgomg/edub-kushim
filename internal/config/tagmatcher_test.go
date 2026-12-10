@@ -118,3 +118,48 @@ func TestLoad_TopN(t *testing.T) {
 		}
 	})
 }
+
+// TestLoad_IntraOpThreads pins the ORT thread-knob contract: an absent key loads as zero so the daemon
+// derives the share at startup, an explicit value survives Load untouched, and a negative value is preserved
+// rather than rejected because zero and negative both mean auto at the daemon.
+func TestLoad_IntraOpThreads(t *testing.T) {
+	loadThreads := func(t *testing.T, yaml string) (*Config, error) {
+		t.Helper()
+		dir := t.TempDir()
+		if err := os.WriteFile(filepath.Join(dir, "config.yaml"), []byte(yaml), 0o644); err != nil {
+			t.Fatalf("write config: %v", err)
+		}
+		return Load(dir)
+	}
+	base := "consumer:\n  ocr:\n    languages:\n      - eng\n"
+
+	t.Run("unset loads as zero for daemon-side derivation", func(t *testing.T) {
+		cfg, err := loadThreads(t, base)
+		if err != nil {
+			t.Fatalf("Load: %v", err)
+		}
+		if got := cfg.Enricher.TagMatcher.Hugot.IntraOpThreads; got != 0 {
+			t.Errorf("IntraOpThreads = %d, want 0", got)
+		}
+	})
+
+	t.Run("explicit value is honored", func(t *testing.T) {
+		cfg, err := loadThreads(t, base+"enricher:\n  tagmatcher:\n    hugot:\n      intra_op_threads: 8\n")
+		if err != nil {
+			t.Fatalf("Load: %v", err)
+		}
+		if got := cfg.Enricher.TagMatcher.Hugot.IntraOpThreads; got != 8 {
+			t.Errorf("IntraOpThreads = %d, want 8", got)
+		}
+	})
+
+	t.Run("negative survives load as auto", func(t *testing.T) {
+		cfg, err := loadThreads(t, base+"enricher:\n  tagmatcher:\n    hugot:\n      intra_op_threads: -1\n")
+		if err != nil {
+			t.Fatalf("Load: %v", err)
+		}
+		if got := cfg.Enricher.TagMatcher.Hugot.IntraOpThreads; got != -1 {
+			t.Errorf("IntraOpThreads = %d, want -1 preserved", got)
+		}
+	})
+}
