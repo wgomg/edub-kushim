@@ -1,6 +1,6 @@
 module github.com/wgomg/edub-kushim
 
-go 1.26.11
+go 1.26.12
 
 require (
 	github.com/aaaton/golem/v4 v4.0.2
