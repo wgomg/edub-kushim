@@ -17,9 +17,9 @@ had a hardcoded `http.Client.Timeout: 120 * time.Second`
 under concurrent load. The server mirrored this with a hardcoded
 `WriteTimeout: 120 * time.Second` (`internal/ops/cli/hugot.go:114-118`). Both are
 now driven by the config value: the client relies solely on the context
-deadline (client `Timeout` removed), and the server's `WriteTimeout` is derived
-from `enricher.tagmatcher.timeout` (`internal/ops/cli/hugot.go:113-118`,
-`0` = no deadline).
+deadline (client `Timeout` removed), and the server bounds each response by a
+per-request write deadline from the current config — see §8 of the
+[semantic matching guide](../developer-guide/semantic-matching.md).
 
 Removing the stacked deadlines surfaced the underlying issue this report
 documents: under concurrent enrichment, per-request latency inflates enough to
@@ -179,7 +179,8 @@ scope for the timeout fix that prompted this investigation:
 - `MatchTags` — `internal/tools/runner.go:419-436` (config timeout as context deadline)
 - `runWithTimeout` — `internal/tools/runner.go:96-113` (returns on ctx.Done, goroutine continues)
 - `NewMatcherClient` — `internal/matcher/client.go:49-63` (client `Timeout` removed; context deadline is the sole deadline)
-- Matcher server — `internal/ops/cli/hugot.go:114-118` (`WriteTimeout` from config)
+- Matcher server — `internal/ops/cli/hugot.go` (per-request write deadline; see
+  [the semantic matching guide](../developer-guide/semantic-matching.md))
 - `handleMatch` — `internal/ops/cli/hugot.go:201-224` (no locking, standard HTTP dispatch)
 - `getBackendSession` — `internal/matcher/hugot.go:450-482` (ORT session created without `WithIntraOpNumThreads`)
 - `Match` — `internal/matcher/hugot.go:174-212` (no mutex)

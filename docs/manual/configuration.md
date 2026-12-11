@@ -329,9 +329,9 @@ What drives each stage's real duration:
   `(1 + max_retries) × timeout × (1 + enabled fallbacks)` plus the `request_delay`
   sleeps between attempts. `request_delay` no longer counts against the timeout.
 - **Tag matcher** — scales with the tag store and text length (`reduce_target_words`):
-  ~3–10s at 1k tags, ~10–60s at 10k, and 120–300s at 100k+. The matcher server mirrors
-  this value into its socket write deadline **at startup** — restart `kushim hugot` after
-  changing it.
+  ~3–10s at 1k tags, ~10–60s at 10k, and 120–300s at 100k+. Changing this value takes
+  effect without restarting `kushim hugot`; see the
+  [semantic matching guide](../developer-guide/semantic-matching.md).
 
 > **Matcher memory**: the matcher is the largest single consumer in the stack. With the
 > default `chunk_size: 4096`, BGE-M3 idles at ~2.2–2.5 GB and peaks around 4–6 GB per

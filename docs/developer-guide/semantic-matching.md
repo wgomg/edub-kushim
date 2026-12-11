@@ -175,9 +175,12 @@ changes must update both implementations plus the test doubles.
 Unix socket (`<config-dir>/kushim-hugot.sock`).
 
 - **Startup**: removes a stale socket, builds the tag cache, attaches the text-embedding
-  cache and clears a stale generation, opens the listener, serves HTTP with a 30s
-  read/idle timeout and a `WriteTimeout` mirrored from `enricher.tagmatcher.timeout` (0 =
-  no deadline), read once at startup.
+  cache and clears a stale generation, opens the listener, and serves HTTP with 30s
+  read/idle timeouts and a per-request write deadline from the current
+  `enricher.tagmatcher.timeout` (§9).
+- **Config reload**: watches `<config-dir>/config.yaml` and swaps the tree on change; the
+  write deadline and RPC body cap follow edits without a restart, while engine settings
+  are fixed at startup (see `hugot.intra_op_threads` in §9).
 - **`--bg`** re-execs itself detached with stdio nulled (same pattern as `kushim queue --bg`).
 - **Duplicate detection**: a live daemon makes `net.Listen("unix", ...)` fail with
   `EADDRINUSE`.
@@ -220,7 +223,7 @@ enricher:
 
 | Key | Default | Meaning |
 | --- | ------- | ------- |
-| `timeout` | `120` | Deadline for matcher RPC calls in seconds, applied as a client context deadline and mirrored into the server's `WriteTimeout`. `0` disables it — not recommended for production. |
+| `timeout` | `120` | Deadline for matcher RPC calls in seconds, applied as a client context deadline and as a per-request server write deadline (§8). `0` disables it — not recommended for production. |
 | `reduce_target_words` | `4000` | Word target for TextRank reduction applied *before* tag matching. Also drives the RPC request body cap (`× 24` bytes, clamped to 256 KiB–4 MiB). |
 | `chunk_size` | `4096` | Maximum tokens per inference window (clamped to the model max − 12; see §5). |
 | `min_suggestion_similarity` | `0.52` (bge-m3, derived) | Injection bar: only matched tags at or above it reach the emission prompt; when no match clears it the suggestion list is empty (no fallback). Explicit `0` reverts to the per-model default; negative values are rejected at load. |

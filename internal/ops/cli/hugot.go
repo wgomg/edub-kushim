@@ -96,7 +96,9 @@ func serveHugotHandler(c *container.Container, args []string) error {
 		c.GetLogger().Info("", "cleared matcher text embeddings for a new embedding generation")
 	}
 
-	bodyCap := matcher.MaxMatchBodyBytes(c.GetConfig().Enricher.TagMatcher.ReduceTargetWords)
+	bodyCap := func() int {
+		return matcher.MaxMatchBodyBytes(c.GetConfig().Enricher.TagMatcher.ReduceTargetWords)
+	}
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("/rpc/v1/encode", handleEncode(hugot, c.GetLogger(), bodyCap))
@@ -117,12 +119,14 @@ func serveHugotHandler(c *container.Container, args []string) error {
 
 	notifyReady(c.GetLogger())
 
-	writeTimeout := time.Duration(c.GetConfig().Enricher.TagMatcher.Timeout) * time.Second
+	watcher := config.NewWatcher(c.GetConfig().App.ConfigDir, 5*time.Second, c.SetConfig, c.GetLogger())
+	watcher.Start()
+	defer watcher.Stop()
+
 	server := &http.Server{
-		Handler:      mux,
-		ReadTimeout:  30 * time.Second,
-		WriteTimeout: writeTimeout, // 0 = no deadline
-		IdleTimeout:  30 * time.Second,
+		Handler:     withMatcherWriteTimeout(c, mux),
+		ReadTimeout: 30 * time.Second,
+		IdleTimeout: 30 * time.Second,
 	}
 
 	sigCh := make(chan os.Signal, 1)
@@ -181,13 +185,30 @@ func respondError(w http.ResponseWriter, logger *log.Logger, err error, status i
 	http.Error(w, msg, status)
 }
 
-func handleEncode(h *matcher.Hugot, logger *log.Logger, maxBodyBytes int) http.HandlerFunc {
+// withMatcherWriteTimeout bounds each matcher RPC response by the tagmatcher timeout as currently configured
+// in enricher.tagmatcher.timeout: it reads the value per request and sets the response write deadline,
+// replacing the former server-level WriteTimeout so runtime edits take effect without a daemon restart;
+// a zero timeout leaves the response without a deadline
+func withMatcherWriteTimeout(c *container.Container, next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		timeout := time.Duration(c.GetConfig().Enricher.TagMatcher.Timeout) * time.Second
+		if timeout > 0 {
+			rc := http.NewResponseController(w)
+			if err := rc.SetWriteDeadline(time.Now().Add(timeout)); err != nil {
+				c.GetLogger().Warn("", "matcher write deadline: %v", err)
+			}
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func handleEncode(h *matcher.Hugot, logger *log.Logger, bodyCap func() int) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
 			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 			return
 		}
-		r.Body = http.MaxBytesReader(w, r.Body, int64(maxBodyBytes))
+		r.Body = http.MaxBytesReader(w, r.Body, int64(bodyCap()))
 		var req struct {
 			Texts []string `json:"texts"`
 		}
@@ -205,13 +226,13 @@ func handleEncode(h *matcher.Hugot, logger *log.Logger, maxBodyBytes int) http.H
 	}
 }
 
-func handleMatch(h *matcher.Hugot, logger *log.Logger, maxBodyBytes int) http.HandlerFunc {
+func handleMatch(h *matcher.Hugot, logger *log.Logger, bodyCap func() int) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
 			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 			return
 		}
-		r.Body = http.MaxBytesReader(w, r.Body, int64(maxBodyBytes))
+		r.Body = http.MaxBytesReader(w, r.Body, int64(bodyCap()))
 		var req struct {
 			DocID string `json:"doc_id"`
 			Input string `json:"input"`
@@ -230,13 +251,13 @@ func handleMatch(h *matcher.Hugot, logger *log.Logger, maxBodyBytes int) http.Ha
 	}
 }
 
-func handleRank(h *matcher.Hugot, logger *log.Logger, maxBodyBytes int) http.HandlerFunc {
+func handleRank(h *matcher.Hugot, logger *log.Logger, bodyCap func() int) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
 			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 			return
 		}
-		r.Body = http.MaxBytesReader(w, r.Body, int64(maxBodyBytes))
+		r.Body = http.MaxBytesReader(w, r.Body, int64(bodyCap()))
 		var req struct {
 			DocID   string   `json:"doc_id"`
 			Queries []string `json:"queries"`
@@ -255,13 +276,13 @@ func handleRank(h *matcher.Hugot, logger *log.Logger, maxBodyBytes int) http.Han
 	}
 }
 
-func handleAddToStore(h *matcher.Hugot, logger *log.Logger, maxBodyBytes int) http.HandlerFunc {
+func handleAddToStore(h *matcher.Hugot, logger *log.Logger, bodyCap func() int) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
 			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 			return
 		}
-		r.Body = http.MaxBytesReader(w, r.Body, int64(maxBodyBytes))
+		r.Body = http.MaxBytesReader(w, r.Body, int64(bodyCap()))
 		var req struct {
 			Names []string `json:"names"`
 		}
@@ -278,13 +299,13 @@ func handleAddToStore(h *matcher.Hugot, logger *log.Logger, maxBodyBytes int) ht
 	}
 }
 
-func handleRemoveFromStore(h *matcher.Hugot, logger *log.Logger, maxBodyBytes int) http.HandlerFunc {
+func handleRemoveFromStore(h *matcher.Hugot, logger *log.Logger, bodyCap func() int) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
 			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 			return
 		}
-		r.Body = http.MaxBytesReader(w, r.Body, int64(maxBodyBytes))
+		r.Body = http.MaxBytesReader(w, r.Body, int64(bodyCap()))
 		var req struct {
 			Names []string `json:"names"`
 		}
