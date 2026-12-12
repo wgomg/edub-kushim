@@ -382,7 +382,9 @@ static void mupdf_check_render_pixels(fz_context *ctx, fz_irect bbox)
 100 MP keeps a single RGB buffer under ~300 MB while allowing ~40×60 in
 posters at 200 DPI. The page-level check runs in `mupdf_page_size`, the
 bounds-only probe that measures a page before any pixmap exists; tile renders
-check their intersected area as a backstop.
+check their intersected area as a backstop. The thumbnail path probes page 0
+at the requested DPI and halves it until the probe passes, keeping the
+full-page render within the same cap.
 
 **The store cap** (`mupdf_wrapper.go:18-24`) — `fz_new_context_imp` gets a
 256 MB cache store; the comment documents that `FZ_STORE_UNLIMITED` caused

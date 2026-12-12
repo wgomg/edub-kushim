@@ -319,7 +319,8 @@ every linked type (a `waiting` successor of a dead parent is discarded with
 the parent's error text, recursively down the branch — §8/§10 of the
 task-system guide).
 The thumbnail handler renders the first PDF page (or the source
-image) at 72 DPI in a subprocess, writes a fixed 3:4 cover-cropped JPEG under
+image) at the configured DPI (default 72; lowered for pages over the render cap,
+`developer-guide/cgo.md` §8) in a subprocess, writes a fixed 3:4 cover-cropped JPEG under
 `storage/thumbnails/<date>/<uuid>.jpg`, and sets `document.has_thumbnail`.
 The enrichment pipeline:
 

@@ -101,7 +101,22 @@ func renderSource(inputPath, mimeType string, dpi int) (samples []byte, w, h int
 		return nil, 0, 0, fmt.Errorf("PDF has no pages")
 	}
 
-	ocrW, ocrH, samples, pixmap, err := doc.RenderPage(mupdfCtx, 0, float64(dpi))
+	// page 0 dimensions are untrusted input and can exceed the render cap at the requested DPI; the probe
+	// enforces the same cap without rasterizing, and its success guarantees the render fits, so halving
+	// always terminates on a renderable DPI
+	renderDPI := dpi
+	for {
+		_, _, probeErr := doc.PageSizePixels(mupdfCtx, 0, float64(renderDPI))
+		if probeErr == nil {
+			break
+		}
+		if renderDPI <= 1 {
+			return nil, 0, 0, fmt.Errorf("render page 0: %w", probeErr)
+		}
+		renderDPI /= 2
+	}
+
+	ocrW, ocrH, samples, pixmap, err := doc.RenderPage(mupdfCtx, 0, float64(renderDPI))
 	cgo.FreePixmap(mupdfCtx, pixmap)
 	if err != nil {
 		return nil, 0, 0, fmt.Errorf("render page 0: %w", err)
