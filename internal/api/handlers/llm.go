@@ -294,6 +294,8 @@ func (h *LlmHandler) buildModelsResponse(reg *llm.Registry) *LlmModelsResponse {
 				entry.Capabilities.MaxOutputTokens = m.Capabilities.MaxOutputTokens
 				entry.Capabilities.SupportsTemperature = m.Capabilities.SupportsTemperature
 				entry.Capabilities.SupportsResponseSchema = m.Capabilities.SupportsStructuredOutput
+				entry.Capabilities.SupportsVision = m.Capabilities.SupportsVision
+				entry.Capabilities.ImageMediaTypes = m.Capabilities.ImageMediaTypes
 				entries = append(entries, entry)
 			}
 			if len(entries) > 0 {
@@ -370,6 +372,9 @@ func sanitizeModelInput(in *llm.ModelInput) {
 	in.DisplayName = stripTags(in.DisplayName)
 	for i := range in.ReasoningEfforts {
 		in.ReasoningEfforts[i] = stripTags(in.ReasoningEfforts[i])
+	}
+	for i := range in.ImageMediaTypes {
+		in.ImageMediaTypes[i] = stripTags(in.ImageMediaTypes[i])
 	}
 	in.ReasoningEffortField = stripTags(in.ReasoningEffortField)
 	if in.ReasoningToggle != nil {

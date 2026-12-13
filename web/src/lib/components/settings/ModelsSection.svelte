@@ -89,6 +89,8 @@
 			supports_structured_output: true,
 			supports_temperature: true,
 			supports_prompt_caching: false,
+			supports_vision: false,
+			image_media_types: '',
 			uses_max_completion_tokens: false,
 			uses_responses_endpoint: false
 		};
@@ -105,6 +107,8 @@
 			supports_structured_output: !!model.supports_structured_output,
 			supports_temperature: !!model.supports_temperature,
 			supports_prompt_caching: !!model.supports_prompt_caching,
+			supports_vision: !!model.supports_vision,
+			image_media_types: (model.image_media_types ?? []).join(', '),
 			uses_max_completion_tokens: !!model.uses_max_completion_tokens,
 			uses_responses_endpoint: !!model.uses_responses_endpoint
 		};
@@ -207,6 +211,10 @@
 			max_input_tokens: parseInt(form.max_input_tokens, 10) || 0,
 			max_output_tokens: parseInt(form.max_output_tokens, 10) || 0,
 			reasoning_efforts: form.reasoning_efforts
+				.split(',')
+				.map((value) => value.trim())
+				.filter(Boolean),
+			image_media_types: form.image_media_types
 				.split(',')
 				.map((value) => value.trim())
 				.filter(Boolean)
@@ -349,6 +357,8 @@
 		['supports_structured_output', 'structured output'],
 		['supports_temperature', 'temperature'],
 		['supports_prompt_caching', 'prompt caching'],
+		['supports_vision', 'vision (image input)'],
+		['image_media_types', 'image media types'],
 		['uses_max_completion_tokens', 'max_completion_tokens'],
 		['uses_responses_endpoint', 'Responses API'],
 		['reasoning_toggle', 'reasoning toggle'],
@@ -424,6 +434,9 @@
 			modelForm.supports_temperature = fields.supports_temperature;
 		if (fields.supports_prompt_caching !== undefined)
 			modelForm.supports_prompt_caching = fields.supports_prompt_caching;
+		if (fields.supports_vision !== undefined) modelForm.supports_vision = fields.supports_vision;
+		if (fields.image_media_types !== undefined)
+			modelForm.image_media_types = fields.image_media_types.join(', ');
 		if (fields.uses_max_completion_tokens !== undefined)
 			modelForm.uses_max_completion_tokens = fields.uses_max_completion_tokens;
 		if (fields.uses_responses_endpoint !== undefined)
@@ -1179,6 +1192,24 @@
 							/>
 							<p class="text-[0.6875rem] text-parchment-500">Comma separated; empty = none</p>
 						</div>
+						<div class="field sm:col-span-2">
+							<label
+								for="model-image-media-types"
+								class="text-[0.8125rem] font-medium text-parchment-200">Image media types</label
+							>
+							<input
+								id="model-image-media-types"
+								name="image_media_types"
+								type="text"
+								autocomplete="off"
+								bind:value={modelForm.image_media_types}
+								placeholder="image/png, image/jpeg…"
+								class="w-full rounded-lg border border-clay-800 bg-clay-950 px-2.5 py-[0.45rem] text-sm text-parchment-200 placeholder-parchment-500 focus:border-gold-500 focus-visible:ring-2 focus-visible:ring-gold-500 focus-visible:outline-none"
+							/>
+							<p class="text-[0.6875rem] text-parchment-500">
+								Comma separated; empty = any type a vision-capable model takes
+							</p>
+						</div>
 					</div>
 
 					<details class="mt-4 border-t border-dashed border-clay-700 pt-3" open>
@@ -1211,6 +1242,14 @@
 									bind:checked={modelForm.supports_prompt_caching}
 								/>
 								Prompt caching
+							</label>
+							<label class="flex items-center gap-2 text-xs text-parchment-400">
+								<input
+									type="checkbox"
+									name="supports_vision"
+									bind:checked={modelForm.supports_vision}
+								/>
+								Vision (image input)
 							</label>
 							<label class="flex items-center gap-2 text-xs text-parchment-400">
 								<input

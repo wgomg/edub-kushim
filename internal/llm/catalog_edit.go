@@ -47,6 +47,8 @@ type ModelInput struct {
 	DisableReasoning         bool             `json:"disable_reasoning,omitempty"`
 	ReasoningEfforts         []string         `json:"reasoning_efforts,omitempty"`
 	SupportsStructuredOutput bool             `json:"supports_structured_output,omitempty"`
+	SupportsVision           bool             `json:"supports_vision,omitempty"`
+	ImageMediaTypes          []string         `json:"image_media_types,omitempty"`
 	SupportsTemperature      bool             `json:"supports_temperature,omitempty"`
 	SupportsPromptCaching    bool             `json:"supports_prompt_caching,omitempty"`
 	UsesMaxCompletionTokens  bool             `json:"uses_max_completion_tokens,omitempty"`
@@ -469,7 +471,8 @@ func reasoningToggleFrom(in *ReasoningToggle) (*ReasoningToggle, error) {
 }
 
 // modelEntryFrom builds and validates a model entry: provider and model_id are required, token limits
-// must not be negative, and reasoning efforts are trimmed, emptied entries dropped and duplicates collapsed.
+// must not be negative, and reasoning efforts and image media types are trimmed, emptied entries dropped,
+// duplicates collapsed and media types required to name an image type.
 func modelEntryFrom(provider, modelID string, in ModelInput) (modelEntry, error) {
 	provider = strings.TrimSpace(provider)
 	modelID = strings.TrimSpace(modelID)
@@ -487,6 +490,18 @@ func modelEntryFrom(provider, modelID string, in ModelInput) (modelEntry, error)
 			continue
 		}
 		efforts = append(efforts, e)
+	}
+
+	imageTypes := make([]string, 0, len(in.ImageMediaTypes))
+	for _, mediaType := range in.ImageMediaTypes {
+		mediaType = strings.TrimSpace(mediaType)
+		if mediaType == "" || slices.Contains(imageTypes, mediaType) {
+			continue
+		}
+		if !strings.HasPrefix(mediaType, "image/") || len(mediaType) == len("image/") {
+			return modelEntry{}, fmt.Errorf("image_media_types entry %q must name an image media type", mediaType)
+		}
+		imageTypes = append(imageTypes, mediaType)
 	}
 
 	toggle, err := reasoningToggleFrom(in.ReasoningToggle)
@@ -507,6 +522,8 @@ func modelEntryFrom(provider, modelID string, in ModelInput) (modelEntry, error)
 		DisableReasoning:         in.DisableReasoning,
 		ReasoningEfforts:         efforts,
 		SupportsStructuredOutput: in.SupportsStructuredOutput,
+		SupportsVision:           in.SupportsVision,
+		ImageMediaTypes:          imageTypes,
 		SupportsTemperature:      in.SupportsTemperature,
 		SupportsPromptCaching:    in.SupportsPromptCaching,
 		UsesMaxCompletionTokens:  in.UsesMaxCompletionTokens,
@@ -542,6 +559,8 @@ func modelInputFrom(m modelEntry) ModelInput {
 		DisableReasoning:         m.DisableReasoning,
 		ReasoningEfforts:         m.ReasoningEfforts,
 		SupportsStructuredOutput: m.SupportsStructuredOutput,
+		SupportsVision:           m.SupportsVision,
+		ImageMediaTypes:          m.ImageMediaTypes,
 		SupportsTemperature:      m.SupportsTemperature,
 		SupportsPromptCaching:    m.SupportsPromptCaching,
 		UsesMaxCompletionTokens:  m.UsesMaxCompletionTokens,

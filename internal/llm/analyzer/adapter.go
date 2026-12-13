@@ -1,7 +1,8 @@
 // Package analyzer is the LLM integration for document enrichment and the tag subsystem's judged decisions:
 // the four contracts the tools runner holds (Analyzer, TagAdjudicator, TagLexicalGate, TagQualityJudge), the
-// Anthropic and OpenAI-compatible implementations behind them, the prompt builders and response parsers of
-// every judged step, and the provider gates (content size, token limits, credits). The tools runner fronts
+// vision contract that sends page images with a prompt to a vision-capable model, the Anthropic and
+// OpenAI-compatible implementations behind them, the prompt builders and response parsers of every judged
+// step, and the provider gates (content size, token limits, credits, vision input). The tools runner fronts
 // this package; the pipeline's policy layer stays free of LLM specifics.
 package analyzer
 
@@ -106,6 +107,25 @@ type TagQualityJudge interface {
 	JudgeTagAudit(ctx context.Context, text string, candidates []TagAuditCandidate) ([]TagAuditResult, error)
 }
 
+// ImageInput is one image sent to a vision-capable model: the wire media type (image/png, image/jpeg, …)
+// and the raw image bytes, which the adapters base64-encode into their protocol's image form.
+type ImageInput struct {
+	MediaType string
+	Data      []byte
+}
+
+// VisionAnalyzer sends page images with a text prompt to a vision-capable model and returns the reply
+// text. No pipeline caller consumes it yet: it exists so the catalog's vision capability is usable once a
+// caller needs it. The model must be cataloged with SupportsVision, and when the catalog lists image
+// media types every image must name one of them; a violation fails before any request is sent.
+type VisionAnalyzer interface {
+	// CompleteWithImages sends the system and user prompts plus the images and returns the reply text trimmed
+	// and stripped of a wrapping code fence; the output bound is maxOutputTokens clamped to the cataloged
+	// maximum. The system prompt may be empty; at least one image is required, each carrying a media type and
+	// bytes, and maxOutputTokens must be positive.
+	CompleteWithImages(ctx context.Context, system, user string, images []ImageInput, maxOutputTokens int) (string, error)
+}
+
 // AnalysisResult is one analysis pass's outcome: title, document type,
 // tags with per-tag details, people, language, the raw provider stats,
 // the prompt that produced it, and the pass context carried across
@@ -122,7 +142,7 @@ type AnalysisResult struct {
 	PassContext *json.RawMessage `json:"-"`
 }
 
-// adapter is the constructible union of the four contracts: both client implementations satisfy every
+// adapter is the constructible union of the five contracts: both client implementations satisfy every
 // one of them, so a single constructor can serve any role while each factory narrows the returned value
 // to the contract its role consumes.
 type adapter interface {
@@ -130,12 +150,13 @@ type adapter interface {
 	TagAdjudicator
 	TagLexicalGate
 	TagQualityJudge
+	VisionAnalyzer
 }
 
 // newAdapter builds the client implementation the LLM configuration names: anthropic maps to the Anthropic
 // adapter, anything else to the OpenAI-compatible one. The registry supplies the capability gates; the
-// adapters skip them when the model is not cataloged. The prompt template and minimum tag count only feed
-// the analysis calls.
+// adapters skip them when the model is not cataloged; the vision contract instead refuses an uncataloged
+// model. The prompt template and minimum tag count only feed the analysis calls.
 func newAdapter(logger *log.Logger, cfg config.ToolConfig, llmCfg *config.LlmConfig, promptTemplate string, minTags int, reg *llm.Registry) (adapter, error) {
 	if reg == nil {
 		return nil, fmt.Errorf("registry is required for %q adapter", llmCfg.Adapter)
@@ -183,6 +204,16 @@ func NewTagLexicalGate(logger *log.Logger, cfg config.ToolConfig, llmCfg *config
 // NewTagQualityJudge builds the document-reading judge adapter the LLM configuration names; the
 // analysis-only prompt settings do not apply to this role.
 func NewTagQualityJudge(logger *log.Logger, cfg config.ToolConfig, llmCfg *config.LlmConfig, reg *llm.Registry) (TagQualityJudge, error) {
+	a, err := newAdapter(logger, cfg, llmCfg, "", 0, reg)
+	if err != nil {
+		return nil, err
+	}
+	return a, nil
+}
+
+// NewVisionAnalyzer builds the vision adapter the LLM configuration names; the analysis-only prompt
+// settings do not apply to this role.
+func NewVisionAnalyzer(logger *log.Logger, cfg config.ToolConfig, llmCfg *config.LlmConfig, reg *llm.Registry) (VisionAnalyzer, error) {
 	a, err := newAdapter(logger, cfg, llmCfg, "", 0, reg)
 	if err != nil {
 		return nil, err

@@ -117,6 +117,10 @@ var modelFieldSpecs = []fieldSpec[llm.ModelInput]{
 		return m.SupportsPromptCaching, nil
 	},
 		set: boolSetter("supports_prompt_caching", func(m *llm.ModelInput) *bool { return &m.SupportsPromptCaching })},
+	{name: "supports_vision", get: func(m llm.ModelInput) (any, error) { return m.SupportsVision, nil },
+		set: boolSetter("supports_vision", func(m *llm.ModelInput) *bool { return &m.SupportsVision })},
+	{name: "image_media_types", get: func(m llm.ModelInput) (any, error) { return m.ImageMediaTypes, nil },
+		set: func(m *llm.ModelInput, raw string) error { m.ImageMediaTypes = listStrings(raw); return nil }},
 	{name: "uses_max_completion_tokens", get: func(m llm.ModelInput) (any, error) {
 		return m.UsesMaxCompletionTokens, nil
 	},

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -206,6 +207,28 @@ func checkContentTooLarge(caps *llm.ModelCapability, fullPrompt string) error {
 	estimated := estimateTokens(fullPrompt)
 	if estimated > caps.MaxInputTokens {
 		return &ContentTooLargeError{EstimatedTokens: estimated, MaxInputTokens: caps.MaxInputTokens}
+	}
+	return nil
+}
+
+// checkVisionCall rejects a vision call the catalog does not back: a model without the vision capability,
+// an image missing its media type or bytes, or an image whose media type the catalog's list does not
+// accept. A nil capability means the model is not cataloged, which reads as no vision support.
+func checkVisionCall(caps *llm.ModelCapability, provider, model string, images []ImageInput) error {
+	if caps == nil || !caps.SupportsVision {
+		return fmt.Errorf("model %s/%s is not cataloged with vision support", provider, model)
+	}
+	if len(images) == 0 {
+		return errors.New("no images supplied")
+	}
+	for i, image := range images {
+		if image.MediaType == "" || len(image.Data) == 0 {
+			return fmt.Errorf("image %d: media type and data are required", i)
+		}
+		if len(caps.ImageMediaTypes) > 0 && !slices.Contains(caps.ImageMediaTypes, image.MediaType) {
+			return fmt.Errorf("image %d: model %s/%s does not accept media type %q (accepted: %s)",
+				i, provider, model, image.MediaType, strings.Join(caps.ImageMediaTypes, ", "))
+		}
 	}
 	return nil
 }

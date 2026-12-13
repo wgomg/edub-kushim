@@ -255,3 +255,48 @@ func TestReasoningToggleValidation(t *testing.T) {
 		t.Errorf("effort field = %q, want reasoning_effort", caps.ReasoningKnob.EffortField())
 	}
 }
+
+// TestVisionCapabilityRoundTrip pins the two image-input fields end to end: catalog validation keeps
+// image-typed media entries (trimmed, empties dropped, duplicates collapsed) and rejects a non-image
+// entry, and the persisted entry reloads into both the editable ModelInput and the capability the
+// adapters read.
+func TestVisionCapabilityRoundTrip(t *testing.T) {
+	r := newMutableRegistry(t)
+
+	if err := r.AddProvider(ProviderInput{Provider: "visionhost", Adapter: "openai-compatible",
+		OfficialURL: "https://visionhost.test/v1"}); err != nil {
+		t.Fatalf("AddProvider: %v", err)
+	}
+	if err := r.AddModel(ModelInput{Provider: "visionhost", ModelID: "seer", SupportsVision: true,
+		ImageMediaTypes: []string{" image/png ", "image/jpeg", "image/png"}}); err != nil {
+		t.Fatalf("AddModel: %v", err)
+	}
+	if err := r.AddModel(ModelInput{Provider: "visionhost", ModelID: "bad-type",
+		ImageMediaTypes: []string{"text/plain"}}); errs.KindOf(err) != errs.KindInvalid {
+		t.Errorf("non-image media type: got %v, want an invalid error", err)
+	}
+	if err := r.AddModel(ModelInput{Provider: "visionhost", ModelID: "bare-prefix",
+		ImageMediaTypes: []string{"image/"}}); errs.KindOf(err) != errs.KindInvalid {
+		t.Errorf("bare image/ prefix: got %v, want an invalid error", err)
+	}
+
+	reloaded, err := NewRegistry(r.catalogDir)
+	if err != nil {
+		t.Fatalf("reload after mutations: %v", err)
+	}
+	caps := reloaded.Lookup("visionhost", "seer")
+	if caps == nil || !caps.SupportsVision {
+		t.Fatalf("Lookup() = %+v, want a vision-capable model", caps)
+	}
+	wantTypes := []string{"image/png", "image/jpeg"}
+	if !slices.Equal(caps.ImageMediaTypes, wantTypes) {
+		t.Errorf("ImageMediaTypes = %v, want trimmed and deduped %v", caps.ImageMediaTypes, wantTypes)
+	}
+	idx := slices.IndexFunc(reloaded.Catalog().Models, func(m ModelInput) bool { return m.ModelID == "seer" })
+	if idx < 0 {
+		t.Fatal("seer missing from the reloaded catalog")
+	}
+	if got := reloaded.Catalog().Models[idx]; !got.SupportsVision || !slices.Equal(got.ImageMediaTypes, wantTypes) {
+		t.Errorf("persisted model input = %+v, want the vision fields", got)
+	}
+}

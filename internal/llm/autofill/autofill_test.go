@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
@@ -227,4 +228,104 @@ func TestSortEfforts(t *testing.T) {
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("sortEfforts() = %v, want %v", got, want)
 	}
+}
+
+// TestFillModelsDevVisionCapability pins the models.dev modality mapping: image media types in
+// modalities.input fill both vision fields, sorted, and report models.dev as their source.
+func TestFillModelsDevVisionCapability(t *testing.T) {
+	endpoint := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"data":[{"id":"gpt-test"}]}`))
+	}))
+	t.Cleanup(endpoint.Close)
+	dev := devTestServer(t, fmt.Sprintf(`{"openai":{"id":"openai","name":"OpenAI","models":{"gpt-test":{
+		"id":"gpt-test","name":"GPT Test",
+		"modalities":{"input":["text","image/webp","image/jpeg","image/png"]},
+		"api":{"chat-completions":{"base_url":%q}}}}}}`, endpoint.URL))
+
+	out, err := testClient(dev.URL).Fill(context.Background(), AutofillRequest{
+		Provider: "openai", Adapter: "openai-compatible", ModelID: "gpt-test",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out.Model == nil {
+		t.Fatal("no model suggestion")
+	}
+	if out.Model.SupportsVision == nil || !*out.Model.SupportsVision {
+		t.Errorf("supports_vision = %v, want models.dev image modalities", out.Model.SupportsVision)
+	}
+	wantTypes := []string{"image/jpeg", "image/png", "image/webp"}
+	if out.Model.ImageMediaTypes == nil || !reflect.DeepEqual(*out.Model.ImageMediaTypes, wantTypes) {
+		t.Errorf("image_media_types = %v, want the sorted %v", out.Model.ImageMediaTypes, wantTypes)
+	}
+	if got := fieldSource(out.Filled, "supports_vision"); got != sourceModelsDev {
+		t.Errorf("supports_vision source = %q, want %q", got, sourceModelsDev)
+	}
+	if got := fieldSource(out.Filled, "image_media_types"); got != sourceModelsDev {
+		t.Errorf("image_media_types source = %q, want %q", got, sourceModelsDev)
+	}
+}
+
+// TestFillEndpointVisionCapability pins the endpoint's boolean-only vision source and its precedence:
+// capabilities.image_input fills supports_vision (false included) and never the media-type list, which
+// keeps the models.dev value.
+func TestFillEndpointVisionCapability(t *testing.T) {
+	dev, endpoint := visionAutofillFixture(t, `{"data":[{"id":"gpt-test","capabilities":{"image_input":{"supported":true}}}]}`)
+
+	out, err := testClient(dev.URL).Fill(context.Background(), AutofillRequest{
+		Provider: "openai", Adapter: "openai-compatible", OfficialURL: endpoint.URL, ModelID: "gpt-test",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out.Model == nil {
+		t.Fatal("no model suggestion")
+	}
+	if out.Model.SupportsVision == nil || !*out.Model.SupportsVision {
+		t.Errorf("supports_vision = %v, want the endpoint's true", out.Model.SupportsVision)
+	}
+	if got := fieldSource(out.Filled, "supports_vision"); got != sourceEndpoint {
+		t.Errorf("supports_vision source = %q, want %q", got, sourceEndpoint)
+	}
+	wantTypes := []string{"image/png"}
+	if out.Model.ImageMediaTypes == nil || !reflect.DeepEqual(*out.Model.ImageMediaTypes, wantTypes) {
+		t.Errorf("image_media_types = %v, want models.dev's %v", out.Model.ImageMediaTypes, wantTypes)
+	}
+	if got := fieldSource(out.Filled, "image_media_types"); got != sourceModelsDev {
+		t.Errorf("image_media_types source = %q, want %q", got, sourceModelsDev)
+	}
+}
+
+// TestFillEndpointVisionCapabilityFalse pins that an explicit endpoint refusal overrides models.dev's
+// image support instead of leaving the true value behind.
+func TestFillEndpointVisionCapabilityFalse(t *testing.T) {
+	dev, endpoint := visionAutofillFixture(t, `{"data":[{"id":"gpt-test","capabilities":{"image_input":{"supported":false}}}]}`)
+
+	out, err := testClient(dev.URL).Fill(context.Background(), AutofillRequest{
+		Provider: "openai", Adapter: "openai-compatible", OfficialURL: endpoint.URL, ModelID: "gpt-test",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out.Model == nil || out.Model.SupportsVision == nil || *out.Model.SupportsVision {
+		t.Fatalf("supports_vision = %+v, want the endpoint's explicit false", out.Model)
+	}
+	if got := fieldSource(out.Filled, "supports_vision"); got != sourceEndpoint {
+		t.Errorf("supports_vision source = %q, want %q", got, sourceEndpoint)
+	}
+}
+
+// visionAutofillFixture pairs a models.dev snapshot that publishes image modalities with an endpoint
+// server whose /models response the caller chooses.
+func visionAutofillFixture(t *testing.T, endpointBody string) (dev *httptest.Server, endpoint *httptest.Server) {
+	t.Helper()
+	endpoint = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(endpointBody))
+	}))
+	t.Cleanup(endpoint.Close)
+	dev = devTestServer(t, fmt.Sprintf(`{"openai":{"id":"openai","name":"OpenAI","models":{"gpt-test":{
+		"id":"gpt-test","name":"GPT Test",
+		"modalities":{"input":["text","image/png"]},
+		"api":{"chat-completions":{"base_url":%q}}}}}}`, endpoint.URL))
+	return dev, endpoint
 }

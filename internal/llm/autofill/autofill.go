@@ -99,6 +99,8 @@ type ModelFields struct {
 	DisableReasoning         *bool                `json:"disable_reasoning,omitempty"`
 	ReasoningEfforts         *[]string            `json:"reasoning_efforts,omitempty"`
 	SupportsStructuredOutput *bool                `json:"supports_structured_output,omitempty"`
+	SupportsVision           *bool                `json:"supports_vision,omitempty"`
+	ImageMediaTypes          *[]string            `json:"image_media_types,omitempty"`
 	SupportsTemperature      *bool                `json:"supports_temperature,omitempty"`
 	SupportsPromptCaching    *bool                `json:"supports_prompt_caching,omitempty"`
 	UsesMaxCompletionTokens  *bool                `json:"uses_max_completion_tokens,omitempty"`
@@ -288,6 +290,14 @@ func mergeModelFields(dst *ModelFields, src ModelFields, sources map[string]stri
 		dst.SupportsStructuredOutput = src.SupportsStructuredOutput
 		sources["supports_structured_output"] = source
 	}
+	if src.SupportsVision != nil {
+		dst.SupportsVision = src.SupportsVision
+		sources["supports_vision"] = source
+	}
+	if src.ImageMediaTypes != nil {
+		dst.ImageMediaTypes = src.ImageMediaTypes
+		sources["image_media_types"] = source
+	}
 	if src.SupportsTemperature != nil {
 		dst.SupportsTemperature = src.SupportsTemperature
 		sources["supports_temperature"] = source
@@ -315,6 +325,8 @@ var filledFieldOrder = []string{
 	"supports_structured_output",
 	"supports_temperature",
 	"supports_prompt_caching",
+	"supports_vision",
+	"image_media_types",
 	"uses_max_completion_tokens",
 	"uses_responses_endpoint",
 	"reasoning_toggle",

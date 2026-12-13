@@ -1351,6 +1351,8 @@ type LlmModelEntry struct {
 		MaxOutputTokens        int      `json:"max_output_tokens"`
 		SupportsTemperature    bool     `json:"supports_temperature"`
 		SupportsResponseSchema bool     `json:"supports_response_schema"`
+		SupportsVision         bool     `json:"supports_vision"`
+		ImageMediaTypes        []string `json:"image_media_types,omitempty"`
 	} `json:"capabilities"`
 }
 

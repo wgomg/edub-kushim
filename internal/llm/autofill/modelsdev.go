@@ -40,6 +40,9 @@ type modelsDevModel struct {
 		Input   int `json:"input"`
 		Output  int `json:"output"`
 	} `json:"limit"`
+	Modalities struct {
+		Input []string `json:"input"`
+	} `json:"modalities"`
 	Capabilities struct {
 		Reasoning struct {
 			Supported bool     `json:"supported"`
@@ -379,6 +382,11 @@ func modelsDevFields(model *modelsDevModel, adapter string) (ModelFields, []stri
 		value := !bytes.Equal(bytes.TrimSpace(model.Capabilities.Cache), []byte("false"))
 		fields.SupportsPromptCaching = &value
 	}
+	if imageTypes := imageMediaTypes(model.Modalities.Input); len(imageTypes) > 0 {
+		value := true
+		fields.SupportsVision = &value
+		fields.ImageMediaTypes = &imageTypes
+	}
 
 	if adapter != adapterAnthropic {
 		if api, ok := model.API["chat-completions"]; ok {
@@ -412,6 +420,18 @@ func modelsDevFields(model *modelsDevModel, adapter string) (ModelFields, []stri
 		}
 	}
 	return fields, notes
+}
+
+// imageMediaTypes returns the image media types a model's declared input modalities name, sorted.
+func imageMediaTypes(modalities []string) []string {
+	var types []string
+	for _, modality := range modalities {
+		if strings.HasPrefix(modality, "image/") {
+			types = append(types, modality)
+		}
+	}
+	slices.Sort(types)
+	return types
 }
 
 // effortRank orders the effort levels the catalog and the adapters recognize; the adapters treat the

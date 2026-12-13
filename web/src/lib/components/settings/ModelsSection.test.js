@@ -149,4 +149,34 @@ describe('ModelsSection', () => {
 		expect(payload.reasoning_toggle).toBeNull();
 		expect(payload.reasoning_effort_field).toBe('');
 	});
+
+	it('applies autofilled vision fields and submits them with the model', async () => {
+		const onAutofill = vi.fn().mockResolvedValue({
+			ok: true,
+			status: 200,
+			data: {
+				provider: { official_url: 'https://filled.test/v1', adapter: 'openai-compatible' },
+				models: [],
+				filled: ['supports_vision', 'image_media_types'],
+				model: { supports_vision: true, image_media_types: ['image/png', 'image/jpeg'] }
+			}
+		});
+		const onAddModel = vi.fn();
+		renderSection({ onAutofill, onAddModel });
+
+		await fireEvent.click(await screen.findByRole('button', { name: '+ Add Model' }));
+		await fireEvent.input(await screen.findByLabelText('Model ID'), { target: { value: 'seer' } });
+		await fireEvent.click(screen.getByRole('button', { name: 'Autofill' }));
+
+		await waitFor(() =>
+			expect(screen.getByLabelText('Image media types').value).toBe('image/png, image/jpeg')
+		);
+		expect(screen.getByRole('checkbox', { name: 'Vision (image input)' }).checked).toBe(true);
+
+		await fireEvent.click(screen.getByRole('button', { name: 'Add Model' }));
+		await waitFor(() => expect(onAddModel).toHaveBeenCalledTimes(1));
+		const payload = onAddModel.mock.calls[0][0];
+		expect(payload.supports_vision).toBe(true);
+		expect(payload.image_media_types).toEqual(['image/png', 'image/jpeg']);
+	});
 });

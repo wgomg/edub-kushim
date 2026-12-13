@@ -37,7 +37,7 @@ pieces:
 
 | Piece | Files | Role |
 |---|---|---|
-| `Analyzer` / `TagAdjudicator` / `TagLexicalGate` / `TagQualityJudge` interfaces | `analyzer/adapter.go` | the four role contracts (analysis, semantic judging, context-free gate, document reading) |
+| `Analyzer` / `TagAdjudicator` / `TagLexicalGate` / `TagQualityJudge` / `VisionAnalyzer` interfaces | `analyzer/adapter.go` | the four runner role contracts (analysis, semantic judging, context-free gate, document reading) and the image-input completion contract |
 | Anthropic adapter | `analyzer/llm_anthropic.go` | Claude via `POST /messages` |
 | OpenAI-compatible adapter | `analyzer/openai_compatible.go` | anything with a `/chat/completions` API |
 | Prompt, parse and gate logic | `analyzer/prompt.go` · `analyzer/facets.go` · `analyzer/gates.go` · the per-step files | system prompt, template, JSON cleaning, pre-flight errors, judged-step prompts/parsers |
@@ -55,7 +55,7 @@ the whole batch pauses (§10).
 
 ## 2. The analyzer contracts
 
-`internal/llm/analyzer/adapter.go:40-102`:
+`internal/llm/analyzer/adapter.go:33-133`:
 
 ```go
 type TypeRef struct {
@@ -87,6 +87,15 @@ type TagQualityJudge interface {
   JudgeTagAudit(ctx context.Context, text string, candidates []TagAuditCandidate) ([]TagAuditResult, error)
 }
 
+type ImageInput struct {
+  MediaType string
+  Data      []byte
+}
+
+type VisionAnalyzer interface {
+  CompleteWithImages(ctx context.Context, system, user string, images []ImageInput, maxOutputTokens int) (string, error)
+}
+
 type AnalysisResult struct {
   Title       string           `json:"title"`
   DocType     string           `json:"type"`
@@ -104,8 +113,9 @@ The runner holds one value per role: `Analyzer` for the analysis calls, `TagAdju
 for the semantic passes served by the model configured under
 `enricher.tag_adjudicator`, `TagLexicalGate` for the context-free gate passes under
 `enricher.tag_lexical_gate`, and `TagQualityJudge` for the document-reading calls under
-`enricher.tag_quality`. Both client implementations satisfy all four. The bullets
-below describe the methods and result fields individually.
+`enricher.tag_quality`. Both client implementations satisfy all five; the vision
+contract has no runner role. The bullets below describe the methods and result
+fields individually.
 
 - `Analyze` — the main call: full text (already reduced), the known document
   types and people types (to constrain the answer), and tag suggestions (the
@@ -187,6 +197,12 @@ below describe the methods and result fields individually.
   same instance, model, and timeout as `JudgeTagQuality`, so the audit can judge
   with the adjudicator disabled; a schedule with no resolved endpoint runs without
   a judge and leaves the flagged dimensions for review.
+- `CompleteWithImages` — sends a text prompt with page images (`ImageInput` carries
+  the wire media type and the raw bytes) to a cataloged vision-capable model and
+  returns the reply text trimmed and stripped of a wrapping code fence. It refuses
+  an uncataloged model, an image without media type or bytes, and a media type the
+  catalog's list rejects; a reply stopped at the output bound returns
+  `*OutputCapError`.
 - `TagDetails` — the typed mirror of `Tags`, one `{term, category}` entry per
   annotated tag. `category` is folded to `topic` / `form_genre` / `place` /
   `person` / `work` / `other` (a missing or unknown value becomes `other`),
@@ -203,7 +219,7 @@ below describe the methods and result fields individually.
   per-document admission tallies (assignments, births, promotions, rejects,
   defers, composition dispositions) the batch settle bookend aggregates.
 
-The factories (`adapter.go:151-191`) require the model registry, look up the
+The factories (`adapter.go:151-219`) require the model registry, look up the
 configured provider/model capabilities, and share one adapter switch on
 `Llm.Adapter`: `"anthropic"` → the Anthropic adapter, anything else → the
 OpenAI-compatible adapter (the default branch — unknown adapter names silently
@@ -211,7 +227,8 @@ mean "openai-compatible"). `NewAnalyzer` takes the prompt template and minimum
 tag count the analysis calls render and builds the Runner's `contentanalyzer`
 capability (including its fallbacks); `NewTagAdjudicator`, `NewTagLexicalGate`, and
 `NewTagQualityJudge` build the three judged roles for the Runner's `tagjudge`
-capability and take no analysis prompt settings.
+capability and take no analysis prompt settings. `NewVisionAnalyzer` builds the
+vision contract with the same registry and no analysis prompt settings.
 
 ---
 
@@ -622,10 +639,11 @@ providers — `provider`, `adapter`, `official_url`, optional `session_header`
 `display_name`, the token limits, the capability flags
 (`max_input_tokens`, `max_output_tokens`, `disable_reasoning`,
 `reasoning_efforts`, `supports_structured_output`, `supports_temperature`,
-`supports_prompt_caching`, `uses_max_completion_tokens` (the OpenAI GPT-5
-family rejects `max_tokens`; the flag makes the adapters send the output
-budget as `max_completion_tokens`), and `uses_responses_endpoint` (the entry
-is served only over the Responses API)), and the optional vendor reasoning
+`supports_prompt_caching`, `supports_vision`, `image_media_types` (the accepted
+image media types, when a source publishes them), `uses_max_completion_tokens`
+(the OpenAI GPT-5 family rejects `max_tokens`; the flag makes the adapters send
+the output budget as `max_completion_tokens`), and `uses_responses_endpoint`
+(the entry is served only over the Responses API)), and the optional vendor reasoning
 shape (`reasoning_toggle`, `reasoning_effort_field`; see §5). Both files are
 versioned wrapper objects (`{"version": 1, "providers": [...]}` /
 `{"version": 1, "models": [...]}`) and may carry an ignored `_comment` hint
@@ -718,14 +736,16 @@ sources and reports the origin of every field it fills:
   tries an exact catalog name first, then URL equality, host, display name and
   a name prefix; an ambiguous match returns candidates for the editor to
   choose. It supplies token limits, the reasoning toggle and effort levels,
-  cache, structured output, temperature, the default protocol
-  (`recommended_api`) and the `max_tokens` field mapping.
+  cache, structured output, temperature, image-input modalities (the vision
+  flag and accepted media types), the default protocol (`recommended_api`) and
+  the `max_tokens` field mapping.
 - **The provider's own `/models` endpoint** — probed with the adapter's auth
   scheme (Bearer, or `x-api-key` plus `anthropic-version`) and an optional
   token the editor asks for. The request never follows redirects and its body
   is size-capped. It supplies the model ids the configured host actually
-  serves and, where the provider publishes them, display names, token limits
-  and effort levels; endpoint values override models.dev's.
+  serves and, where the provider publishes them, display names, token limits,
+  effort levels and image-input support (`capabilities.image_input.supported`,
+  a boolean without a media-type list); endpoint values override models.dev's.
 - **The embedded default catalog** — the vendor reasoning request shape, which
   neither external source publishes (`DefaultReasoningKnob`; `qwen` and
   `zhipu` resolve to their current entries).

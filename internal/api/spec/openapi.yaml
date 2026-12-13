@@ -7396,6 +7396,10 @@ components:
           properties:
             disable_reasoning:
               type: boolean
+            image_media_types:
+              type: array
+              items:
+                type: string
             max_input_tokens:
               type: integer
             max_output_tokens:
@@ -7408,12 +7412,15 @@ components:
               type: boolean
             supports_temperature:
               type: boolean
+            supports_vision:
+              type: boolean
           required:
             - disable_reasoning
             - max_input_tokens
             - max_output_tokens
             - supports_temperature
             - supports_response_schema
+            - supports_vision
         id:
           type: string
       required:
@@ -7503,6 +7510,10 @@ components:
           type: boolean
         display_name:
           type: string
+        image_media_types:
+          type: array
+          items:
+            type: string
         max_input_tokens:
           type: integer
         max_output_tokens:
@@ -7521,6 +7532,8 @@ components:
           type: boolean
         supports_temperature:
           type: boolean
+        supports_vision:
+          type: boolean
         uses_max_completion_tokens:
           type: boolean
         uses_responses_endpoint:
@@ -7536,6 +7549,10 @@ components:
           type: boolean
         display_name:
           type: string
+        image_media_types:
+          type: array
+          items:
+            type: string
         max_input_tokens:
           type: integer
         max_output_tokens:
@@ -7557,6 +7574,8 @@ components:
         supports_structured_output:
           type: boolean
         supports_temperature:
+          type: boolean
+        supports_vision:
           type: boolean
         uses_max_completion_tokens:
           type: boolean

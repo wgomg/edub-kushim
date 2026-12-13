@@ -3,6 +3,7 @@ package analyzer
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -17,8 +18,8 @@ import (
 )
 
 // LlmOpenAiCompatible is the OpenAI-compatible chat-completions implementation of the Analyzer, the
-// TagAdjudicator and TagQualityJudge contracts, gated by the model catalog's capabilities (thinking,
-// temperature, structured output).
+// TagAdjudicator, TagQualityJudge and VisionAnalyzer contracts, gated by the model catalog's capabilities
+// (thinking, temperature, structured output, image input).
 type LlmOpenAiCompatible struct {
 	logger         *log.Logger
 	config         config.ToolConfig
@@ -33,6 +34,40 @@ type LlmOpenAiCompatible struct {
 type openaiChatMessage struct {
 	Role    string `json:"role"`
 	Content string `json:"content"`
+}
+
+// openaiContentPart is one chat-completions content part: the vision call's user turn carries the prompt
+// as a text part and each image as an image_url part holding a base64 data URL.
+type openaiContentPart struct {
+	Type     string          `json:"type"`
+	Text     string          `json:"text,omitempty"`
+	ImageURL *openaiImageURL `json:"image_url,omitempty"`
+}
+
+type openaiImageURL struct {
+	URL string `json:"url"`
+}
+
+// openaiVisionMessage is the vision call's user turn: the only chat turn whose content is a parts array;
+// every other turn stays a string-content openaiChatMessage.
+type openaiVisionMessage struct {
+	Role    string              `json:"role"`
+	Content []openaiContentPart `json:"content"`
+}
+
+// responsesInputPart is one Responses-API input part; this dialect takes the image URL as a plain string
+// and names the parts input_text and input_image.
+type responsesInputPart struct {
+	Type     string `json:"type"`
+	Text     string `json:"text,omitempty"`
+	ImageURL string `json:"image_url,omitempty"`
+}
+
+// responsesVisionInput is the vision call's input item: the Responses dialect carries image parts only
+// here.
+type responsesVisionInput struct {
+	Role    string               `json:"role"`
+	Content []responsesInputPart `json:"content"`
 }
 
 type openaiResponseFormat struct {
@@ -130,7 +165,18 @@ func (l *LlmOpenAiCompatible) buildRequest(messages []openaiChatMessage, temp fl
 		"messages": messages,
 		"stream":   false,
 	}
+	l.applyChatEnvelope(body, temp, maxOutput)
 
+	if l.caps != nil && l.caps.SupportsStructuredOutput {
+		body["response_format"] = &openaiResponseFormat{Type: "json_object"}
+	}
+	return body
+}
+
+// applyChatEnvelope sets the capability-gated fields every chat-completions body carries: the output
+// bound under the catalog's max-tokens field, the temperature pair, and the thinking config. Both the
+// text and the vision builders delegate here, so the gating has one owner.
+func (l *LlmOpenAiCompatible) applyChatEnvelope(body map[string]any, temp float64, maxOutput int) {
 	outputField := "max_tokens"
 	if l.caps != nil && l.caps.UsesMaxCompletionTokens {
 		outputField = "max_completion_tokens"
@@ -142,12 +188,18 @@ func (l *LlmOpenAiCompatible) buildRequest(messages []openaiChatMessage, temp fl
 		body["top_p"] = 1
 	}
 
-	if l.caps != nil && l.caps.SupportsStructuredOutput {
-		body["response_format"] = &openaiResponseFormat{Type: "json_object"}
+	l.addThinkingConfig(body)
+}
+
+// applyResponsesEnvelope sets the capability-gated fields every Responses-API body carries: the temperature
+// pair and the thinking config; that dialect's output bound is a fixed body field.
+func (l *LlmOpenAiCompatible) applyResponsesEnvelope(body map[string]any, temp float64) {
+	if l.caps.SupportsTemperature {
+		body["temperature"] = temp
+		body["top_p"] = 1
 	}
 
 	l.addThinkingConfig(body)
-	return body
 }
 
 // buildResponsesRequest assembles the Responses-API body: the system message
@@ -164,18 +216,69 @@ func (l *LlmOpenAiCompatible) buildResponsesRequest(messages []openaiChatMessage
 		"max_output_tokens": maxOutput,
 		"store":             false,
 	}
-
-	if l.caps.SupportsTemperature {
-		body["temperature"] = temp
-		body["top_p"] = 1
-	}
+	l.applyResponsesEnvelope(body, temp)
 
 	if l.caps.SupportsStructuredOutput {
 		body["text"] = map[string]any{"format": map[string]any{"type": "json_object"}}
 	}
-
-	l.addThinkingConfig(body)
 	return body
+}
+
+// buildVisionRequest assembles the vision call's body in the configured dialect: the user turn carries the
+// prompt and one image part per image, the system turn stays a plain string message, and the capability-gated
+// fields (output bound, temperature, thinking) match buildRequest.
+func (l *LlmOpenAiCompatible) buildVisionRequest(system, user string, images []ImageInput, maxOutput int) map[string]any {
+	parts := make([]openaiContentPart, 0, len(images)+1)
+	parts = append(parts, openaiContentPart{Type: "text", Text: user})
+	for _, image := range images {
+		parts = append(parts, openaiContentPart{
+			Type:     "image_url",
+			ImageURL: &openaiImageURL{URL: imageDataURL(image)},
+		})
+	}
+
+	if l.caps != nil && l.caps.UsesResponsesEndpoint {
+		return l.buildResponsesVisionRequest(system, parts, maxOutput)
+	}
+
+	body := map[string]any{
+		"model": l.llmCfg.Model,
+		"messages": []any{
+			openaiChatMessage{Role: "system", Content: system},
+			openaiVisionMessage{Role: "user", Content: parts},
+		},
+		"stream": false,
+	}
+	l.applyChatEnvelope(body, l.llmCfg.Temperature, maxOutput)
+	return body
+}
+
+// buildResponsesVisionRequest renders the vision parts in the Responses-API dialect: the system prompt
+// becomes instructions, the user parts become one input item, and the output bound is max_output_tokens.
+func (l *LlmOpenAiCompatible) buildResponsesVisionRequest(system string, parts []openaiContentPart, maxOutput int) map[string]any {
+	inputParts := make([]responsesInputPart, 0, len(parts))
+	for _, part := range parts {
+		if part.Type == "image_url" {
+			inputParts = append(inputParts, responsesInputPart{Type: "input_image", ImageURL: part.ImageURL.URL})
+			continue
+		}
+		inputParts = append(inputParts, responsesInputPart{Type: "input_text", Text: part.Text})
+	}
+
+	body := map[string]any{
+		"model":             l.llmCfg.Model,
+		"instructions":      system,
+		"input":             []responsesVisionInput{{Role: "user", Content: inputParts}},
+		"max_output_tokens": maxOutput,
+		"store":             false,
+	}
+	l.applyResponsesEnvelope(body, l.llmCfg.Temperature)
+	return body
+}
+
+// imageDataURL renders an image as the base64 data URL both OpenAI dialects take for image input.
+func imageDataURL(image ImageInput) string {
+	return "data:" + image.MediaType + ";base64," + base64.StdEncoding.EncodeToString(image.Data)
 }
 
 // addThinkingConfig applies the catalog's two-state reasoning policy for the chat and responses dialects:
@@ -364,6 +467,37 @@ func (l *LlmOpenAiCompatible) decodeResponse(body []byte) (*openaiResponse, erro
 // Endpoint returns the provider and model this adapter was configured with.
 func (l *LlmOpenAiCompatible) Endpoint() (string, string) {
 	return l.llmCfg.Provider, l.llmCfg.Model
+}
+
+// CompleteWithImages sends the system and user prompts with the images through the configured dialect and
+// returns the reply text trimmed and stripped of a wrapping code fence. It refuses a model the catalog does
+// not mark as vision-capable and an image whose media type the catalog does not list, so a misconfigured call
+// fails before the request leaves the process. A reply truncated at the output bound fails as an output-cap
+// error.
+func (l *LlmOpenAiCompatible) CompleteWithImages(ctx context.Context, system, user string, images []ImageInput, maxOutputTokens int) (string, error) {
+	if err := checkVisionCall(l.caps, l.llmCfg.Provider, l.llmCfg.Model, images); err != nil {
+		return "", err
+	}
+	if maxOutputTokens <= 0 {
+		return "", fmt.Errorf("max output tokens must be positive, got %d", maxOutputTokens)
+	}
+	if err := checkContentTooLarge(l.caps, system+"\n"+user); err != nil {
+		return "", err
+	}
+
+	maxOutput := clampOutputBudget(l.caps, maxOutputTokens)
+	chatResp, err := l.doRequest(ctx, l.buildVisionRequest(system, user, images, maxOutput))
+	if err != nil {
+		return "", fmt.Errorf("vision completion: %w", err)
+	}
+
+	if len(chatResp.Choices) == 0 || chatResp.Choices[0].Message.Content == "" {
+		return "", fmt.Errorf("empty response from LLM")
+	}
+	if chatResp.Choices[0].FinishReason == "length" {
+		return "", &OutputCapError{Model: l.llmCfg.Model, Cap: maxOutput}
+	}
+	return cleanCodeBlock(strings.TrimSpace(chatResp.Choices[0].Message.Content)), nil
 }
 
 // Analyze runs the document analysis call against the compatible API.

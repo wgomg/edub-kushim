@@ -187,3 +187,52 @@ func TestLLMVerbReasoningToggleRoundTrip(t *testing.T) {
 		t.Errorf("clearing the toggle left it in the catalog: %+v", got)
 	}
 }
+
+// TestLLMVerbVisionFields pins the two image-input fields through the verb: a boolean set and a
+// comma-joined media-type list reach the model catalog, and both read back through get.
+func TestLLMVerbVisionFields(t *testing.T) {
+	runner, configDir := llmTestRunner(t, llmBaseConfig)
+	const visionKey = "models.zai/glm-5.supports_vision"
+	const typesKey = "models.zai/glm-5.image_media_types"
+
+	if err := runner.ExecuteCommand("llm", []string{visionKey, "true"}); err != nil {
+		t.Fatalf("set supports_vision: %v", err)
+	}
+	if err := runner.ExecuteCommand("llm", []string{typesKey, "image/png, image/jpeg"}); err != nil {
+		t.Fatalf("set image_media_types: %v", err)
+	}
+	if err := runner.ExecuteCommand("llm", []string{visionKey}); err != nil {
+		t.Errorf("get supports_vision: %v", err)
+	}
+	if err := runner.ExecuteCommand("llm", []string{typesKey}); err != nil {
+		t.Errorf("get image_media_types: %v", err)
+	}
+
+	modelData, err := os.ReadFile(filepath.Join(configDir, "model_catalog.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc struct {
+		Models []struct {
+			ModelID         string   `json:"model_id"`
+			SupportsVision  bool     `json:"supports_vision"`
+			ImageMediaTypes []string `json:"image_media_types"`
+		} `json:"models"`
+	}
+	if err := json.Unmarshal(modelData, &doc); err != nil {
+		t.Fatalf("decode model catalog: %v", err)
+	}
+	for _, m := range doc.Models {
+		if m.ModelID == "glm-5" {
+			if !m.SupportsVision {
+				t.Errorf("supports_vision did not reach glm-5")
+			}
+			want := []string{"image/png", "image/jpeg"}
+			if len(m.ImageMediaTypes) != len(want) || m.ImageMediaTypes[0] != want[0] || m.ImageMediaTypes[1] != want[1] {
+				t.Errorf("image_media_types = %v, want %v", m.ImageMediaTypes, want)
+			}
+			return
+		}
+	}
+	t.Fatalf("glm-5 missing from %s", modelData)
+}

@@ -29,7 +29,8 @@ const (
 	modelCatalogFile    = "model_catalog.json"
 
 	// catalogVersion is the format version both catalog files must declare to load; the loader rejects any
-	// other or missing value, so bump it alongside a shape change.
+	// other or missing value, so bump it only when a change would break files written for the previous
+	// format — additive optional fields do not.
 	catalogVersion = 1
 )
 
@@ -84,9 +85,8 @@ func (k ReasoningKnob) clone() ReasoningKnob {
 }
 
 // ModelCapability is what a cataloged model allows: reasoning control and
-// effort levels, temperature, prompt caching, structured output, the output
-// bound's request field, the request dialect, and the context and output
-// limits.
+// effort levels, temperature, prompt caching, structured output, image input, the output bound's request
+// field, the request dialect, and the context and output limits.
 type ModelCapability struct {
 	// CanDisableReasoning reports that the provider's request body accepts a
 	// flag to disable thinking/reasoning; when false the adapters send the
@@ -96,8 +96,17 @@ type ModelCapability struct {
 	SupportsTemperature      bool
 	SupportsPromptCaching    bool
 	SupportsStructuredOutput bool
-	MaxInputTokens           int
-	MaxOutputTokens          int
+
+	// SupportsVision reports that the model accepts image input; the vision contract refuses a model this flag
+	// does not mark.
+	SupportsVision bool
+
+	// ImageMediaTypes lists the image media types the autofill sources declared (image/png, …); empty means no
+	// source published formats, so the adapters skip the per-type check.
+	ImageMediaTypes []string
+
+	MaxInputTokens  int
+	MaxOutputTokens int
 
 	// UsesMaxCompletionTokens selects the Chat Completions output bound's
 	// field: OpenAI's GPT-5 family rejects max_tokens and requires
@@ -188,6 +197,8 @@ type modelEntry struct {
 	DisableReasoning         bool             `json:"disable_reasoning,omitempty"`
 	ReasoningEfforts         []string         `json:"reasoning_efforts,omitempty"`
 	SupportsStructuredOutput bool             `json:"supports_structured_output"`
+	SupportsVision           bool             `json:"supports_vision,omitempty"`
+	ImageMediaTypes          []string         `json:"image_media_types,omitempty"`
 	SupportsTemperature      bool             `json:"supports_temperature"`
 	SupportsPromptCaching    bool             `json:"supports_prompt_caching"`
 	UsesMaxCompletionTokens  bool             `json:"uses_max_completion_tokens,omitempty"`
@@ -510,6 +521,8 @@ func entryToCapability(e *modelEntry) *ModelCapability {
 		SupportsTemperature:      e.SupportsTemperature,
 		SupportsPromptCaching:    e.SupportsPromptCaching,
 		SupportsStructuredOutput: e.SupportsStructuredOutput,
+		SupportsVision:           e.SupportsVision,
+		ImageMediaTypes:          e.ImageMediaTypes,
 		MaxInputTokens:           e.MaxInputTokens,
 		MaxOutputTokens:          e.MaxOutputTokens,
 		UsesMaxCompletionTokens:  e.UsesMaxCompletionTokens,

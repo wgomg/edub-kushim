@@ -3,6 +3,7 @@ package analyzer
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -16,9 +17,9 @@ import (
 	"github.com/wgomg/edub-kushim/internal/log"
 )
 
-// LlmAnthropic is the Anthropic Messages-API implementation of the Analyzer, TagAdjudicator and the
-// TagQualityJudge contracts, gated by the model catalog's capabilities (thinking budget, temperature,
-// prompt caching).
+// LlmAnthropic is the Anthropic Messages-API implementation of the Analyzer, TagAdjudicator, TagQualityJudge
+// and VisionAnalyzer contracts, gated by the model catalog's capabilities (thinking budget, temperature,
+// prompt caching, image input).
 type LlmAnthropic struct {
 	logger         *log.Logger
 	config         config.ToolConfig
@@ -33,6 +34,35 @@ type LlmAnthropic struct {
 type anthropicMessage struct {
 	Role    string `json:"role"`
 	Content string `json:"content"`
+}
+
+// anthropicContentPart is one content block of a vision message: the prompt as a text block and each
+// image as an image block carrying a base64 source.
+type anthropicContentPart struct {
+	Type   string                `json:"type"`
+	Text   string                `json:"text,omitempty"`
+	Source *anthropicImageSource `json:"source,omitempty"`
+}
+
+type anthropicImageSource struct {
+	Type      string `json:"type"`
+	MediaType string `json:"media_type"`
+	Data      string `json:"data"`
+}
+
+// anthropicVisionMessage is the vision call's user turn: the only message whose content is a block array;
+// string-content anthropicMessage serves every other call.
+type anthropicVisionMessage struct {
+	Role    string                 `json:"role"`
+	Content []anthropicContentPart `json:"content"`
+}
+
+// anthropicVisionRequest is the vision call's request: the shared capability-gated envelope of the base
+// anthropicRequest plus parts-based messages. The outer Messages field shadows the embedded one in JSON, so
+// the wire body carries the block array.
+type anthropicVisionRequest struct {
+	anthropicRequest
+	Messages []anthropicVisionMessage `json:"messages"`
 }
 
 type anthropicThinkingConfig struct {
@@ -156,14 +186,12 @@ func (l *LlmAnthropic) applyTemperature(reqBody *anthropicRequest, temp float64)
 	}
 }
 
-// buildRequest assembles the request every Anthropic call shares — model,
-// max tokens, messages, system, caching, and the reasoning and temperature
-// gates are set here, never at call sites.
-func (l *LlmAnthropic) buildRequest(system string, messages []anthropicMessage, maxTokens int, temp float64) anthropicRequest {
+// buildEnvelope assembles the capability-gated envelope every Anthropic call shares — model, output
+// bound, system, streaming, caching, reasoning and temperature — leaving the messages to its caller.
+func (l *LlmAnthropic) buildEnvelope(system string, maxTokens int, temp float64) anthropicRequest {
 	reqBody := anthropicRequest{
 		Model:        l.llmCfg.Model,
 		MaxTokens:    maxTokens,
-		Messages:     messages,
 		System:       system,
 		Stream:       false,
 		CacheControl: &cacheControlEphemeral{Type: "ephemeral"},
@@ -173,7 +201,24 @@ func (l *LlmAnthropic) buildRequest(system string, messages []anthropicMessage, 
 	return reqBody
 }
 
-func (l *LlmAnthropic) doRequest(ctx context.Context, reqBody anthropicRequest, errLabel string) (*anthropicResponse, string, error) {
+// buildRequest assembles the request every Anthropic call shares — model, max tokens, messages, system,
+// caching, and the reasoning and temperature gates are set here, never at call sites.
+func (l *LlmAnthropic) buildRequest(system string, messages []anthropicMessage, maxTokens int, temp float64) anthropicRequest {
+	reqBody := l.buildEnvelope(system, maxTokens, temp)
+	reqBody.Messages = messages
+	return reqBody
+}
+
+// buildVisionRequest mirrors buildRequest with parts-based messages, so the reasoning and temperature
+// gates stay identical to every other call.
+func (l *LlmAnthropic) buildVisionRequest(system string, messages []anthropicVisionMessage, maxTokens int, temp float64) anthropicVisionRequest {
+	return anthropicVisionRequest{
+		anthropicRequest: l.buildEnvelope(system, maxTokens, temp),
+		Messages:         messages,
+	}
+}
+
+func (l *LlmAnthropic) doRequest(ctx context.Context, reqBody any, errLabel string) (*anthropicResponse, string, error) {
 	jsonBody, err := json.Marshal(reqBody)
 	if err != nil {
 		return nil, "", fmt.Errorf("marshal request: %w", err)
@@ -254,6 +299,47 @@ func (l *LlmAnthropic) doRequest(ctx context.Context, reqBody anthropicRequest, 
 // Endpoint returns the provider and model this adapter was configured with.
 func (l *LlmAnthropic) Endpoint() (string, string) {
 	return l.llmCfg.Provider, l.llmCfg.Model
+}
+
+// CompleteWithImages sends the system and user prompts with the images through the Messages API and returns
+// the reply text trimmed and stripped of a wrapping code fence. It refuses a model the catalog does not mark
+// as vision-capable and an image whose media type the catalog does not list, so a misconfigured call fails
+// before the request leaves the process. A reply truncated at the output bound fails as an output-cap error.
+func (l *LlmAnthropic) CompleteWithImages(ctx context.Context, system, user string, images []ImageInput, maxOutputTokens int) (string, error) {
+	if err := checkVisionCall(l.caps, l.llmCfg.Provider, l.llmCfg.Model, images); err != nil {
+		return "", err
+	}
+	if maxOutputTokens <= 0 {
+		return "", fmt.Errorf("max output tokens must be positive, got %d", maxOutputTokens)
+	}
+	if err := checkContentTooLarge(l.caps, system+"\n"+user); err != nil {
+		return "", err
+	}
+
+	parts := make([]anthropicContentPart, 0, len(images)+1)
+	parts = append(parts, anthropicContentPart{Type: "text", Text: user})
+	for _, image := range images {
+		parts = append(parts, anthropicContentPart{
+			Type: "image",
+			Source: &anthropicImageSource{
+				Type:      "base64",
+				MediaType: image.MediaType,
+				Data:      base64.StdEncoding.EncodeToString(image.Data),
+			},
+		})
+	}
+
+	maxOutput := clampOutputBudget(l.caps, maxOutputTokens)
+	reqBody := l.buildVisionRequest(system, []anthropicVisionMessage{{Role: "user", Content: parts}}, maxOutput, l.llmCfg.Temperature)
+
+	resp, responseContent, err := l.doRequest(ctx, reqBody, "vision completion")
+	if err != nil {
+		return "", err
+	}
+	if resp.StopReason == "max_tokens" {
+		return "", &OutputCapError{Model: l.llmCfg.Model, Cap: maxOutput}
+	}
+	return responseContent, nil
 }
 
 // Analyze runs the document analysis call against the Anthropic API.

@@ -36,6 +36,9 @@ type endpointModel struct {
 		StructuredOutputs *struct {
 			Supported bool `json:"supported"`
 		} `json:"structured_outputs"`
+		ImageInput *struct {
+			Supported bool `json:"supported"`
+		} `json:"image_input"`
 		Thinking *struct {
 			Supported bool `json:"supported"`
 			Types     struct {
@@ -192,6 +195,10 @@ func endpointFields(model endpointModel) ModelFields {
 	if capabilities := model.Capabilities; capabilities != nil && capabilities.StructuredOutputs != nil {
 		value := capabilities.StructuredOutputs.Supported
 		fields.SupportsStructuredOutput = &value
+	}
+	if capabilities := model.Capabilities; capabilities != nil && capabilities.ImageInput != nil {
+		value := capabilities.ImageInput.Supported
+		fields.SupportsVision = &value
 	}
 	return fields
 }

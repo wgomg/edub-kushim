@@ -2870,6 +2870,7 @@ ModelFields is the model form's suggestion set: every key is the ModelInput JSON
 |---|---|---|
 | `disable_reasoning` | boolean | no |
 | `display_name` | string | no |
+| `image_media_types` | array of string | no |
 | `max_input_tokens` | integer | no |
 | `max_output_tokens` | integer | no |
 | `reasoning_effort_field` | string | no |
@@ -2878,6 +2879,7 @@ ModelFields is the model form's suggestion set: every key is the ModelInput JSON
 | `supports_prompt_caching` | boolean | no |
 | `supports_structured_output` | boolean | no |
 | `supports_temperature` | boolean | no |
+| `supports_vision` | boolean | no |
 | `uses_max_completion_tokens` | boolean | no |
 | `uses_responses_endpoint` | boolean | no |
 
@@ -2889,6 +2891,7 @@ ModelInput is a model's editable catalog fields, mirroring the on-disk entry: it
 |---|---|---|
 | `disable_reasoning` | boolean | no |
 | `display_name` | string | no |
+| `image_media_types` | array of string | no |
 | `max_input_tokens` | integer | no |
 | `max_output_tokens` | integer | no |
 | `model_id` | string | yes |
@@ -2899,6 +2902,7 @@ ModelInput is a model's editable catalog fields, mirroring the on-disk entry: it
 | `supports_prompt_caching` | boolean | no |
 | `supports_structured_output` | boolean | no |
 | `supports_temperature` | boolean | no |
+| `supports_vision` | boolean | no |
 | `uses_max_completion_tokens` | boolean | no |
 | `uses_responses_endpoint` | boolean | no |
 
