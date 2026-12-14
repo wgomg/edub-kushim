@@ -24,7 +24,6 @@ import (
 	"unicode/utf8"
 
 	"github.com/google/uuid"
-	"github.com/wgomg/edub-kushim/internal/cgo"
 	"github.com/wgomg/edub-kushim/internal/config"
 	"github.com/wgomg/edub-kushim/internal/database"
 	"github.com/wgomg/edub-kushim/internal/documents/converter"
@@ -42,7 +41,8 @@ import (
 // This extraction exists solely to allow mock implementations in tests.
 type runner interface {
 	ExtractText(ctx context.Context, path string, mimeType string) (*tools.TextExtractionResult, error)
-	OCR(ctx context.Context, docId, path string, mode ocr.Mode) (*tools.OCRResult, error)
+	OCR(ctx context.Context, docId, path string, mode ocr.Mode, languages []string) (*tools.OCRResult, error)
+	DetectLanguages(ctx context.Context, documentID, path string) ([]string, error)
 	OptimizePdf(ctx context.Context, docId, path string) (*tools.PdfOptimizationResult, error)
 	ConvertToPdf(ctx context.Context, path string, mimeType string) (*string, error)
 }
@@ -64,9 +64,10 @@ type Consumer struct {
 	pageCounter func(path string) int
 }
 
-// File is one file moving through the pipeline: its identity (checksums,
-// MIME type, dates), its temporary derivatives (OCR, optimized and
-// converted PDFs), its eventual storage paths, and the extracted text.
+// File is one file moving through the pipeline: its identity (checksums, MIME type, dates), its temporary
+// derivatives (OCR, optimized and converted PDFs), its eventual storage paths, the extracted text, and the
+// language set OCR should narrow to — seeded from a previous attempt's payload and replaced by a fresh
+// detection.
 type File struct {
 	Name                 string
 	OriginalPath         string
@@ -84,6 +85,7 @@ type File struct {
 	Date                 time.Time
 	FileSize             int64
 	PageCount            int
+	DetectedLanguages    []string
 }
 
 // NewConsumer wires the consumer with the real tool runner; the optimizer
@@ -117,8 +119,8 @@ func NewConsumer(cfg *config.Config, logger *log.Logger, client *database.Client
 		config:      cfg,
 		logger:      logger,
 		client:      client,
-		runner:      tools.NewRunner(logger, cfg, []string{"converter", "textextractor", "ocr", "pdfoptimizer"}),
-		pageCounter: countPages,
+		runner:      tools.NewRunner(logger, cfg, []string{"converter", "textextractor", "ocr", "ocrlangdetect", "pdfoptimizer"}),
+		pageCounter: ocr.CountPages,
 	}, nil
 }
 
@@ -130,18 +132,17 @@ func NewConsumerWithRunner(cfg *config.Config, logger *log.Logger, client *datab
 		logger:      logger,
 		client:      client,
 		runner:      runner,
-		pageCounter: countPages,
+		pageCounter: ocr.CountPages,
 	}, nil
 }
 
-// Process consumes one file end to end and returns it enriched with the
-// storage paths, document row id and extracted text. Every failure moves
-// the original into errors and wraps the cause in a task error carrying
-// the document id; after placement, the row commit and the file moves are
-// one transaction rolled back together on failure. documentID is the
-// caller's UUID, used in paths and logs. report must be non-nil; pass
-// task.NoopProgress to report nothing.
-func (c *Consumer) Process(ctx context.Context, file File, documentID string, report task.ProgressFunc) (File, error) {
+// Process consumes one file end to end and returns it enriched with the storage paths, document row id and
+// extracted text. Every failure moves the original into errors and wraps the cause in a task error carrying
+// the document id; after placement, the row commit and the file moves are one transaction rolled back
+// together on failure. documentID is the caller's UUID, used in paths and logs. taskID names the consume
+// task the detected language set is parked on; it may be empty, in which case the set is not persisted.
+// report must be non-nil; pass task.NoopProgress to report nothing.
+func (c *Consumer) Process(ctx context.Context, file File, documentID, taskID string, report task.ProgressFunc) (File, error) {
 	start := time.Now()
 	c.logger.Info(documentID, "starting consumption for file %s", file.OriginalPath)
 
@@ -172,7 +173,7 @@ func (c *Consumer) Process(ctx context.Context, file File, documentID string, re
 		return file, &task.Error{ReqID: documentID, Err: err}
 	}
 
-	file, err = c.extractText(ctx, file, documentID, report)
+	file, err = c.extractText(ctx, file, documentID, taskID, report)
 	if err != nil {
 		MoveFailedFile(c.config.Storage.StorageDir, file.OriginalPath, "", c.logger, &documentID)
 		return file, &task.Error{ReqID: documentID, Err: err}
@@ -616,7 +617,7 @@ func (c *Consumer) convertToPdf(ctx context.Context, file File, documentID strin
 	return file, nil
 }
 
-func (c *Consumer) extractText(ctx context.Context, file File, documentID string, report task.ProgressFunc) (File, error) {
+func (c *Consumer) extractText(ctx context.Context, file File, documentID, taskID string, report task.ProgressFunc) (File, error) {
 	memBefore := log.ReadMemSnapshot()
 
 	extractPath := file.OriginalPath
@@ -633,7 +634,7 @@ func (c *Consumer) extractText(ctx context.Context, file File, documentID string
 	if mime.IsImage(file.MimeType) {
 		c.logger.Info(documentID, "image file %s, proceeding directly to OCR", file.Name)
 		file.PageCount = 1
-		return c.ocrAndReextract(ctx, file, documentID, memBefore, memBefore, report, ocr.ModeMissingText)
+		return c.ocrAndReextract(ctx, file, documentID, taskID, memBefore, memBefore, report, ocr.ModeMissingText)
 	}
 
 	report("extract-text", "", 0)
@@ -679,18 +680,31 @@ func (c *Consumer) extractText(ctx context.Context, file File, documentID string
 
 	if extractResult.Garbled {
 		c.logger.Info(documentID, "garbled text in %s could not be repaired, forcing OCR", file.Name)
-		return c.ocrAndReextract(ctx, file, documentID, memAfterExtract, memBefore, report, ocr.ModeForce)
+		return c.ocrAndReextract(ctx, file, documentID, taskID, memAfterExtract, memBefore, report, ocr.ModeForce)
 	}
 
 	c.logger.Info(documentID, "no text extracted from %s, OCR needed", file.Name)
-	return c.ocrAndReextract(ctx, file, documentID, memAfterExtract, memBefore, report, ocr.ModeMissingText)
+	return c.ocrAndReextract(ctx, file, documentID, taskID, memAfterExtract, memBefore, report, ocr.ModeMissingText)
 }
 
-func (c *Consumer) ocrAndReextract(ctx context.Context, file File, documentID string, memBeforeOCR, memBeforeAll log.MemSnapshot, report task.ProgressFunc, mode ocr.Mode) (File, error) {
+func (c *Consumer) ocrAndReextract(ctx context.Context, file File, documentID, taskID string, memBeforeOCR, memBeforeAll log.MemSnapshot, report task.ProgressFunc, mode ocr.Mode) (File, error) {
 	ocrInputPath := file.OriginalPath
 	if file.ConvertedPdfTmpPath != nil {
 		ocrInputPath = *file.ConvertedPdfTmpPath
 	}
+
+	languages := file.DetectedLanguages
+	if len(languages) == 0 {
+		detected, err := c.runner.DetectLanguages(ctx, documentID, ocrInputPath)
+		if err != nil {
+			c.logger.Warn(documentID, "pre-OCR language detection failed, using the full language list: %v", err)
+		} else if len(detected) > 0 {
+			languages = detected
+			file.DetectedLanguages = detected
+			c.persistDetectedLanguages(ctx, taskID, detected)
+		}
+	}
+
 	// Per-page progress is deferred to a follow-up plan: the internal-ocr
 	// subprocess streams "OCR page N/M" lines to the logs every 10 pages, but
 	// they are not wired into the progress callback yet. Report the step with
@@ -700,7 +714,7 @@ func (c *Consumer) ocrAndReextract(ctx context.Context, file File, documentID st
 	} else {
 		report("ocr", "", 0)
 	}
-	ocrResult, err := c.runner.OCR(ctx, documentID, ocrInputPath, mode)
+	ocrResult, err := c.runner.OCR(ctx, documentID, ocrInputPath, mode, languages)
 	memAfterOCR := log.ReadMemSnapshot()
 	c.logger.Debug(documentID, "OCR: %s (RSS now %s)", log.FormatMemDelta(memBeforeOCR, memAfterOCR), log.FormatBytes(memAfterOCR.RSS))
 	if err != nil {
@@ -735,18 +749,29 @@ func (c *Consumer) ocrAndReextract(ctx context.Context, file File, documentID st
 	return file, nil
 }
 
-func countPages(path string) int {
-	mupdfCtx, err := cgo.NewMuContext()
-	if err != nil {
-		return 0
+// persistDetectedLanguages parks the detected language set on the consume task's payload so a retry reuses
+// it without a second vision call. The write is best-effort: a task id with no running row (direct CLI
+// runs) or a failed write only costs a repeated detection.
+func (c *Consumer) persistDetectedLanguages(ctx context.Context, taskID string, languages []string) {
+	if taskID == "" {
+		return
 	}
-	defer mupdfCtx.Close()
 
-	doc, err := mupdfCtx.OpenMuDocument(path)
+	payload, err := json.Marshal(languages)
 	if err != nil {
-		return 0
+		c.logger.Debug("", "marshal detected languages: %v", err)
+		return
 	}
-	defer doc.Close(mupdfCtx)
 
-	return doc.NumPages(mupdfCtx)
+	rows, err := c.client.UpdateTaskPayloadLanguages(ctx, database.UpdateTaskPayloadLanguagesParams{
+		Languages: payload,
+		TaskID:    taskID,
+	})
+	if err != nil {
+		c.logger.Debug("", "persist detected languages for task %s: %v", taskID, err)
+		return
+	}
+	if rows == 0 {
+		c.logger.Debug("", "detected languages not persisted: task %s is not running", taskID)
+	}
 }

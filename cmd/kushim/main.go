@@ -58,7 +58,7 @@ func main() {
 	}
 
 	if commandName == "internal-ocr" {
-		var inputPath, outputPath, languagesStr, dataDir, ocrWorkersStr string
+		var inputPath, outputPath, languagesStr, dataDir, ocrWorkersStr, renderPagesStr, outputDir string
 		for i := 0; i < len(args); i++ {
 			switch args[i] {
 			case "--input":
@@ -86,7 +86,33 @@ func main() {
 					ocrWorkersStr = args[i+1]
 					i++
 				}
+			case "--render-pages":
+				if i+1 < len(args) {
+					renderPagesStr = args[i+1]
+					i++
+				}
+			case "--output-dir":
+				if i+1 < len(args) {
+					outputDir = args[i+1]
+					i++
+				}
 			}
+		}
+		if renderPagesStr != "" {
+			pages, err := parsePageList(renderPagesStr)
+			if err != nil {
+				_, _ = fmt.Fprintf(os.Stderr, "invalid --render-pages value %q: %v\n", renderPagesStr, err)
+				os.Exit(1)
+			}
+			if inputPath == "" || outputDir == "" {
+				_, _ = fmt.Fprintf(os.Stderr, "usage: kushim internal-ocr --input <file> --render-pages <page,page,...> --output-dir <path>\n")
+				os.Exit(1)
+			}
+			if err := ocr.RenderSamplePages(inputPath, pages, outputDir); err != nil {
+				_, _ = fmt.Fprintf(os.Stderr, "render pages: %v\n", err)
+				os.Exit(1)
+			}
+			return
 		}
 		if inputPath == "" || outputPath == "" || languagesStr == "" || dataDir == "" {
 			_, _ = fmt.Fprintf(os.Stderr, "usage: kushim internal-ocr --input <file> --output <file> --languages <lang,lang> --datadir <path>\n")
@@ -276,4 +302,18 @@ func main() {
 		_, _ = fmt.Fprintf(os.Stderr, "Error: %v\n", err)
 		os.Exit(1)
 	}
+}
+
+// parsePageList parses the comma-separated zero-based page indices of the internal-ocr render mode.
+func parsePageList(csv string) ([]int, error) {
+	fields := strings.Split(csv, ",")
+	pages := make([]int, 0, len(fields))
+	for _, field := range fields {
+		page, err := strconv.Atoi(strings.TrimSpace(field))
+		if err != nil {
+			return nil, fmt.Errorf("page %q: %w", field, err)
+		}
+		pages = append(pages, page)
+	}
+	return pages, nil
 }

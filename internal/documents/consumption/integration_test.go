@@ -50,7 +50,7 @@ func (r *integrationTestRunner) ExtractText(ctx context.Context, path string, _ 
 	return &tools.TextExtractionResult{Text: &text, Garbled: r.extractTextGarbled}, nil
 }
 
-func (r *integrationTestRunner) OCR(ctx context.Context, docId, path string, mode ocr.Mode) (*tools.OCRResult, error) {
+func (r *integrationTestRunner) OCR(ctx context.Context, docId, path string, mode ocr.Mode, _ []string) (*tools.OCRResult, error) {
 	r.ocrCalls++
 	r.ocrMode = mode
 	if r.ocrErr != nil {
@@ -63,6 +63,10 @@ func (r *integrationTestRunner) OCR(ctx context.Context, docId, path string, mod
 		p = tmp
 	}
 	return &tools.OCRResult{Success: true, TmpPath: &p}, nil
+}
+
+func (r *integrationTestRunner) DetectLanguages(ctx context.Context, documentID, path string) ([]string, error) {
+	return nil, nil
 }
 
 func (r *integrationTestRunner) OptimizePdf(ctx context.Context, docId, path string) (*tools.PdfOptimizationResult, error) {
@@ -128,7 +132,7 @@ func TestConsumerProcessHappyPath(t *testing.T) {
 	testutil.AssertNoError(t, err, "file from path")
 
 	docID := uuid.New().String()
-	processed, err := consumer.Process(ctx, file, docID, task.NoopProgress)
+	processed, err := consumer.Process(ctx, file, docID, "", task.NoopProgress)
 	testutil.AssertNoError(t, err, "consumer process")
 	testutil.AssertEqual(t, processed.DocumentID, docID, "document ID")
 
@@ -204,13 +208,13 @@ func TestConsumerDuplicateDetection(t *testing.T) {
 	pdfPath := filepath.Join(cfg.Storage.ConsumptionDir, "dup.pdf")
 	os.WriteFile(pdfPath, testutil.MinimalTextPDF("Same content same checksums"), 0644)
 	file1, _ := FileFromPath(pdfPath)
-	_, err := consumer.Process(ctx, file1, uuid.New().String(), task.NoopProgress)
+	_, err := consumer.Process(ctx, file1, uuid.New().String(), "", task.NoopProgress)
 	testutil.AssertNoError(t, err, "first process")
 
 	pdfPath2 := filepath.Join(cfg.Storage.ConsumptionDir, "dup2.pdf")
 	os.WriteFile(pdfPath2, testutil.MinimalTextPDF("Same content same checksums"), 0644)
 	file2, _ := FileFromPath(pdfPath2)
-	_, err = consumer.Process(ctx, file2, uuid.New().String(), task.NoopProgress)
+	_, err = consumer.Process(ctx, file2, uuid.New().String(), "", task.NoopProgress)
 	testutil.AssertError(t, err, "second process should fail as duplicate")
 
 	count := docCount(t, client.Queries)
@@ -237,7 +241,7 @@ func TestConsumerEmptyTextGoesToOcr(t *testing.T) {
 	pdfPath := filepath.Join(cfg.Storage.ConsumptionDir, "ocr-test.pdf")
 	os.WriteFile(pdfPath, testutil.MinimalTextPDF("Needs OCR"), 0644)
 	file, _ := FileFromPath(pdfPath)
-	_, err := consumer.Process(context.Background(), file, uuid.New().String(), task.NoopProgress)
+	_, err := consumer.Process(context.Background(), file, uuid.New().String(), "", task.NoopProgress)
 	testutil.AssertNoError(t, err, "process with OCR fallback")
 	testutil.AssertEqual(t, runner.ocrMode, ocr.ModeMissingText, "empty-text OCR mode")
 }
@@ -252,7 +256,7 @@ func TestConsumerGarbledPDFTextForcesOCR(t *testing.T) {
 	pdfPath := filepath.Join(cfg.Storage.ConsumptionDir, "garbled.pdf")
 	os.WriteFile(pdfPath, testutil.MinimalTextPDF("Garbled text layer"), 0644)
 	file, _ := FileFromPath(pdfPath)
-	_, err := consumer.Process(context.Background(), file, uuid.New().String(), task.NoopProgress)
+	_, err := consumer.Process(context.Background(), file, uuid.New().String(), "", task.NoopProgress)
 	testutil.AssertNoError(t, err, "process garbled PDF")
 	testutil.AssertEqual(t, runner.ocrMode, ocr.ModeForce, "garbled-text OCR mode")
 	testutil.AssertEqual(t, runner.ocrCalls, 1, "garbled text after OCR must not trigger another OCR run")
@@ -272,7 +276,7 @@ func TestConsumerGarbledNonPDFTextIsStoredWithoutOCR(t *testing.T) {
 	file, err := FileFromPath(docxPath)
 	testutil.AssertNoError(t, err, "file from path")
 	docID := uuid.New().String()
-	_, err = consumer.Process(context.Background(), file, docID, task.NoopProgress)
+	_, err = consumer.Process(context.Background(), file, docID, "", task.NoopProgress)
 	testutil.AssertNoError(t, err, "process garbled DOCX")
 	testutil.AssertEqual(t, runner.ocrCalls, 0, "no OCR path exists for directly extracted formats")
 
@@ -292,7 +296,7 @@ func TestConsumerTextExtractionFailure(t *testing.T) {
 	pdfPath := filepath.Join(cfg.Storage.ConsumptionDir, "fail.pdf")
 	os.WriteFile(pdfPath, testutil.MinimalTextPDF("Will fail"), 0644)
 	file, _ := FileFromPath(pdfPath)
-	_, err := consumer.Process(context.Background(), file, uuid.New().String(), task.NoopProgress)
+	_, err := consumer.Process(context.Background(), file, uuid.New().String(), "", task.NoopProgress)
 	testutil.AssertError(t, err, "extraction error should fail")
 
 	// File should be moved to error quarantine
@@ -314,7 +318,7 @@ func TestConsumerFileNotFound(t *testing.T) {
 		Name: "missing.pdf", OriginalPath: "/tmp/nonexistent-test-file.pdf",
 		MimeType: "application/pdf", Date: time.Now(),
 	}
-	_, err := consumer.Process(context.Background(), file, uuid.New().String(), task.NoopProgress)
+	_, err := consumer.Process(context.Background(), file, uuid.New().String(), "", task.NoopProgress)
 	testutil.AssertError(t, err, "missing file should fail")
 }
 
@@ -369,7 +373,7 @@ func TestConsumerProcessImageFile(t *testing.T) {
 	testutil.AssertEqual(t, file.MimeType, "image/png", "original type")
 
 	docID := uuid.New().String()
-	processed, err := consumer.Process(ctx, file, docID, task.NoopProgress)
+	processed, err := consumer.Process(ctx, file, docID, "", task.NoopProgress)
 	testutil.AssertNoError(t, err, "process image")
 
 	t.Run("document record created", func(t *testing.T) {
@@ -681,7 +685,7 @@ func TestConsumerProcessDocxFile(t *testing.T) {
 	testutil.AssertEqual(t, file.MimeType, "application/vnd.openxmlformats-officedocument.wordprocessingml.document", "original type")
 
 	docID := uuid.New().String()
-	processed, err := consumer.Process(context.Background(), file, docID, task.NoopProgress)
+	processed, err := consumer.Process(context.Background(), file, docID, "", task.NoopProgress)
 	testutil.AssertNoError(t, err, "process docx")
 
 	t.Run("document record created", func(t *testing.T) {
@@ -735,7 +739,7 @@ func TestConsumerProcessOdtFile(t *testing.T) {
 	testutil.AssertEqual(t, file.MimeType, "application/vnd.oasis.opendocument.text", "original type")
 
 	docID := uuid.New().String()
-	processed, err := consumer.Process(context.Background(), file, docID, task.NoopProgress)
+	processed, err := consumer.Process(context.Background(), file, docID, "", task.NoopProgress)
 	testutil.AssertNoError(t, err, "process odt")
 
 	t.Run("document record created", func(t *testing.T) {
@@ -800,7 +804,7 @@ func TestConsumerProcessDocxFileDisabledConverter(t *testing.T) {
 	testutil.AssertNoError(t, err, "file from path")
 
 	docID := uuid.New().String()
-	processed, err := consumer.Process(context.Background(), file, docID, task.NoopProgress)
+	processed, err := consumer.Process(context.Background(), file, docID, "", task.NoopProgress)
 	testutil.AssertNoError(t, err, "process docx with converter disabled")
 
 	t.Run("document record created with original type", func(t *testing.T) {
@@ -839,7 +843,7 @@ func TestConsumerConvertToPdfFailure(t *testing.T) {
 	testutil.CreateMinimalDocx(t, docxPath, "Hello")
 
 	file, _ := FileFromPath(docxPath)
-	_, err := consumer.Process(context.Background(), file, uuid.New().String(), task.NoopProgress)
+	_, err := consumer.Process(context.Background(), file, uuid.New().String(), "", task.NoopProgress)
 	testutil.AssertError(t, err, "conversion error should fail")
 
 	if _, err := os.Stat(docxPath); !os.IsNotExist(err) {

@@ -135,6 +135,12 @@ The ingestion pipeline: which files are accepted and which tools process them.
   (tessdata location); `timeout`; `ocr_workers` (parallel page workers per document —
   `0`/unset = auto: `cgroup-aware CPU count / (max_concurrent_batches × (consumer.workers + enricher.workers))`,
   clamped to twice the CPU count and to the document's tile count).
+- `consumer.ocr.language_detection` — optional pre-OCR language identification: `enabled`
+  (default `false`), `timeout` (seconds, default `30`; `0` = no deadline), `max_retries`
+  (default `3`), and `llm` (`adapter`, `provider`, `model`, `token`, `request_delay`).
+  The model must be cataloged with image input; a failed or inconclusive detection falls
+  back to the full `consumer.ocr.languages` list. Also editable under Settings → Processing
+  → Language detection.
 - `thumbnail` — `enabled` (default `true`), engine (`mupdf`, the implemented one), `dpi`
   (`72`), `max_width` (`400` px; height follows a fixed 3:4 crop), `quality` (`80`,
   JPEG 1–100), `timeout` (`30`), `workers` (`1`), and the scheduled backfill:

@@ -39,7 +39,7 @@ func TestOcrMyPdfProcessPageModeFlags(t *testing.T) {
 			if err != nil {
 				t.Fatalf("NewOcrMyPdf: %v", err)
 			}
-			out, err := engine.Process(context.Background(), "doc-1", filepath.Join(dir, "input.pdf"), tt.mode)
+			out, err := engine.Process(context.Background(), "doc-1", filepath.Join(dir, "input.pdf"), tt.mode, nil)
 			if err != nil {
 				t.Fatalf("Process: %v", err)
 			}

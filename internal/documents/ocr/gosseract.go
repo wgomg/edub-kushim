@@ -54,16 +54,18 @@ func NewGosseract(logger *log.Logger, cfg config.ToolConfig, optimizerCmd string
 }
 
 // Process forks the internal-ocr verb over the document and returns the searchable PDF's temp path. PDFs
-// only; the internal-ocr verb accepts images directly. The engine rasterizes every page and rebuilds the
-// text layer, so both modes behave as force.
-func (o *Gosseract) Process(ctx context.Context, docId, path string, _ Mode) (*string, error) {
+// only; the internal-ocr verb accepts images directly. languages narrows the run to the detected set and
+// nil or empty uses the configured list; the tessdata setup always ensures the configured superset, so a
+// fallback run still finds every pack. The engine rasterizes every page and rebuilds the text layer, so
+// both modes behave as force.
+func (o *Gosseract) Process(ctx context.Context, docId, path string, _ Mode, languages []string) (*string, error) {
 	if err := EnsureLanguages(o.logger, o.dataDir, o.languages); err != nil {
 		return nil, fmt.Errorf("tessdata setup: %w", err)
 	}
 
 	outPath := filepath.Join(os.TempDir(), "ocr_"+uuid.New().String()+".pdf")
 
-	langStr := LangString(o.languages)
+	langStr := LangString(effectiveLanguages(o.languages, languages))
 	cmd := exec.CommandContext(ctx, os.Args[0], "internal-ocr",
 		"--input", path,
 		"--output", outPath,

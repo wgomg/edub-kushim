@@ -84,3 +84,12 @@ func downloadTessdata(url, dest string) error {
 func LangString(languages []string) string {
 	return strings.Join(languages, "+")
 }
+
+// effectiveLanguages returns the per-call language set when the caller narrowed the run, else the engine's
+// configured list.
+func effectiveLanguages(configured, perCall []string) []string {
+	if len(perCall) > 0 {
+		return perCall
+	}
+	return configured
+}

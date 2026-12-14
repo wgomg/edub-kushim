@@ -1147,11 +1147,21 @@ type PdfOptimizerResponse struct {
 
 // OCRResponse is the OCR section's API view.
 type OCRResponse struct {
-	Engine     string   `json:"engine"`
-	Languages  []string `json:"languages"`
-	DataDir    string   `json:"data_dir"`
-	Timeout    int      `json:"timeout"`
-	OcrWorkers int      `json:"ocr_workers"`
+	Engine            string                          `json:"engine"`
+	Languages         []string                        `json:"languages"`
+	DataDir           string                          `json:"data_dir"`
+	Timeout           int                             `json:"timeout"`
+	OcrWorkers        int                             `json:"ocr_workers"`
+	LanguageDetection LanguageDetectionConfigResponse `json:"language_detection"`
+}
+
+// LanguageDetectionConfigResponse is the pre-OCR vision language detection section's API view; the llm
+// model must be cataloged with image input, or every detection fails and OCR falls back to the full list.
+type LanguageDetectionConfigResponse struct {
+	Enabled    bool                `json:"enabled"`
+	Timeout    int                 `json:"timeout"`
+	MaxRetries int                 `json:"max_retries"`
+	Llm        LlmEndpointResponse `json:"llm"`
 }
 
 // ThumbnailConfigResponse is the thumbnail section's API view.
@@ -1184,30 +1194,31 @@ type EnricherConfigResponse struct {
 
 // TagQualityConfigResponse is the quality judge's API view.
 type TagQualityConfigResponse struct {
-	Enabled    bool                      `json:"enabled"`
-	Timeout    int                       `json:"timeout"`
-	MaxRetries int                       `json:"max_retries"`
-	Llm        TagAdjudicatorLlmResponse `json:"llm"`
+	Enabled    bool                `json:"enabled"`
+	Timeout    int                 `json:"timeout"`
+	MaxRetries int                 `json:"max_retries"`
+	Llm        LlmEndpointResponse `json:"llm"`
 }
 
 // TagAdjudicatorConfigResponse is the adjudicator section's API view.
 type TagAdjudicatorConfigResponse struct {
-	Enabled    bool                      `json:"enabled"`
-	Timeout    int                       `json:"timeout"`
-	MaxRetries int                       `json:"max_retries"`
-	Llm        TagAdjudicatorLlmResponse `json:"llm"`
+	Enabled    bool                `json:"enabled"`
+	Timeout    int                 `json:"timeout"`
+	MaxRetries int                 `json:"max_retries"`
+	Llm        LlmEndpointResponse `json:"llm"`
 }
 
 // TagLexicalGateConfigResponse is the lexical gate section's API view: active while the adjudicator is
 // enabled, with no toggle of its own.
 type TagLexicalGateConfigResponse struct {
-	Timeout    int                       `json:"timeout"`
-	MaxRetries int                       `json:"max_retries"`
-	Llm        TagAdjudicatorLlmResponse `json:"llm"`
+	Timeout    int                 `json:"timeout"`
+	MaxRetries int                 `json:"max_retries"`
+	Llm        LlmEndpointResponse `json:"llm"`
 }
 
-// TagAdjudicatorLlmResponse is one LLM endpoint of the judged steps.
-type TagAdjudicatorLlmResponse struct {
+// LlmEndpointResponse is the reduced LLM endpoint view the judged roles and language detection share:
+// adapter, provider, model, token and request delay, without the analyzer's temperature and reasoning.
+type LlmEndpointResponse struct {
 	Adapter      string  `json:"adapter"`
 	Provider     string  `json:"provider"`
 	Model        string  `json:"model"`
@@ -1384,6 +1395,14 @@ func ConfigResponseFrom(cfg *config.Config) ConfigResponse {
 	resp.Consumer.OCR.DataDir = cfg.Consumer.OCR.DataDir
 	resp.Consumer.OCR.Timeout = cfg.Consumer.OCR.Timeout
 	resp.Consumer.OCR.OcrWorkers = cfg.Consumer.OCR.OcrWorkers
+	resp.Consumer.OCR.LanguageDetection.Enabled = cfg.Consumer.OCR.LanguageDetection.Enabled
+	resp.Consumer.OCR.LanguageDetection.Timeout = cfg.Consumer.OCR.LanguageDetection.Timeout
+	resp.Consumer.OCR.LanguageDetection.MaxRetries = cfg.Consumer.OCR.LanguageDetection.MaxRetries
+	resp.Consumer.OCR.LanguageDetection.Llm.Adapter = cfg.Consumer.OCR.LanguageDetection.Llm.Adapter
+	resp.Consumer.OCR.LanguageDetection.Llm.Provider = cfg.Consumer.OCR.LanguageDetection.Llm.Provider
+	resp.Consumer.OCR.LanguageDetection.Llm.Model = cfg.Consumer.OCR.LanguageDetection.Llm.Model
+	resp.Consumer.OCR.LanguageDetection.Llm.Token = cfg.Consumer.OCR.LanguageDetection.Llm.Token
+	resp.Consumer.OCR.LanguageDetection.Llm.RequestDelay = cfg.Consumer.OCR.LanguageDetection.Llm.RequestDelay
 	resp.Consumer.Thumbnail.Enabled = cfg.Consumer.Thumbnail.Enabled
 	resp.Consumer.Thumbnail.Engine = cfg.Consumer.Thumbnail.Engine
 	resp.Consumer.Thumbnail.DPI = cfg.Consumer.Thumbnail.DPI

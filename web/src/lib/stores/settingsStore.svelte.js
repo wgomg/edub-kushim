@@ -37,6 +37,7 @@ function closeTray() {
 function ensureAll() {
 	ensureFallbacksArray();
 	ensureThumbnailBlock();
+	ensureLanguageDetectionBlock();
 	ensureMirrorBlock();
 	ensureKnowledgeBase();
 	ensureTagReconcileBlock();
@@ -86,6 +87,19 @@ function ensureThumbnailBlock() {
 		workers: 1,
 		backfill_interval: 0,
 		backfill_time: '02:00'
+	};
+}
+
+function ensureLanguageDetectionBlock() {
+	if (!cfg) return;
+	if (!cfg.consumer) cfg.consumer = {};
+	if (!cfg.consumer.ocr) cfg.consumer.ocr = {};
+	if (cfg.consumer.ocr.language_detection) return;
+	cfg.consumer.ocr.language_detection = {
+		enabled: false,
+		timeout: 30,
+		max_retries: 3,
+		llm: { adapter: '', provider: '', model: '', token: '', request_delay: 0 }
 	};
 }
 
@@ -212,6 +226,19 @@ function bodyFromConfig() {
 		'consumer.ocr.data_dir': cfg.consumer.ocr.data_dir,
 		'consumer.ocr.timeout': Number(cfg.consumer.ocr.timeout),
 		'consumer.ocr.ocr_workers': Number(cfg.consumer.ocr.ocr_workers),
+		'consumer.ocr.language_detection.enabled': cfg.consumer.ocr.language_detection.enabled,
+		'consumer.ocr.language_detection.timeout': Number(cfg.consumer.ocr.language_detection.timeout),
+		'consumer.ocr.language_detection.max_retries': Number(
+			cfg.consumer.ocr.language_detection.max_retries
+		),
+		'consumer.ocr.language_detection.llm.adapter': cfg.consumer.ocr.language_detection.llm.adapter,
+		'consumer.ocr.language_detection.llm.provider':
+			cfg.consumer.ocr.language_detection.llm.provider,
+		'consumer.ocr.language_detection.llm.model': cfg.consumer.ocr.language_detection.llm.model,
+		'consumer.ocr.language_detection.llm.token': cfg.consumer.ocr.language_detection.llm.token,
+		'consumer.ocr.language_detection.llm.request_delay': Number(
+			cfg.consumer.ocr.language_detection.llm.request_delay
+		),
 		'knowledgebase.sources': cfg.knowledgebase.sources.filter(Boolean),
 		'consumer.workers': Number(cfg.consumer.workers),
 		'consumer.max_files_per_batch': Number(cfg.consumer.max_files_per_batch),

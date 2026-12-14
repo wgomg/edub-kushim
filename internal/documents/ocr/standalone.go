@@ -6,7 +6,6 @@ import (
 	"bytes"
 	"fmt"
 	"image"
-	"image/jpeg"
 	"image/png"
 	"math"
 	"os"
@@ -25,6 +24,10 @@ import (
 
 	"github.com/wgomg/edub-kushim/internal/cgo"
 )
+
+// sampleRenderDPI is the fixed resolution of the language-detection sample pages: high enough for a
+// vision model to read the script, low enough to keep the page JPEGs small.
+const sampleRenderDPI = 150
 
 const (
 	ocrDPI    = 200
@@ -332,6 +335,52 @@ chunkLoop:
 	if err := mupdfCtx.JoinPDFs(outputPath, chunkPaths); err != nil {
 		_ = os.Remove(outputPath)
 		return fmt.Errorf("join chunks: %w", err)
+	}
+	return nil
+}
+
+// RenderSamplePages renders the given zero-based page indices of a PDF to JPEG files in outputDir, one
+// file per page named page-<index>.jpg. It is the render-only mode of the internal-ocr verb: the language
+// detector forks it so page rendering stays in a child process. Every index must be inside the document;
+// nothing is written for an out-of-range page.
+func RenderSamplePages(inputPath string, pages []int, outputDir string) error {
+	if len(pages) == 0 {
+		return fmt.Errorf("no pages requested")
+	}
+
+	mupdfCtx, err := cgo.NewMuContext()
+	if err != nil {
+		return fmt.Errorf("mupdf context: %w", err)
+	}
+	defer mupdfCtx.Close()
+
+	doc, err := mupdfCtx.OpenMuDocument(inputPath)
+	if err != nil {
+		return fmt.Errorf("open PDF: %w", err)
+	}
+	defer doc.Close(mupdfCtx)
+
+	numPages := doc.NumPages(mupdfCtx)
+	for _, page := range pages {
+		if page < 0 || page >= numPages {
+			return fmt.Errorf("page %d out of range (document has %d pages)", page, numPages)
+		}
+
+		w, h, samples, pixmap, err := doc.RenderPage(mupdfCtx, page, sampleRenderDPI)
+		cgo.FreePixmap(mupdfCtx, pixmap)
+		if err != nil {
+			return fmt.Errorf("page %d: render error: %w", page, err)
+		}
+
+		data, err := encodeJPEG(samplesToRGBA(samples, w, h), 80)
+		if err != nil {
+			return fmt.Errorf("page %d: JPEG encode error: %w", page, err)
+		}
+
+		dest := samplePageFile(outputDir, page)
+		if err := os.WriteFile(dest, data, 0o644); err != nil {
+			return fmt.Errorf("page %d: write %s: %w", page, dest, err)
+		}
 	}
 	return nil
 }
@@ -710,15 +759,6 @@ func samplesToGray(samples []byte, w, h int) *image.Gray {
 func encodePNG(img image.Image) ([]byte, error) {
 	var buf bytes.Buffer
 	err := png.Encode(&buf, img)
-	if err != nil {
-		return nil, err
-	}
-	return buf.Bytes(), nil
-}
-
-func encodeJPEG(img image.Image, quality int) ([]byte, error) {
-	var buf bytes.Buffer
-	err := jpeg.Encode(&buf, img, &jpeg.Options{Quality: quality})
 	if err != nil {
 		return nil, err
 	}

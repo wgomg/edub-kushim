@@ -114,8 +114,9 @@ for the semantic passes served by the model configured under
 `enricher.tag_adjudicator`, `TagLexicalGate` for the context-free gate passes under
 `enricher.tag_lexical_gate`, and `TagQualityJudge` for the document-reading calls under
 `enricher.tag_quality`. Both client implementations satisfy all five; the vision
-contract has no runner role. The bullets below describe the methods and result
-fields individually.
+contract is used by the runner's `ocrlangdetect` capability for pre-OCR language
+detection ([ocr-pipeline.md §3](ocr-pipeline.md#pre-ocr-language-detection)). The bullets
+below describe the methods and result fields individually.
 
 - `Analyze` — the main call: full text (already reduced), the known document
   types and people types (to constrain the answer), and tag suggestions (the

@@ -5,6 +5,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"image"
+	"image/jpeg"
 	"os"
 	"path/filepath"
 	"strings"
@@ -13,9 +15,11 @@ import (
 
 	"github.com/wgomg/edub-kushim/internal/config"
 	"github.com/wgomg/edub-kushim/internal/documents/converter"
+	"github.com/wgomg/edub-kushim/internal/documents/ocr"
 	"github.com/wgomg/edub-kushim/internal/llm/analyzer"
 	"github.com/wgomg/edub-kushim/internal/log"
 	"github.com/wgomg/edub-kushim/internal/matcher"
+	"github.com/wgomg/edub-kushim/internal/testutil"
 	"github.com/wgomg/edub-kushim/internal/tools/textreducer"
 )
 
@@ -1105,5 +1109,102 @@ func TestReduceContent_OverTargetReduces(t *testing.T) {
 	if limit := target + 2*textreducer.ReduceChunkSize; got.WordCount > limit {
 		t.Errorf("reduced content is %d words, above the bound %d for target %d",
 			got.WordCount, limit, target)
+	}
+}
+
+// fakeVisionClassifier fails the first failTimes calls, then replies.
+type fakeVisionClassifier struct {
+	failTimes int
+	reply     string
+	err       error
+	calls     int
+}
+
+func (f *fakeVisionClassifier) CompleteWithImages(ctx context.Context, system, user string, images []ocr.PageImage, maxOutputTokens int) (string, error) {
+	f.calls++
+	if f.calls <= f.failTimes {
+		return "", f.err
+	}
+	return f.reply, nil
+}
+
+func writeTestJPEG(t *testing.T, dir string) string {
+	t.Helper()
+	img := image.NewRGBA(image.Rect(0, 0, 4, 4))
+	p := filepath.Join(dir, "page.jpg")
+	f, err := os.Create(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	if err := jpeg.Encode(f, img, &jpeg.Options{Quality: 80}); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+func TestDetectLanguagesRetriesTransientFailures(t *testing.T) {
+	cfg, cleanup := testutil.NewTestConfig(t)
+	defer cleanup()
+	cfg.Consumer.OCR.LanguageDetection.Timeout = 0
+	cfg.Consumer.OCR.LanguageDetection.MaxRetries = 2
+
+	path := writeTestJPEG(t, t.TempDir())
+	cls := &fakeVisionClassifier{
+		failTimes: 2,
+		reply:     "eng",
+		err:       errors.New("transient vision failure"),
+	}
+	r := &Runner{
+		logger:           log.NewDiscardLogger(),
+		config:           cfg,
+		languageDetector: ocr.NewLanguageDetector(log.NewDiscardLogger(), cfg, cls),
+	}
+
+	langs, err := r.DetectLanguages(context.Background(), "doc-1", path)
+	if err != nil {
+		t.Fatalf("DetectLanguages: %v", err)
+	}
+	if cls.calls != 3 {
+		t.Fatalf("classifier called %d times, want 3 (two retries)", cls.calls)
+	}
+	if len(langs) != 1 || langs[0] != "eng" {
+		t.Fatalf("DetectLanguages = %v, want [eng]", langs)
+	}
+}
+
+func TestDetectLanguagesDoesNotRetryAbortErrors(t *testing.T) {
+	cfg, cleanup := testutil.NewTestConfig(t)
+	defer cleanup()
+	cfg.Consumer.OCR.LanguageDetection.Timeout = 0
+	cfg.Consumer.OCR.LanguageDetection.MaxRetries = 2
+
+	path := writeTestJPEG(t, t.TempDir())
+	cls := &fakeVisionClassifier{failTimes: 999, err: context.Canceled}
+	r := &Runner{
+		logger:           log.NewDiscardLogger(),
+		config:           cfg,
+		languageDetector: ocr.NewLanguageDetector(log.NewDiscardLogger(), cfg, cls),
+	}
+
+	if _, err := r.DetectLanguages(context.Background(), "doc-1", path); err == nil {
+		t.Fatal("expected the abort error to surface")
+	}
+	if cls.calls != 1 {
+		t.Fatalf("classifier called %d times, want 1 without retries", cls.calls)
+	}
+}
+
+func TestDetectLanguagesDisabledReturnsNil(t *testing.T) {
+	cfg, cleanup := testutil.NewTestConfig(t)
+	defer cleanup()
+	r := &Runner{logger: log.NewDiscardLogger(), config: cfg}
+
+	langs, err := r.DetectLanguages(context.Background(), "doc-1", "unused.pdf")
+	if err != nil {
+		t.Fatalf("DetectLanguages: %v", err)
+	}
+	if langs != nil {
+		t.Fatalf("DetectLanguages = %v, want nil when detection is disabled", langs)
 	}
 }

@@ -47,6 +47,7 @@ Everything lives in `internal/documents/ocr/`:
 | `adapter.go` | the `OCR` interface + engine factory |
 | `gosseract.go` | the built-in engine (cgo): spawns the subprocess, optimizes output |
 | `standalone.go` | `internal-ocr`: rendering → OCR → searchable PDF (cgo) |
+| `langdetect.go` | pre-OCR language detection: page sampling, vision call, language narrowing |
 | `ocrmypdf.go` | the external-tool engine |
 | `tessdata.go` | language data download/management |
 | `font_embed.go` | the embedded Unicode TrueType font for text layers |
@@ -60,17 +61,19 @@ and **`ocrmypdf`** (external Python tool).
 ## 2. Two engines, one interface
 
 ```go
-// internal/documents/ocr/adapter.go:11-15
+// internal/documents/ocr/adapter.go:30-42
 type OCR interface {
-	Process(ctx context.Context, docId, path string) (*string, error)
+	Process(ctx context.Context, docId, path string, mode Mode, languages []string) (*string, error)
 	CanHandle(mimeType string) bool
 	Name() string
 }
 ```
 
 `Process` returns the path of the produced searchable PDF (`*string`; nil on
-failure). The factory (`adapter.go:24-33`) switches on the configured engine,
-with `newGosseract` as the cgo-gated hook (§7 of the cgo guide):
+failure). `languages` narrows one run to the detected Tesseract codes; nil or
+empty uses the configured list (§3, §9). The factory (`adapter.go:54-64`)
+switches on the configured engine, with `newGosseract` as the cgo-gated hook
+(§7 of the cgo guide):
 
 ```go
 func NewOCR(logger *log.Logger, cfg config.ToolConfig, pdfOptimizerCmd string, languages []string, dataDir string, ocrWorkers int) (OCR, error) {
@@ -101,7 +104,7 @@ re-executes the current binary with a hidden subcommand
 ```go
 outPath := filepath.Join(os.TempDir(), "ocr_"+uuid.New().String()+".pdf")
 
-langStr := LangString(o.languages)
+langStr := LangString(effectiveLanguages(o.languages, languages))
 cmd := exec.CommandContext(ctx, os.Args[0], "internal-ocr",
 	"--input", path,
 	"--output", outPath,
@@ -150,6 +153,23 @@ lines, and a final `"ocr done: pages …, workers …, peak RSS …"` line built
 from `VmHWM` in `/proc/self/status` — the measurement hook for comparing OCR
 settings across runs. A stdout read error is logged as a warning. The context
 passed to `exec.CommandContext` cancels the child on timeout or shutdown.
+
+### Pre-OCR language detection
+
+With `consumer.ocr.language_detection.enabled`, the consumer identifies a document's
+languages before OCR: three body pages — at roughly the quarter, middle and
+three-quarter positions of the span between the first and last page — are sampled,
+or the image itself for a single-image input. PDF samples render by forking the same
+`internal-ocr` child with `--render-pages` and `--output-dir`, so page rendering stays
+outside the consuming process under the same isolation contract as the OCR run.
+
+The model is selected from the catalog's vision-capable entries and enforced per call
+by the vision gate ([llm.md §2](llm.md#2-the-analyzer-contracts)); configuration keys
+and defaults are in [configuration.md](../manual/configuration.md). Detected codes
+narrow only that document's OCR run: codes not yet configured are downloaded and
+persisted through the shared writer described in §9, and a failed or inconclusive
+detection falls back to the full configured list. The detected set is parked on the
+consume task's payload so a retry reuses it without another vision call.
 
 ---
 
@@ -505,7 +525,8 @@ func EnsureLanguages(logger *log.Logger, dataDir string, languages []string) err
   (`tessdata.go:44-45`).
 - The enricher also auto-adds detected languages to the OCR config and
   triggers the download (`ensureOCRLanguage`, `internal/enrichment/enricher.go:621-674`)
-  — see `llm.md` §10.
+  — see `llm.md` §10. The pre-OCR detector (§3) writes new languages through the
+  same `config.AddOCRLanguage` writer.
 
 ---
 
@@ -556,8 +577,9 @@ The alternative engine delegates to the external `ocrmypdf` tool
 	if mode == ModeForce {
 		pageMode = "--force-ocr"
 	}
+	langs := effectiveLanguages(o.languages, languages)
 	args := []string{
-		"--language", strings.Join(o.languages, "+"),
+		"--language", strings.Join(langs, "+"),
 		"--output-type", "pdfa-2",
 		"--optimize", "2",
 		"--rotate-pages",
@@ -627,7 +649,9 @@ Under `consumer.ocr` (`internal/config/config.go`):
 | `optimizer` | `gs` or `mupdf` | `pdfoptimizer.engine` — which clean pass runs after OCR |
 
 Languages are validated at setup (`kushim setup --languages eng,spa,...`),
-and `consumer.ocr.languages` is required before consumption runs.
+and `consumer.ocr.languages` is required before consumption runs. The optional
+`consumer.ocr.language_detection` section is documented in
+[configuration.md](../manual/configuration.md).
 
 ---
 

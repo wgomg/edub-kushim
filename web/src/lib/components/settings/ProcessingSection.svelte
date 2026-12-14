@@ -4,15 +4,32 @@
 	import GroupHead from './GroupHead.svelte';
 	import Note from './Note.svelte';
 	import Switch from './Switch.svelte';
+	import TokenField from './TokenField.svelte';
 	import UnitField from './UnitField.svelte';
 
-	let { cfg, toolStatus = [], statusKnown = false, showHead = true } = $props();
+	let {
+		cfg,
+		llmModels = { adapters: {}, providers: {} },
+		toolStatus = [],
+		statusKnown = false,
+		showHead = true
+	} = $props();
 
 	let newLanguage = $state('');
 
 	function entryFor(engine) {
 		return toolStatus.find((t) => t.engine === engine);
 	}
+
+	function adapterProviders(llm) {
+		return llmModels.adapters[llm?.adapter] ?? [];
+	}
+
+	let languageDetectionModels = $derived(
+		(llmModels.providers[cfg.consumer.ocr.language_detection.llm.provider] ?? []).filter(
+			(model) => model.capabilities?.supports_vision
+		)
+	);
 
 	let ocrTool = $derived(toolStatus.find((t) => t.engine === cfg.consumer.ocr.engine));
 
@@ -162,6 +179,115 @@
 					</div>
 				{/if}
 			{/each}
+		</Card>
+
+		<Card
+			title="Language detection"
+			name="language detection vision pre-ocr sampling narrow languages"
+			description="Reads a few body pages with a vision model first, so OCR loads only the document's languages."
+		>
+			{#snippet actions()}
+				<Switch
+					bind:checked={cfg.consumer.ocr.language_detection.enabled}
+					label="Enabled"
+					ariaLabel="Enable pre-OCR language detection"
+				/>
+			{/snippet}
+
+			{#if cfg.consumer.ocr.language_detection.enabled}
+				<div class="grid gap-4 sm:grid-cols-2">
+					<UnitField
+						id="langdetect-timeout"
+						label="Timeout"
+						unit="s"
+						type="number"
+						inputmode="numeric"
+						min="0"
+						hint="0 = no deadline"
+						bind:value={cfg.consumer.ocr.language_detection.timeout}
+					/>
+					<UnitField
+						id="langdetect-max-retries"
+						label="Max retries"
+						unit="tries"
+						type="number"
+						inputmode="numeric"
+						min="0"
+						max="10"
+						hint="Extra attempts per call; 0 = no retries."
+						bind:value={cfg.consumer.ocr.language_detection.max_retries}
+					/>
+					<div class="field">
+						<label for="langdetect-adapter" class="text-[0.8125rem] font-medium text-parchment-200"
+							>Adapter</label
+						>
+						<select
+							id="langdetect-adapter"
+							name="langdetect-adapter"
+							bind:value={cfg.consumer.ocr.language_detection.llm.adapter}
+							class="w-full rounded-lg border border-clay-800 bg-clay-950 px-2.5 py-[0.45rem] text-sm text-parchment-200 focus:border-gold-500 focus-visible:ring-2 focus-visible:ring-gold-500 focus-visible:outline-none"
+						>
+							{#each Object.keys(llmModels.adapters) as adapter (adapter)}
+								<option value={adapter}>{adapter}</option>
+							{/each}
+						</select>
+					</div>
+					<div class="field">
+						<label for="langdetect-provider" class="text-[0.8125rem] font-medium text-parchment-200"
+							>Provider</label
+						>
+						<select
+							id="langdetect-provider"
+							name="langdetect-provider"
+							bind:value={cfg.consumer.ocr.language_detection.llm.provider}
+							class="w-full rounded-lg border border-clay-800 bg-clay-950 px-2.5 py-[0.45rem] text-sm text-parchment-200 focus:border-gold-500 focus-visible:ring-2 focus-visible:ring-gold-500 focus-visible:outline-none"
+						>
+							{#each adapterProviders(cfg.consumer.ocr.language_detection.llm) as provider (provider)}
+								<option value={provider}>{provider}</option>
+							{/each}
+						</select>
+					</div>
+					<div class="field">
+						<label for="langdetect-model" class="text-[0.8125rem] font-medium text-parchment-200"
+							>Model</label
+						>
+						<select
+							id="langdetect-model"
+							name="langdetect-model"
+							bind:value={cfg.consumer.ocr.language_detection.llm.model}
+							class="w-full rounded-lg border border-clay-800 bg-clay-950 px-2.5 py-[0.45rem] text-sm text-parchment-200 focus:border-gold-500 focus-visible:ring-2 focus-visible:ring-gold-500 focus-visible:outline-none"
+						>
+							{#each languageDetectionModels as model (model.id)}
+								<option value={model.id}>{model.id}</option>
+							{/each}
+						</select>
+						<p class="text-xs text-parchment-500">
+							Only cataloged models with image input are listed.
+						</p>
+					</div>
+					<div class="field">
+						<label for="langdetect-token" class="text-[0.8125rem] font-medium text-parchment-200"
+							>Token</label
+						>
+						<TokenField
+							id="langdetect-token"
+							bind:value={cfg.consumer.ocr.language_detection.llm.token}
+						/>
+					</div>
+					<UnitField
+						id="langdetect-request-delay"
+						label="Request delay"
+						unit="s"
+						type="number"
+						inputmode="numeric"
+						min="0"
+						max="60"
+						step="0.1"
+						advancedOnly
+						bind:value={cfg.consumer.ocr.language_detection.llm.request_delay}
+					/>
+				</div>
+			{/if}
 		</Card>
 
 		<Card

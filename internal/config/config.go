@@ -204,14 +204,26 @@ type PdfOptimizerConfig struct {
 	Timeout  int    `mapstructure:"timeout" yaml:"timeout" json:"timeout"`
 }
 
-// OCRConfig is the OCR section: engine, languages, tessdata directory,
-// timeout and worker count.
+// OCRConfig is the OCR section: engine, languages, tessdata directory, timeout, worker count, and the
+// pre-OCR vision language detection.
 type OCRConfig struct {
-	Engine     string   `mapstructure:"engine" yaml:"engine" json:"engine"`
-	Languages  []string `mapstructure:"languages" yaml:"languages" json:"languages"`
-	DataDir    string   `mapstructure:"data_dir" yaml:"data_dir" json:"data_dir"`
-	Timeout    int      `mapstructure:"timeout" yaml:"timeout" json:"timeout"`
-	OcrWorkers int      `mapstructure:"ocr_workers" yaml:"ocr_workers" json:"ocr_workers"`
+	Engine            string                  `mapstructure:"engine" yaml:"engine" json:"engine"`
+	Languages         []string                `mapstructure:"languages" yaml:"languages" json:"languages"`
+	DataDir           string                  `mapstructure:"data_dir" yaml:"data_dir" json:"data_dir"`
+	Timeout           int                     `mapstructure:"timeout" yaml:"timeout" json:"timeout"`
+	OcrWorkers        int                     `mapstructure:"ocr_workers" yaml:"ocr_workers" json:"ocr_workers"`
+	LanguageDetection LanguageDetectionConfig `mapstructure:"language_detection" yaml:"language_detection" json:"language_detection"`
+}
+
+// LanguageDetectionConfig is the pre-OCR vision language detection section: enablement, timeout, retries,
+// and the vision-capable model. When enabled, each OCR run is preceded by one vision call over a few
+// sampled body pages, and the engine loads only the detected language set; a failed or inconclusive
+// detection falls back to the full configured list.
+type LanguageDetectionConfig struct {
+	Enabled    bool      `mapstructure:"enabled" yaml:"enabled" json:"enabled"`
+	Timeout    int       `mapstructure:"timeout" yaml:"timeout" json:"timeout"`
+	MaxRetries int       `mapstructure:"max_retries" yaml:"max_retries" json:"max_retries"`
+	Llm        LlmConfig `mapstructure:"llm" yaml:"llm" json:"llm"`
 }
 
 // ThumbnailConfig is the thumbnail section: enablement, engine, render
@@ -692,6 +704,11 @@ func DefaultConfig(configDir string) *Config {
 				DataDir:    filepath.Join(configDir, "ocr/tessdata"),
 				Timeout:    120,
 				OcrWorkers: 0,
+				LanguageDetection: LanguageDetectionConfig{
+					Enabled:    false,
+					Timeout:    30,
+					MaxRetries: 3,
+				},
 			},
 			Thumbnail: ThumbnailConfig{
 				Enabled:          true,
@@ -905,6 +922,16 @@ func finalizeConfig(cfg *Config, configDir string) error {
 	}
 	if cfg.Consumer.OCR.Timeout < 0 {
 		return fmt.Errorf("consumer.ocr.timeout must be >= 0")
+	}
+	if err := validateJudgedLimits("consumer.ocr.language_detection", cfg.Consumer.OCR.LanguageDetection.Timeout, cfg.Consumer.OCR.LanguageDetection.MaxRetries); err != nil {
+		return err
+	}
+	if cfg.Consumer.OCR.LanguageDetection.Enabled {
+		if err := validateJudgeSection("consumer.ocr.language_detection", &cfg.Consumer.OCR.LanguageDetection.Llm, cfg.Consumer.OCR.LanguageDetection.Llm); err != nil {
+			return err
+		}
+	} else if err := validateJudgeLlmStanza("consumer.ocr.language_detection", &cfg.Consumer.OCR.LanguageDetection.Llm); err != nil {
+		return err
 	}
 	if cfg.Consumer.Thumbnail.Timeout < 0 {
 		return fmt.Errorf("consumer.thumbnail.timeout must be >= 0")

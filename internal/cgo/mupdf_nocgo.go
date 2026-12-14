@@ -4,8 +4,8 @@ package cgo
 
 import "errors"
 
-// Stub implementations for non-CGo builds. countPages() in the consumer package
-// returns 0 when these fail, so ingestion is not blocked.
+// Stub implementations for non-CGo builds. ocr.CountPages returns 0 when these fail, so ingestion is not
+// blocked.
 
 type MuContext struct{}
 

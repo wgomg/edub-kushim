@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/knights-analytics/hugot"
 	"github.com/spf13/viper"
@@ -169,6 +170,32 @@ func ValidateSave(configDir string, body map[string]any) error {
 	}
 	_, err = Load(tmpDir)
 	return err
+}
+
+// ocrLanguagesMu serializes the in-memory append and the partial save that pin one detected OCR language;
+// the enricher's post-analysis pass and the pre-OCR vision detector both write this list from concurrent
+// batch workers, so the check and the append must happen under one lock.
+var ocrLanguagesMu sync.Mutex
+
+// AddOCRLanguage appends one Tesseract language code to consumer.ocr.languages and persists the list
+// through a partial SaveMap write, skipping a code already present. It is the single writer of the list:
+// the in-memory mutation and the file write stay under the package lock, so concurrent callers cannot
+// lose an entry. added reports whether the code was new; the in-memory append stands even when the save
+// fails, matching the enricher's historical behavior.
+func AddOCRLanguage(cfg *Config, lang string) (added bool, err error) {
+	ocrLanguagesMu.Lock()
+	defer ocrLanguagesMu.Unlock()
+
+	if slices.Contains(cfg.Consumer.OCR.Languages, lang) {
+		return false, nil
+	}
+	cfg.Consumer.OCR.Languages = append(cfg.Consumer.OCR.Languages, lang)
+	if err := SaveMap(cfg.App.ConfigDir, map[string]any{
+		"consumer.ocr.languages": cfg.Consumer.OCR.Languages,
+	}); err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 // MissingTessdataLanguages lists the OCR languages whose traineddata

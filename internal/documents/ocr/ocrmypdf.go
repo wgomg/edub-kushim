@@ -39,11 +39,14 @@ func NewOcrMyPdf(logger *log.Logger, cfg config.ToolConfig, languages []string) 
 
 // Process shells out to ocrmypdf and returns the searchable PDF's temp path. mode maps to the page-mode flag:
 // --skip-text leaves pages that already carry text untouched, --force-ocr discards the existing layer and
-// re-OCRs every page. The path must be absolute.
-func (o *OcrMyPdf) Process(ctx context.Context, docId, path string, mode Mode) (*string, error) {
+// re-OCRs every page. languages narrows the run to the detected set and nil or empty uses the configured
+// list. The path must be absolute.
+func (o *OcrMyPdf) Process(ctx context.Context, docId, path string, mode Mode, languages []string) (*string, error) {
 	if !filepath.IsAbs(path) {
 		return nil, fmt.Errorf("%s: input path must be absolute, got %q", o.Name(), path)
 	}
+
+	langs := effectiveLanguages(o.languages, languages)
 
 	tmpDir := os.TempDir()
 	ogName := filepath.Base(path)
@@ -60,7 +63,7 @@ func (o *OcrMyPdf) Process(ctx context.Context, docId, path string, mode Mode) (
 	}
 
 	args := []string{
-		"--language", strings.Join(o.languages, "+"),
+		"--language", strings.Join(langs, "+"),
 		"--output-type", "pdfa-2",
 		"--optimize", "2",
 		"--rotate-pages",
@@ -88,7 +91,7 @@ func (o *OcrMyPdf) Process(ctx context.Context, docId, path string, mode Mode) (
 		stderrStr := stderr.String()
 		hint := ""
 		if strings.Contains(stderrStr, "read_params_file") || strings.Contains(stderrStr, "couldn't load languages") || strings.Contains(stderrStr, "Can't open") {
-			hint = fmt.Sprintf("ensure the tesseract language packs are installed for %v (e.g. 'sudo apt install tesseract-ocr-eng')", o.languages)
+			hint = fmt.Sprintf("ensure the tesseract language packs are installed for %v (e.g. 'sudo apt install tesseract-ocr-eng')", langs)
 		} else if strings.Contains(stderrStr, "unpaper") || strings.Contains(stderrStr, "--clean") {
 			hint = "install unpaper (e.g. 'sudo apt install unpaper') or disable the --clean option"
 		} else if strings.Contains(stderrStr, "pngquant") || strings.Contains(stderrStr, "optipng") || strings.Contains(stderrStr, "jbig2") || strings.Contains(stderrStr, "--optimize") {

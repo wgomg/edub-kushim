@@ -114,10 +114,9 @@ type ImageInput struct {
 	Data      []byte
 }
 
-// VisionAnalyzer sends page images with a text prompt to a vision-capable model and returns the reply
-// text. No pipeline caller consumes it yet: it exists so the catalog's vision capability is usable once a
-// caller needs it. The model must be cataloged with SupportsVision, and when the catalog lists image
-// media types every image must name one of them; a violation fails before any request is sent.
+// VisionAnalyzer sends page images with a text prompt to a vision-capable model and returns the reply text.
+// The model must be cataloged with SupportsVision, and when the catalog lists image media types every
+// image must name one of them; a violation fails before any request is sent.
 type VisionAnalyzer interface {
 	// CompleteWithImages sends the system and user prompts plus the images and returns the reply text trimmed
 	// and stripped of a wrapping code fence; the output bound is maxOutputTokens clamped to the cataloged

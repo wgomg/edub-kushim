@@ -20,6 +20,7 @@
 
 <ProcessingSection
 	cfg={settingsStore.cfg}
+	llmModels={settingsStore.llmModels}
 	toolStatus={settingsStore.toolStatus}
 	statusKnown={settingsStore.statusLoaded}
 	showHead={false}

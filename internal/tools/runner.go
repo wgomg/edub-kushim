@@ -45,6 +45,7 @@ type Runner struct {
 	config            *config.Config
 	textExtractor     textextractor.TextExtractor
 	ocr               ocr.OCR
+	languageDetector  *ocr.LanguageDetector
 	pdfOptimizer      pdfoptimizer.PdfOptimizer
 	thumbnailer       thumbnail.Thumbnailer
 	documentConverter converter.DocumentConverter
@@ -146,12 +147,12 @@ func runWithTimeout[T any](ctx context.Context, fn func() (T, error)) (T, error)
 }
 
 // NewRunner instantiates the adapters for the named tools from cfg. The names are the capability keys
-// below ("textextractor", "ocr", "converter", "pdfoptimizer", "thumbnail", "textreducer", "contentanalyzer",
-// "tagjudge", "tagmatcher"); an unknown name is logged and skipped. "contentanalyzer" builds the document
-// analyzer and its fallbacks; "tagjudge" builds the tag adjudicator and the quality judge. A requested
-// adapter whose constructor fails is logged with its cause and left nil, so the later "not configured"
-// failure traces back to a cause named here. The provider and model catalogs are loaded from the config
-// directory; a load failure is logged, leaving the analyzer adapters unconfigured.
+// below ("textextractor", "ocr", "ocrlangdetect", "converter", "pdfoptimizer", "thumbnail", "textreducer",
+// "contentanalyzer", "tagjudge", "tagmatcher"); an unknown name is logged and skipped. "contentanalyzer"
+// builds the document analyzer and its fallbacks; "tagjudge" builds the tag adjudicator and the quality
+// judge. A requested adapter whose constructor fails is logged with its cause and left nil, so the later
+// "not configured" failure traces back to a cause named here. The provider and model catalogs are loaded
+// from the config directory; a load failure is logged, leaving the analyzer adapters unconfigured.
 func NewRunner(logger *log.Logger, cfg *config.Config, tools []string) *Runner {
 	r := &Runner{logger: logger, config: cfg}
 
@@ -186,6 +187,16 @@ func NewRunner(logger *log.Logger, cfg *config.Config, tools []string) *Runner {
 				logger.Error("", "create ocr: %v", oErr)
 			}
 			r.ocr = o
+		case "ocrlangdetect":
+			ld := &cfg.Consumer.OCR.LanguageDetection
+			if ld.Enabled {
+				va, vaErr := analyzer.NewVisionAnalyzer(logger, config.ToolConfig{Timeout: time.Duration(ld.Timeout) * time.Second}, &ld.Llm, reg)
+				if vaErr != nil {
+					logger.Error("", "create vision analyzer: %v", vaErr)
+				} else {
+					r.languageDetector = ocr.NewLanguageDetector(logger, cfg, visionClassifierAdapter{inner: va})
+				}
+			}
 		case "pdfoptimizer":
 			toolCfg := config.ToolConfig{
 				Command: cfg.Consumer.PdfOptimizer.Engine,
@@ -354,9 +365,10 @@ func (r *Runner) ExtractText(ctx context.Context, path string, mimeType string) 
 }
 
 // OCR runs OCR over a PDF, rendering pages and writing an invisible-text overlay so the result is searchable.
-// The path must exist; mode selects how pages that already carry text are treated. TmpPath in the result
-// points at the generated PDF.
-func (r *Runner) OCR(ctx context.Context, docId, path string, mode ocr.Mode) (*OCRResult, error) {
+// The path must exist; mode selects how pages that already carry text are treated. languages narrows the
+// run to the detected set and nil or empty uses the engine's configured list. TmpPath in the result points
+// at the generated PDF.
+func (r *Runner) OCR(ctx context.Context, docId, path string, mode ocr.Mode, languages []string) (*OCRResult, error) {
 	if r.ocr == nil {
 		return nil, fmt.Errorf("OCR not configured")
 	}
@@ -372,7 +384,7 @@ func (r *Runner) OCR(ctx context.Context, docId, path string, mode ocr.Mode) (*O
 	}
 
 	outputPath, err := runWithTimeout(ctx, func() (*string, error) {
-		return r.ocr.Process(ctx, docId, path, mode)
+		return r.ocr.Process(ctx, docId, path, mode, languages)
 	})
 	if err != nil {
 		return nil, fmt.Errorf("ocr: %w", err)
@@ -384,6 +396,45 @@ func (r *Runner) OCR(ctx context.Context, docId, path string, mode ocr.Mode) (*O
 	}
 
 	return &result, nil
+}
+
+// visionClassifierAdapter maps the analyzer's image contract onto the language detector's local seam, which
+// keeps the OCR package free of the analyzer dependency.
+type visionClassifierAdapter struct {
+	inner analyzer.VisionAnalyzer
+}
+
+// CompleteWithImages forwards the prompts and page images to the vision analyzer.
+func (v visionClassifierAdapter) CompleteWithImages(ctx context.Context, system, user string, images []ocr.PageImage, maxOutputTokens int) (string, error) {
+	inputs := make([]analyzer.ImageInput, len(images))
+	for i, image := range images {
+		inputs[i] = analyzer.ImageInput{MediaType: image.MediaType, Data: image.Data}
+	}
+	return v.inner.CompleteWithImages(ctx, system, user, inputs, maxOutputTokens)
+}
+
+// DetectLanguages runs the pre-OCR vision language detection over the document at path and returns the
+// Tesseract codes the OCR run should narrow to; nil when detection is disabled or found nothing usable.
+// The pages are sampled once — rendering is the expensive half — and only the vision call consumes the
+// section's retry budget; the section's timeout bounds the whole call.
+func (r *Runner) DetectLanguages(ctx context.Context, documentID, path string) ([]string, error) {
+	if r.languageDetector == nil {
+		return nil, nil
+	}
+	timeout := time.Duration(r.config.Consumer.OCR.LanguageDetection.Timeout) * time.Second
+	if timeout > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, timeout)
+		defer cancel()
+	}
+
+	images, err := r.languageDetector.SamplePageImages(ctx, path)
+	if err != nil {
+		return nil, fmt.Errorf("sample pages: %w", err)
+	}
+	return runJudged(ctx, r.config.Consumer.OCR.LanguageDetection.MaxRetries, func(ctx context.Context) ([]string, error) {
+		return r.languageDetector.ResolveLanguages(ctx, documentID, images)
+	})
 }
 
 // ConvertToPdf converts an office document to PDF, returning the temp path
@@ -612,7 +663,7 @@ func (r *Runner) HasTagAdjudicator() bool {
 	return r.tagAdjudicator != nil
 }
 
-// runJudged runs one judged step under the role's retry budget: the adapter bounds each HTTP round trip
+// runJudged runs one LLM-backed step under the role's retry budget: the adapter bounds each HTTP round trip
 // with the section's timeout, and only failures the classifier marks retryable consume budget. On
 // failure the last attempt's results and error are returned unchanged: an incomplete reply carries the
 // entries it did answer for the caller's salvage logic.

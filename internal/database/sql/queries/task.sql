@@ -123,6 +123,13 @@ WHERE t.id = $2 AND t.status = 'processing'
 UPDATE task SET progress = $2
 WHERE task_id = $1 AND status = 'processing';
 
+-- name: UpdateTaskPayloadLanguages :execrows
+-- the pre-OCR language detection parks the detected set on the running task's payload, so a retry reuses
+-- it without a second vision call; the other payload keys are preserved and a non-running task keeps its
+-- payload untouched
+UPDATE task SET payload = jsonb_set(COALESCE(payload, '{}'::jsonb), '{detected_languages}', sqlc.arg(languages)::jsonb)
+WHERE task_id = sqlc.arg(task_id)::text AND status = 'processing';
+
 -- name: RetryFailedTasksByBatch :execrows
 UPDATE task SET
     status = 'pending',

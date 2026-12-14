@@ -83,6 +83,16 @@ consumer:
     # data_dir: '~/.config/edub-kushim/ocr/tessdata'
     timeout: 120 # 0 = disabled (no artificial deadline)
     # ocr_workers: 0  # parallel OCR goroutines per document; 0 = auto (cgroup-aware CPU count / (max_concurrent_batches × (consumer.workers + enricher.workers)))
+    # language_detection:          # pre-OCR pass: identify the document's languages from sampled body pages
+    #   enabled: false             # disabled by default — needs a cataloged model with image input
+    #   timeout: 30                # seconds per attempt; 0 = no deadline
+    #   max_retries: 3             # extra attempts per call; 0 = no retries
+    #   llm:
+    #     adapter: 'openai-compatible'
+    #     provider: ''
+    #     model: ''                # must be cataloged with supports_vision
+    #     token: ''
+    #     request_delay: 0
 
   thumbnail:
     enabled: true

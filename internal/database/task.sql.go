@@ -1457,6 +1457,27 @@ func (q *Queries) SetWaitingSuccessorPending(ctx context.Context, arg SetWaiting
 	return result.RowsAffected()
 }
 
+const updateTaskPayloadLanguages = `-- name: UpdateTaskPayloadLanguages :execrows
+UPDATE task SET payload = jsonb_set(COALESCE(payload, '{}'::jsonb), '{detected_languages}', $1::jsonb)
+WHERE task_id = $2::text AND status = 'processing'
+`
+
+type UpdateTaskPayloadLanguagesParams struct {
+	Languages json.RawMessage
+	TaskID    string
+}
+
+// the pre-OCR language detection parks the detected set on the running task's payload, so a retry reuses
+// it without a second vision call; the other payload keys are preserved and a non-running task keeps its
+// payload untouched
+func (q *Queries) UpdateTaskPayloadLanguages(ctx context.Context, arg UpdateTaskPayloadLanguagesParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, updateTaskPayloadLanguages, arg.Languages, arg.TaskID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const updateTaskProgress = `-- name: UpdateTaskProgress :exec
 UPDATE task SET progress = $2
 WHERE task_id = $1 AND status = 'processing'

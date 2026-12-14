@@ -32,8 +32,9 @@ func (h *ConsumeTaskHandler) Handle(ctx context.Context, t task.Task) (json.RawM
 	progress := task.NewProgressTracker(h.queries, t.TaskID)
 
 	var p struct {
-		FilePath   string `json:"file_path"`
-		DocumentID string `json:"document_id"`
+		FilePath          string   `json:"file_path"`
+		DocumentID        string   `json:"document_id"`
+		DetectedLanguages []string `json:"detected_languages"`
 	}
 	if err := json.Unmarshal(t.Payload, &p); err != nil {
 		return nil, fmt.Errorf("unmarshal payload: %w", err)
@@ -46,8 +47,9 @@ func (h *ConsumeTaskHandler) Handle(ctx context.Context, t task.Task) (json.RawM
 	if err != nil {
 		return nil, h.documentError(p.DocumentID, fmt.Errorf("build file from path: %w", err))
 	}
+	file.DetectedLanguages = p.DetectedLanguages
 
-	file, err = h.consumer.Process(ctx, file, p.DocumentID, progress.Set)
+	file, err = h.consumer.Process(ctx, file, p.DocumentID, t.TaskID, progress.Set)
 	{
 		mem := log.ReadMemFull()
 		h.logger.Debug(p.DocumentID, "post-consume memory: %s", log.FormatMemFull(mem))

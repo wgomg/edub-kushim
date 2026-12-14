@@ -56,7 +56,6 @@ type Enricher struct {
 	admission *admission.Adjudicator
 	kb        *kb.Store
 	kbOnce    sync.Once
-	mu        sync.Mutex
 }
 
 // NewEnricher wires the coordinator: the config, the database, the curation tag service every tag write
@@ -1288,21 +1287,14 @@ func (e *Enricher) ensureOCRLanguage(ctx context.Context, detectedLang string) {
 
 	// For non-gosseract engines, persist unconditionally (no tessdata needed).
 	if e.config.Consumer.OCR.Engine != config.OCR.Gosseract {
-		e.mu.Lock()
-		if slices.Contains(e.config.Consumer.OCR.Languages, lang) {
-			e.mu.Unlock()
-			return
-		}
-		e.config.Consumer.OCR.Languages = append(e.config.Consumer.OCR.Languages, lang)
-		if err := config.SaveMap(e.config.App.ConfigDir, map[string]any{
-			"consumer.ocr.languages": e.config.Consumer.OCR.Languages,
-		}); err != nil {
+		added, err := config.AddOCRLanguage(e.config, lang)
+		if err != nil {
 			e.logger.Error("", "auto-detect OCR language: failed to add %q to config: %v", lang, err)
-			e.mu.Unlock()
 			return
 		}
-		e.mu.Unlock()
-		e.logger.Info("", "auto-detected OCR language %q added to consumer.ocr.languages", lang)
+		if added {
+			e.logger.Info("", "auto-detected OCR language %q added to consumer.ocr.languages", lang)
+		}
 		return
 	}
 
@@ -1313,21 +1305,14 @@ func (e *Enricher) ensureOCRLanguage(ctx context.Context, detectedLang string) {
 			return
 		}
 
-		e.mu.Lock()
-		if slices.Contains(e.config.Consumer.OCR.Languages, lang) {
-			e.mu.Unlock()
-			return
-		}
-		e.config.Consumer.OCR.Languages = append(e.config.Consumer.OCR.Languages, lang)
-		if err := config.SaveMap(e.config.App.ConfigDir, map[string]any{
-			"consumer.ocr.languages": e.config.Consumer.OCR.Languages,
-		}); err != nil {
+		added, err := config.AddOCRLanguage(e.config, lang)
+		if err != nil {
 			e.logger.Error("", "auto-detect OCR language: failed to persist %q after download: %v", lang, err)
-			e.mu.Unlock()
 			return
 		}
-		e.mu.Unlock()
-		e.logger.Info("", "auto-detected OCR language %q added to consumer.ocr.languages", lang)
+		if added {
+			e.logger.Info("", "auto-detected OCR language %q added to consumer.ocr.languages", lang)
+		}
 	}()
 }
 

@@ -2780,6 +2780,17 @@ LangHint is one OCR language's install hints per platform.
 | `install_hints` | object (nullable) | yes |
 | `language` | string | yes |
 
+### LanguageDetectionConfigResponse
+
+LanguageDetectionConfigResponse is the pre-OCR vision language detection section's API view; the llm model must be cataloged with image input, or every detection fails and OCR falls back to the full list.
+
+| Field | Type | Required |
+|---|---|---|
+| `enabled` | boolean | yes |
+| `llm` | [LlmEndpointResponse](#llmendpointresponse) | yes |
+| `max_retries` | integer | yes |
+| `timeout` | integer | yes |
+
 ### ListBatchesResponse
 
 ListBatchesResponse wraps the batch items.
@@ -2810,6 +2821,18 @@ LlmConfigResponse is one LLM endpoint's API view, without the token.
 | `reasoning` | boolean | yes |
 | `request_delay` | number | yes |
 | `temperature` | number | yes |
+| `token` | string | no |
+
+### LlmEndpointResponse
+
+LlmEndpointResponse is the reduced LLM endpoint view the judged roles and language detection share: adapter, provider, model, token and request delay, without the analyzer's temperature and reasoning.
+
+| Field | Type | Required |
+|---|---|---|
+| `adapter` | string | yes |
+| `model` | string | yes |
+| `provider` | string | yes |
+| `request_delay` | number | yes |
 | `token` | string | no |
 
 ### LlmModelEntry
@@ -2923,6 +2946,7 @@ OCRResponse is the OCR section's API view.
 |---|---|---|
 | `data_dir` | string | yes |
 | `engine` | string | yes |
+| `language_detection` | [LanguageDetectionConfigResponse](#languagedetectionconfigresponse) | yes |
 | `languages` | array of string (nullable) | yes |
 | `ocr_workers` | integer | yes |
 | `timeout` | integer | yes |
@@ -3272,21 +3296,9 @@ TagAdjudicatorConfigResponse is the adjudicator section's API view.
 | Field | Type | Required |
 |---|---|---|
 | `enabled` | boolean | yes |
-| `llm` | [TagAdjudicatorLlmResponse](#tagadjudicatorllmresponse) | yes |
+| `llm` | [LlmEndpointResponse](#llmendpointresponse) | yes |
 | `max_retries` | integer | yes |
 | `timeout` | integer | yes |
-
-### TagAdjudicatorLlmResponse
-
-TagAdjudicatorLlmResponse is one LLM endpoint of the judged steps.
-
-| Field | Type | Required |
-|---|---|---|
-| `adapter` | string | yes |
-| `model` | string | yes |
-| `provider` | string | yes |
-| `request_delay` | number | yes |
-| `token` | string | no |
 
 ### TagAliasResponse
 
@@ -3332,7 +3344,7 @@ TagLexicalGateConfigResponse is the lexical gate section's API view: active whil
 
 | Field | Type | Required |
 |---|---|---|
-| `llm` | [TagAdjudicatorLlmResponse](#tagadjudicatorllmresponse) | yes |
+| `llm` | [LlmEndpointResponse](#llmendpointresponse) | yes |
 | `max_retries` | integer | yes |
 | `timeout` | integer | yes |
 
@@ -3382,7 +3394,7 @@ TagQualityConfigResponse is the quality judge's API view.
 | Field | Type | Required |
 |---|---|---|
 | `enabled` | boolean | yes |
-| `llm` | [TagAdjudicatorLlmResponse](#tagadjudicatorllmresponse) | yes |
+| `llm` | [LlmEndpointResponse](#llmendpointresponse) | yes |
 | `max_retries` | integer | yes |
 | `timeout` | integer | yes |
 
