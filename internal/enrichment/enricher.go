@@ -72,7 +72,7 @@ func NewEnricher(cfg *config.Config, logger *log.Logger, client *database.Client
 		queries:   client.Queries,
 		tag:       tag,
 		runner:    runner,
-		admission: admission.NewAdjudicator(cfg, logger, client.Queries, runner, store),
+		admission: admission.NewAdjudicator(logger, client.Queries, runner, store),
 		kb:        store,
 	}
 }

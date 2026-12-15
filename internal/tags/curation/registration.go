@@ -320,9 +320,15 @@ func (s *Tag) recordCompositionEvidence(ctx context.Context, q *database.Queries
 		if err != nil {
 			return fmt.Errorf("encode tag composition parts %s: %w", candidate, err)
 		}
+		// a judge_unavailable keep is the undecided pending class: no verdict exists yet, so it carries no model
+		// until a judge answers; every other composition row must name the model that decided it
 		var model sql.NullString
-		if row.Model != "" {
-			model = sql.NullString{String: row.Model, Valid: true}
+		if row.Model != "" || row.Reason != tags.CompositionReasonJudgeUnavailable {
+			cell, ok := tags.VerdictModelColumn(s.logger, "", "composition "+candidate, row.Model)
+			if !ok {
+				continue
+			}
+			model = cell
 		}
 		var reconstructible sql.NullBool
 		if row.Reconstructible != nil {

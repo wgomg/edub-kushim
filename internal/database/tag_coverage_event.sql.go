@@ -75,9 +75,9 @@ func (q *Queries) InsertTagCoverageAction(ctx context.Context, arg InsertTagCove
 const insertTagCoverageEvent = `-- name: InsertTagCoverageEvent :execrows
 INSERT INTO tag_coverage_event
     (document_id, tag_name, class, source, verdict, verdict_model, text_hash,
-     criteria_version, action, provisional, rule_set_version)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
-ON CONFLICT (document_id, tag_name, text_hash, criteria_version) WHERE verdict_model IS NOT NULL DO NOTHING
+     criteria_version, action, provisional, rule_set_version, fresh)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+ON CONFLICT (document_id, tag_name, text_hash, criteria_version) WHERE fresh DO NOTHING
 `
 
 type InsertTagCoverageEventParams struct {
@@ -92,6 +92,7 @@ type InsertTagCoverageEventParams struct {
 	Action          string
 	Provisional     bool
 	RuleSetVersion  string
+	Fresh           bool
 }
 
 func (q *Queries) InsertTagCoverageEvent(ctx context.Context, arg InsertTagCoverageEventParams) (int64, error) {
@@ -107,6 +108,7 @@ func (q *Queries) InsertTagCoverageEvent(ctx context.Context, arg InsertTagCover
 		arg.Action,
 		arg.Provisional,
 		arg.RuleSetVersion,
+		arg.Fresh,
 	)
 	if err != nil {
 		return 0, err
@@ -218,7 +220,7 @@ WHERE document_id = $1
   AND tag_name = $2
   AND text_hash = $3
   AND criteria_version = $4
-  AND verdict_model IS NOT NULL
+  AND fresh
 ORDER BY created_at DESC, id DESC
 LIMIT 1
 `

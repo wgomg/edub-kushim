@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/wgomg/edub-kushim/internal/config"
 	"github.com/wgomg/edub-kushim/internal/database"
 	"github.com/wgomg/edub-kushim/internal/llm/analyzer"
 	"github.com/wgomg/edub-kushim/internal/tags"
@@ -143,7 +142,7 @@ func (r *Reconciler) Rejudge(ctx context.Context, req RejudgeRequest) (RejudgeRe
 		if !cfg.Enricher.TagAdjudicator.Enabled {
 			return RejudgeReport{}, errors.New("tag adjudicator is not configured")
 		}
-		row, err := r.rejudgeComposition(ctx, cfg, tag)
+		row, err := r.rejudgeComposition(ctx, tag)
 		if err != nil {
 			return RejudgeReport{}, err
 		}
@@ -159,7 +158,7 @@ func (r *Reconciler) Rejudge(ctx context.Context, req RejudgeRequest) (RejudgeRe
 // use, then journals the row so the review surface reads it. A degraded keep and an unchanged proxy
 // relational keep are left unjournaled, exactly as the sweep leaves them: the first stays undecided for a
 // later run, and the second keeps standing while the store-maturity wait continues.
-func (r *Reconciler) rejudgeComposition(ctx context.Context, cfg *config.Config, tag database.Tag) (tags.CompositionRow, error) {
+func (r *Reconciler) rejudgeComposition(ctx context.Context, tag database.Tag) (tags.CompositionRow, error) {
 	promotedNames, err := r.client.Queries.ListPromotedTagNames(ctx)
 	if err != nil {
 		return tags.CompositionRow{}, fmt.Errorf("list promoted tag names: %w", err)
@@ -177,7 +176,7 @@ func (r *Reconciler) rejudgeComposition(ctx context.Context, cfg *config.Config,
 		liveNames[tags.Key(key)] = struct{}{}
 	}
 
-	adjudicator := admission.NewAdjudicator(cfg, r.logger, r.client.Queries, r.runner, r.kb)
+	adjudicator := admission.NewAdjudicator(r.logger, r.client.Queries, r.runner, r.kb)
 	rows, err := adjudicator.JudgeCompounds(ctx, []string{tag.Name}, liveNames, promotedView,
 		analyzer.NewTagFilter(nil, nil, nil), 0, "")
 	if err != nil {

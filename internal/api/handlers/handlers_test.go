@@ -3022,6 +3022,7 @@ func TestListProvisionalComposition(t *testing.T) {
 			Disposition:     tags.CompositionKeep,
 			Reason:          tags.CompositionReasonSplitDefer,
 			CriteriaVersion: analyzer.TagSplitVersion,
+			Model:           "test-judge",
 		},
 		{
 			DocumentID:      docID,
@@ -3092,6 +3093,7 @@ func TestListProvisionalFilters(t *testing.T) {
 		Pass:          false,
 		VerdictModel:  sql.NullString{String: "test-judge", Valid: true},
 		PolicyVersion: analyzer.TagQualityVersion,
+		Fresh:         true,
 	})
 	testutil.AssertNoError(t, err, "insert quality event")
 
@@ -3107,6 +3109,7 @@ func TestListProvisionalFilters(t *testing.T) {
 		Pass:          false,
 		VerdictModel:  sql.NullString{String: "test-judge", Valid: true},
 		PolicyVersion: analyzer.TagQualityVersion,
+		Fresh:         true,
 	})
 	testutil.AssertNoError(t, err, "insert quality event")
 
@@ -4527,6 +4530,7 @@ func TestRejudgeTag(t *testing.T) {
 			Pass:          false,
 			VerdictModel:  sql.NullString{String: "test-judge", Valid: true},
 			PolicyVersion: analyzer.TagQualityVersion,
+			Fresh:         true,
 		})
 		testutil.AssertNoError(t, err, "insert the quality event")
 
@@ -4579,6 +4583,7 @@ func TestListProvisionalStateFilter(t *testing.T) {
 			Outcome:       sql.NullString{String: outcome, Valid: outcome != ""},
 			VerdictModel:  sql.NullString{String: "test-judge", Valid: true},
 			PolicyVersion: analyzer.TagQualityVersion,
+			Fresh:         true,
 		})
 		testutil.AssertNoError(t, err, "insert quality event")
 	}
@@ -4611,6 +4616,7 @@ func TestListProvisionalStateFilter(t *testing.T) {
 		Candidate:      "state filter held",
 		Criteria:       json.RawMessage(`{"proposed_fold":"state filter anchor"}`),
 		Verdict:        sql.NullString{String: tags.IdentityVerdictRejected, Valid: true},
+		Model:          sql.NullString{String: "test-judge", Valid: true},
 		RuleSetVersion: tags.IdentityRuleSetVersion,
 	})
 	testutil.AssertNoError(t, err, "seed refused fold gate")
@@ -4631,6 +4637,7 @@ func TestListProvisionalStateFilter(t *testing.T) {
 		Disposition:     tags.CompositionKeep,
 		Reason:          tags.CompositionReasonSplitDefer,
 		CriteriaVersion: analyzer.TagSplitVersion,
+		Model:           "test-judge",
 	}}}
 	_, _, err = env.tagSvc.CreatePlannedTx(ctx, env.client.WithTx(tx), plan, false, "auto")
 	testutil.AssertNoError(t, err, "write composition events")
@@ -4819,6 +4826,7 @@ func TestListProvisionalCounts(t *testing.T) {
 			Outcome:       sql.NullString{String: outcome, Valid: outcome != ""},
 			VerdictModel:  sql.NullString{String: "test-judge", Valid: true},
 			PolicyVersion: analyzer.TagQualityVersion,
+			Fresh:         true,
 		})
 		testutil.AssertNoError(t, err, "insert quality event")
 	}
@@ -4911,6 +4919,7 @@ func TestListProvisionalFloorReachedHolds(t *testing.T) {
 			Outcome:       sql.NullString{String: "defer", Valid: true},
 			VerdictModel:  sql.NullString{String: "test-judge", Valid: true},
 			PolicyVersion: analyzer.TagQualityVersion,
+			Fresh:         true,
 		})
 		testutil.AssertNoError(t, err, "insert quality event")
 		_, err = env.client.DB().ExecContext(ctx,
@@ -5016,16 +5025,21 @@ func TestListProvisionalCompositionAction(t *testing.T) {
 			Criteria:      json.RawMessage(`{"defer":true}`),
 			VerdictModel:  sql.NullString{String: "test-judge", Valid: true},
 			PolicyVersion: analyzer.TagQualityVersion,
+			Fresh:         true,
 		})
 		testutil.AssertNoError(t, err, "seed deferring verdict")
-		rows = append(rows, tags.CompositionRow{
+		row := tags.CompositionRow{
 			DocumentID:      docID,
 			Candidate:       tc.name,
 			Disposition:     tc.disposition,
 			Reason:          tc.reason,
 			CriteriaVersion: analyzer.TagSplitVersion,
 			Reading:         tc.reading,
-		})
+		}
+		if tc.reason != tags.CompositionReasonJudgeUnavailable {
+			row.Model = "test-judge"
+		}
+		rows = append(rows, row)
 	}
 	testutil.AssertNoError(t, env.tagSvc.RecordCompositionEvidence(ctx, rows), "write composition events")
 
@@ -5251,6 +5265,7 @@ func TestListProvisionalProxyKeepFacets(t *testing.T) {
 			Pass:          false,
 			VerdictModel:  sql.NullString{String: "test-judge", Valid: true},
 			PolicyVersion: analyzer.TagQualityVersion,
+			Fresh:         true,
 		})
 		testutil.AssertNoError(t, err, "seed deferring verdict")
 		testutil.AssertNoError(t, env.tagSvc.RecordCompositionEvidence(ctx, []tags.CompositionRow{{
@@ -5260,6 +5275,7 @@ func TestListProvisionalProxyKeepFacets(t *testing.T) {
 			Reason:          tags.CompositionReasonRelationalKeep,
 			CriteriaVersion: analyzer.TagSplitVersion,
 			Reading:         &reading,
+			Model:           "test-judge",
 		}}), "seed relational keep")
 		return id
 	}

@@ -72,13 +72,10 @@ func TestPlanIdentity_LogsPendingPairs(t *testing.T) {
 	})
 	setUnexportedField(t, runner, "tagAdjudicator", adj)
 	setUnexportedField(t, runner, "tagLexicalGate", adj)
+	setUnexportedField(t, runner, "tagAdjudicatorModel", "test-model")
+	setUnexportedField(t, runner, "tagLexicalGateModel", "test-model")
 
 	a := &Adjudicator{
-		config: &config.Config{
-			Enricher: config.EnricherConfig{
-				TagAdjudicator: config.TagAdjudicatorConfig{Enabled: true, Llm: config.LlmConfig{Model: "test-model"}},
-			},
-		},
 		queries: q,
 		runner:  runner,
 		logger:  logger,
@@ -156,13 +153,10 @@ func TestPlanIdentity_SameConceptTieRecordsWithoutFold(t *testing.T) {
 	})
 	setUnexportedField(t, runner, "tagAdjudicator", adj)
 	setUnexportedField(t, runner, "tagLexicalGate", adj)
+	setUnexportedField(t, runner, "tagAdjudicatorModel", "test-model")
+	setUnexportedField(t, runner, "tagLexicalGateModel", "test-model")
 
 	a := &Adjudicator{
-		config: &config.Config{
-			Enricher: config.EnricherConfig{
-				TagAdjudicator: config.TagAdjudicatorConfig{Enabled: true, Llm: config.LlmConfig{Model: "test-model"}},
-			},
-		},
 		queries: q,
 		runner:  runner,
 		logger:  logger,
@@ -257,11 +251,6 @@ func TestPlanIdentity_FoldStaysPendingWithoutJudge(t *testing.T) {
 	})
 
 	a := &Adjudicator{
-		config: &config.Config{
-			Enricher: config.EnricherConfig{
-				TagAdjudicator: config.TagAdjudicatorConfig{Enabled: false},
-			},
-		},
 		queries: q,
 		runner:  runner,
 		logger:  logger,
@@ -315,13 +304,10 @@ func TestPlanIdentity_JudgeFailureWarns(t *testing.T) {
 	})
 	setUnexportedField(t, runner, "tagAdjudicator", adj)
 	setUnexportedField(t, runner, "tagLexicalGate", adj)
+	setUnexportedField(t, runner, "tagAdjudicatorModel", "test-model")
+	setUnexportedField(t, runner, "tagLexicalGateModel", "test-model")
 
 	a := &Adjudicator{
-		config: &config.Config{
-			Enricher: config.EnricherConfig{
-				TagAdjudicator: config.TagAdjudicatorConfig{Enabled: false},
-			},
-		},
 		queries: q,
 		runner:  runner,
 		logger:  logger,
@@ -355,9 +341,6 @@ func TestPlanIdentity_StoreExactAppliesOntoExistingRow(t *testing.T) {
 	})
 
 	a := &Adjudicator{
-		config: &config.Config{
-			Enricher: config.EnricherConfig{TagAdjudicator: config.TagAdjudicatorConfig{Enabled: false}},
-		},
 		queries: q,
 		runner:  runner,
 		logger:  logger,
@@ -416,13 +399,10 @@ func TestPlanIdentity_ConfirmedFoldAppliesWithoutPendingRows(t *testing.T) {
 	})
 	setUnexportedField(t, runner, "tagAdjudicator", adj)
 	setUnexportedField(t, runner, "tagLexicalGate", adj)
+	setUnexportedField(t, runner, "tagAdjudicatorModel", "test-model")
+	setUnexportedField(t, runner, "tagLexicalGateModel", "test-model")
 
 	a := &Adjudicator{
-		config: &config.Config{
-			Enricher: config.EnricherConfig{
-				TagAdjudicator: config.TagAdjudicatorConfig{Enabled: true, Llm: config.LlmConfig{Model: "test-model"}},
-			},
-		},
 		queries: q,
 		runner:  runner,
 		logger:  logger,
@@ -491,13 +471,10 @@ func TestPlanIdentity_GateUnrelatedDropsFold(t *testing.T) {
 	})
 	setUnexportedField(t, runner, "tagAdjudicator", adj)
 	setUnexportedField(t, runner, "tagLexicalGate", adj)
+	setUnexportedField(t, runner, "tagAdjudicatorModel", "test-model")
+	setUnexportedField(t, runner, "tagLexicalGateModel", "test-model")
 
 	a := &Adjudicator{
-		config: &config.Config{
-			Enricher: config.EnricherConfig{
-				TagAdjudicator: config.TagAdjudicatorConfig{Enabled: true, Llm: config.LlmConfig{Model: "test-model"}},
-			},
-		},
 		queries: q,
 		runner:  runner,
 		logger:  logger,
@@ -589,13 +566,10 @@ func TestPlanIdentity_CachedGateUnrelatedSkipsJudge(t *testing.T) {
 	})
 	setUnexportedField(t, runner, "tagAdjudicator", adj)
 	setUnexportedField(t, runner, "tagLexicalGate", adj)
+	setUnexportedField(t, runner, "tagAdjudicatorModel", "test-model")
+	setUnexportedField(t, runner, "tagLexicalGateModel", "test-model")
 
 	a := &Adjudicator{
-		config: &config.Config{
-			Enricher: config.EnricherConfig{
-				TagAdjudicator: config.TagAdjudicatorConfig{Enabled: true, Llm: config.LlmConfig{Model: "test-model"}},
-			},
-		},
 		queries: q,
 		runner:  runner,
 		logger:  logger,
@@ -652,13 +626,10 @@ func TestPlanIdentity_CachedGateAnchorMismatchRejudges(t *testing.T) {
 	})
 	setUnexportedField(t, runner, "tagAdjudicator", adj)
 	setUnexportedField(t, runner, "tagLexicalGate", adj)
+	setUnexportedField(t, runner, "tagAdjudicatorModel", "test-model")
+	setUnexportedField(t, runner, "tagLexicalGateModel", "test-model")
 
 	a := &Adjudicator{
-		config: &config.Config{
-			Enricher: config.EnricherConfig{
-				TagAdjudicator: config.TagAdjudicatorConfig{Enabled: true, Llm: config.LlmConfig{Model: "test-model"}},
-			},
-		},
 		queries: q,
 		runner:  runner,
 		logger:  logger,
@@ -712,13 +683,10 @@ func TestPlanIdentity_DerivationalFoldResolvesOntoStoreNoun(t *testing.T) {
 	})
 	setUnexportedField(t, runner, "tagAdjudicator", adj)
 	setUnexportedField(t, runner, "tagLexicalGate", adj)
+	setUnexportedField(t, runner, "tagAdjudicatorModel", "test-model")
+	setUnexportedField(t, runner, "tagLexicalGateModel", "test-model")
 
 	a := &Adjudicator{
-		config: &config.Config{
-			Enricher: config.EnricherConfig{
-				TagAdjudicator: config.TagAdjudicatorConfig{Enabled: false, Llm: config.LlmConfig{Model: "test-model"}},
-			},
-		},
 		queries: q,
 		runner:  runner,
 		logger:  logger,
@@ -907,18 +875,11 @@ func newTestAdjudicator(t *testing.T) (*Adjudicator, *database.Queries, *mockAdj
 	})
 	setUnexportedField(t, runner, "tagAdjudicator", adj)
 	setUnexportedField(t, runner, "tagLexicalGate", adj)
+	setUnexportedField(t, runner, "tagAdjudicatorModel", "test-model")
+	setUnexportedField(t, runner, "tagLexicalGateModel", "test-model")
 	setUnexportedField(t, runner, "tagMatcher", matcher)
 
 	a := &Adjudicator{
-		config: &config.Config{
-			Enricher: config.EnricherConfig{
-				TagAdjudicator: config.TagAdjudicatorConfig{
-					Enabled: true,
-					Timeout: 0,
-					Llm:     config.LlmConfig{Model: "test-model"},
-				},
-			},
-		},
 		queries: q,
 		runner:  runner,
 		logger:  logger,
@@ -969,6 +930,7 @@ func TestAdjudicateIdentityPairs(t *testing.T) {
 			Partner:        sql.NullString{String: partner, Valid: true},
 			Criteria:       criteria,
 			Verdict:        sql.NullString{String: verdict, Valid: true},
+			Model:          sql.NullString{String: "cached-model", Valid: true},
 			RuleSetVersion: tags.IdentityRuleSetVersion,
 		}); err != nil {
 			t.Fatalf("seed identity verdict: %v", err)
@@ -1104,7 +1066,7 @@ func TestAdjudicateIdentityPairs(t *testing.T) {
 		adjAssertEqual(t, string(p.verdict), "same", "mechanical verdict")
 		adjAssertEqual(t, p.canonical, "", "empty canonical hands the pair to the M4 tie-break")
 		adjAssertEqual(t, p.variantClass, "orthographic", "class recorded on the pair")
-		adjAssertEqual(t, p.model, "", "no judge model")
+		adjAssertEqual(t, p.model, "deterministic", "the deterministic marker names the producer")
 
 		rows, err := q.LatestTagIdentityEventsForCandidates(ctx, database.LatestTagIdentityEventsForCandidatesParams{
 			RuleSetVersion: tags.IdentityRuleSetVersion,
@@ -1126,7 +1088,7 @@ func TestAdjudicateIdentityPairs(t *testing.T) {
 				t.Fatalf("unmarshal criteria: %v", err)
 			}
 			adjAssertEqual(t, criteria.Deterministic, "orthographic", "the recorded event names the class")
-			adjAssertEqual(t, row.Model.Valid, false, "the recorded event carries no model")
+			adjAssertEqual(t, row.Model.String, "deterministic", "the recorded event carries the deterministic marker")
 		}
 		adjAssertEqual(t, recorded, 1, "recorded same-intent events")
 	})
@@ -1144,6 +1106,7 @@ func TestWriteVerdictEvent_ConflictReReadsStoredVerdict(t *testing.T) {
 		Verdict:       types.TagVerdicts.Variant,
 		VerdictModel:  sql.NullString{String: "other-model", Valid: true},
 		PolicyVersion: tags.PolicyVersion,
+		Fresh:         true,
 	})
 	if err != nil {
 		t.Fatalf("seed fresh verdict: %v", err)
@@ -1198,6 +1161,7 @@ func TestTagQualityEvent_InsertAndCacheRead(t *testing.T) {
 		Outcome:       sql.NullString{String: "admit", Valid: true},
 		VerdictModel:  sql.NullString{String: "judge-model", Valid: true},
 		PolicyVersion: "v1",
+		Fresh:         true,
 	})
 	if err != nil {
 		t.Fatalf("insert fresh: %v", err)
@@ -1213,6 +1177,7 @@ func TestTagQualityEvent_InsertAndCacheRead(t *testing.T) {
 		Pass:          false,
 		VerdictModel:  sql.NullString{String: "other-model", Valid: true},
 		PolicyVersion: "v1",
+		Fresh:         true,
 	})
 	if err != nil {
 		t.Fatalf("insert duplicate: %v", err)
@@ -1249,8 +1214,9 @@ func TestTagQualityEvent_InsertAndCacheRead(t *testing.T) {
 		TagName:       "quantum physics",
 		Criteria:      criteria,
 		Pass:          true,
-		VerdictModel:  sql.NullString{},
+		VerdictModel:  sql.NullString{String: "judge-model", Valid: true},
 		PolicyVersion: "v1",
+		Fresh:         false,
 	})
 	if err != nil {
 		t.Fatalf("insert cache-applied: %v", err)
@@ -1269,11 +1235,144 @@ func TestTagQualityEvent_InsertAndCacheRead(t *testing.T) {
 	if len(rows) != 1 {
 		t.Fatalf("expected 1 row, got %d", len(rows))
 	}
-	if rows[0].VerdictModel.Valid {
-		t.Errorf("expected NULL model for latest row, got %q", rows[0].VerdictModel.String)
+	if !rows[0].VerdictModel.Valid || rows[0].VerdictModel.String != "judge-model" {
+		t.Errorf("expected the cached verdict's model on the latest row, got %q", rows[0].VerdictModel.String)
 	}
 	if rows[0].Outcome.Valid {
 		t.Errorf("expected NULL outcome for the cache-applied row, got %q", rows[0].Outcome.String)
+	}
+}
+
+func TestTagQualityEvent_JournalsCacheAppliedRowsPerDocument(t *testing.T) {
+	q, db := database.NewTestQueries(t)
+	t.Cleanup(func() { db.Close() })
+
+	ctx := context.Background()
+
+	createDoc := func(name string) int64 {
+		docID, err := q.CreateDocument(ctx, database.CreateDocumentParams{
+			DocumentID:     name,
+			Title:          name + ".pdf",
+			Md5Checksum:    name + "-md5",
+			Sha512Checksum: name + "-sha512",
+			OriginalType:   "application/pdf",
+			FileSize:       100,
+			OriginalPath:   "/tmp/" + name + "-orig.pdf",
+			StoragePath:    "/tmp/" + name + "-storage.pdf",
+			PageCount:      1,
+			WordCount:      5,
+			CharCount:      30,
+			Language:       "eng",
+		})
+		if err != nil {
+			t.Fatalf("create %s: %v", name, err)
+		}
+		return docID
+	}
+	doc1, doc2, doc3 := createDoc("tq-journal-doc1"), createDoc("tq-journal-doc2"), createDoc("tq-journal-doc3")
+
+	criteria := json.RawMessage(`{"subject_matter":true,"dimension":true,"person_class":"not_person","atomic":true,"not_form_genre":true,"defer":false}`)
+
+	n, err := q.InsertTagQualityEvent(ctx, database.InsertTagQualityEventParams{
+		DocumentID:    doc1,
+		TagName:       "journal name",
+		Criteria:      criteria,
+		Pass:          true,
+		Outcome:       sql.NullString{String: "admit", Valid: true},
+		VerdictModel:  sql.NullString{String: "judge-model", Valid: true},
+		PolicyVersion: "v1",
+		Fresh:         true,
+	})
+	if err != nil {
+		t.Fatalf("insert fresh: %v", err)
+	}
+	if n != 1 {
+		t.Errorf("expected 1 fresh row, got %d", n)
+	}
+
+	// each cache application journals its own per-document row: the copies are non-fresh and never hit
+	// the one-fresh-row index
+	for _, docID := range []int64{doc2, doc3} {
+		n, err := q.InsertTagQualityEvent(ctx, database.InsertTagQualityEventParams{
+			DocumentID:    docID,
+			TagName:       "journal name",
+			Criteria:      criteria,
+			Pass:          true,
+			VerdictModel:  sql.NullString{String: "judge-model", Valid: true},
+			PolicyVersion: "v1",
+			Fresh:         false,
+		})
+		if err != nil {
+			t.Fatalf("insert cache-applied for doc %d: %v", docID, err)
+		}
+		if n != 1 {
+			t.Errorf("expected 1 cache-applied row for doc %d, got %d", docID, n)
+		}
+	}
+
+	var fresh, applied int
+	if err := db.QueryRowContext(ctx,
+		"SELECT COUNT(*) FROM tag_quality_event WHERE tag_name = $1 AND fresh", "journal name").Scan(&fresh); err != nil {
+		t.Fatalf("count fresh rows: %v", err)
+	}
+	if err := db.QueryRowContext(ctx,
+		"SELECT COUNT(*) FROM tag_quality_event WHERE tag_name = $1 AND NOT fresh", "journal name").Scan(&applied); err != nil {
+		t.Fatalf("count cache-applied rows: %v", err)
+	}
+	if fresh != 1 || applied != 2 {
+		t.Errorf("fresh = %d, cache-applied = %d, want 1 fresh row and one journal row per applying document", fresh, applied)
+	}
+}
+
+func TestTagQualityEvent_RejectsModellessWrite(t *testing.T) {
+	q, db := database.NewTestQueries(t)
+	t.Cleanup(func() { db.Close() })
+
+	ctx := context.Background()
+
+	docID, err := q.CreateDocument(ctx, database.CreateDocumentParams{
+		DocumentID:     "tq-guard-doc",
+		Title:          "tq-guard.pdf",
+		Md5Checksum:    "tq-guard-md5",
+		Sha512Checksum: "tq-guard-sha512",
+		OriginalType:   "application/pdf",
+		FileSize:       100,
+		OriginalPath:   "/tmp/tq-guard-orig.pdf",
+		StoragePath:    "/tmp/tq-guard-storage.pdf",
+		PageCount:      1,
+		WordCount:      5,
+		CharCount:      30,
+		Language:       "eng",
+	})
+	if err != nil {
+		t.Fatalf("create test document: %v", err)
+	}
+
+	criteria := json.RawMessage(`{"subject_matter":true,"dimension":true,"person_class":"not_person","atomic":true,"not_form_genre":true,"defer":false}`)
+
+	var buf bytes.Buffer
+	a := &Adjudicator{queries: q, logger: log.NewLoggerWithWriter(&buf)}
+
+	pass, stored, model := a.writeTagQualityEvent(ctx, docID, "guard name", criteria, true, "admit", "", true, "")
+	if !pass {
+		t.Errorf("pass = %t, want the caller's pass unchanged", pass)
+	}
+	if string(stored) != string(criteria) {
+		t.Errorf("criteria = %s, want the caller's criteria unchanged", stored)
+	}
+	if model != "" {
+		t.Errorf("model = %q, want the caller's model unchanged", model)
+	}
+	var n int
+	if err := db.QueryRowContext(ctx,
+		"SELECT COUNT(*) FROM tag_quality_event WHERE tag_name = $1", "guard name").Scan(&n); err != nil {
+		t.Fatalf("count rows: %v", err)
+	}
+	if n != 0 {
+		t.Errorf("rows = %d, want none: a judged verdict without a model is not written", n)
+	}
+	if !strings.Contains(buf.String(), "verdict write rejected") {
+		t.Errorf("log = %q, want the empty-model rejection", buf.String())
 	}
 }
 
@@ -1326,7 +1425,7 @@ func boolJSON(b bool) string {
 
 func TestApplyTagQuality(t *testing.T) {
 	a, q, adj := newTestAdjudicator(t)
-	a.config.Enricher.TagQuality.Llm = config.LlmConfig{Provider: "test", Model: "judge-model"}
+	setUnexportedField(t, a.runner, "tagQualityJudgeModel", "judge-model")
 	setUnexportedField(t, a.runner, "tagQualityJudge", adj)
 	adj.qualityFn = func(_ context.Context, _ string, candidates []analyzer.TagQualityCandidate) ([]analyzer.TagQualityResult, error) {
 		results := make([]analyzer.TagQualityResult, len(candidates))
@@ -1425,6 +1524,7 @@ func TestApplyTagQuality(t *testing.T) {
 
 	t.Run("cached rejection drops the tag without a judge call", func(t *testing.T) {
 		a2, q2, adj2 := newTestAdjudicator(t)
+		setUnexportedField(t, a2.runner, "tagQualityJudgeModel", "judge-model")
 		setUnexportedField(t, a2.runner, "tagQualityJudge", adj2)
 		if _, err := q2.InsertTagQualityEvent(ctx, database.InsertTagQualityEventParams{
 			DocumentID:    docID,
@@ -1434,6 +1534,7 @@ func TestApplyTagQuality(t *testing.T) {
 			Outcome:       sql.NullString{String: "reject", Valid: true},
 			VerdictModel:  sql.NullString{String: "seed-model", Valid: true},
 			PolicyVersion: analyzer.TagQualityVersion,
+			Fresh:         true,
 		}); err != nil {
 			t.Fatalf("seed cached rejection: %v", err)
 		}
@@ -1478,7 +1579,7 @@ func TestApplyTagQuality(t *testing.T) {
 // dimension key. A non-owned compound with the same missing verdict still defers.
 func TestApplyTagQuality_CompositionKept(t *testing.T) {
 	a, q, adj := newTestAdjudicator(t)
-	a.config.Enricher.TagQuality.Llm = config.LlmConfig{Provider: "test", Model: "judge-model"}
+	setUnexportedField(t, a.runner, "tagQualityJudgeModel", "judge-model")
 	setUnexportedField(t, a.runner, "tagQualityJudge", adj)
 	adj.qualityFn = func(_ context.Context, _ string, candidates []analyzer.TagQualityCandidate) ([]analyzer.TagQualityResult, error) {
 		results := make([]analyzer.TagQualityResult, len(candidates))
@@ -1513,7 +1614,7 @@ func TestApplyTagQuality_CompositionKept(t *testing.T) {
 
 	t.Run("an owned name admits without a parts verdict or a parts judge call", func(t *testing.T) {
 		a2, q2, adj2 := newTestAdjudicator(t)
-		a2.config.Enricher.TagQuality.Llm = config.LlmConfig{Provider: "test", Model: "judge-model"}
+		setUnexportedField(t, a2.runner, "tagQualityJudgeModel", "judge-model")
 		setUnexportedField(t, a2.runner, "tagQualityJudge", adj2)
 		adj2.qualityFn = adj.qualityFn
 		adj2.partFn = missingPart
@@ -1555,7 +1656,7 @@ func TestApplyTagQuality_CompositionKept(t *testing.T) {
 
 	t.Run("the same missing verdict still defers without composition ownership", func(t *testing.T) {
 		a2, _, adj2 := newTestAdjudicator(t)
-		a2.config.Enricher.TagQuality.Llm = config.LlmConfig{Provider: "test", Model: "judge-model"}
+		setUnexportedField(t, a2.runner, "tagQualityJudgeModel", "judge-model")
 		setUnexportedField(t, a2.runner, "tagQualityJudge", adj2)
 		adj2.qualityFn = adj.qualityFn
 		adj2.partFn = missingPart
@@ -1578,6 +1679,7 @@ func TestApplyTagQuality_JudgeFailureWarns(t *testing.T) {
 	a, q, adj := newTestAdjudicator(t)
 	var buf bytes.Buffer
 	a.logger = log.NewLoggerWithWriter(&buf)
+	setUnexportedField(t, a.runner, "tagQualityJudgeModel", "judge-model")
 	setUnexportedField(t, a.runner, "tagQualityJudge", adj)
 	adj.qualityFn = func(context.Context, string, []analyzer.TagQualityCandidate) ([]analyzer.TagQualityResult, error) {
 		return nil, context.DeadlineExceeded
@@ -1606,7 +1708,7 @@ func TestApplyTagQuality_JudgeFailureWarns(t *testing.T) {
 
 func TestApplyTagQuality_PartialSalvage(t *testing.T) {
 	a, q, adj := newTestAdjudicator(t)
-	a.config.Enricher.TagQuality.Llm = config.LlmConfig{Provider: "test", Model: "judge-model"}
+	setUnexportedField(t, a.runner, "tagQualityJudgeModel", "judge-model")
 	var buf bytes.Buffer
 	a.logger = log.NewLoggerWithWriter(&buf)
 	setUnexportedField(t, a.runner, "tagQualityJudge", adj)
@@ -1693,7 +1795,7 @@ func TestApplyTagQuality_PartialSalvage(t *testing.T) {
 func TestApplyTagQuality_KBInjected(t *testing.T) {
 	setKBAdjudicator := func(t *testing.T, a *Adjudicator, adj *mockAdjudicator) {
 		t.Helper()
-		a.config.Enricher.TagQuality.Llm = config.LlmConfig{Provider: "test", Model: "judge-model"}
+		setUnexportedField(t, a.runner, "tagQualityJudgeModel", "judge-model")
 		setUnexportedField(t, a.runner, "tagQualityJudge", adj)
 		adj.qualityFn = func(_ context.Context, _ string, candidates []analyzer.TagQualityCandidate) ([]analyzer.TagQualityResult, error) {
 			results := make([]analyzer.TagQualityResult, len(candidates))
@@ -1723,7 +1825,7 @@ func TestApplyTagQuality_KBInjected(t *testing.T) {
 	// rebuilding the runner wiring.
 	setKBAdjudicatorJudgeOnly := func(t *testing.T, a *Adjudicator, adj *mockAdjudicator) {
 		t.Helper()
-		a.config.Enricher.TagQuality.Llm = config.LlmConfig{Provider: "test", Model: "judge-model"}
+		setUnexportedField(t, a.runner, "tagQualityJudgeModel", "judge-model")
 		setUnexportedField(t, a.runner, "tagQualityJudge", adj)
 		setUnexportedField(t, a.runner, "tagAdjudicator", nil)
 		adj.qualityFn = func(_ context.Context, _ string, candidates []analyzer.TagQualityCandidate) ([]analyzer.TagQualityResult, error) {
@@ -1887,6 +1989,7 @@ func TestApplyTagQuality_KBInjected(t *testing.T) {
 
 	t.Run("a cached not-subject verdict drops a kb nomination without a judge call", func(t *testing.T) {
 		a, q, adj := newTestAdjudicator(t)
+		setUnexportedField(t, a.runner, "tagQualityJudgeModel", "judge-model")
 		setUnexportedField(t, a.runner, "tagQualityJudge", adj)
 		ctx := context.Background()
 		docID, _ := database.CreateTestDocument(t, q, "kb-cached-doc")
@@ -1898,6 +2001,7 @@ func TestApplyTagQuality_KBInjected(t *testing.T) {
 			Outcome:       sql.NullString{String: "defer", Valid: true},
 			VerdictModel:  sql.NullString{String: "seed-model", Valid: true},
 			PolicyVersion: analyzer.TagQualityVersion,
+			Fresh:         true,
 		}); err != nil {
 			t.Fatalf("seed cached verdict: %v", err)
 		}
@@ -1918,6 +2022,7 @@ func TestApplyTagQuality_KBInjected(t *testing.T) {
 
 	t.Run("the same cached verdict without kb lineage defers for review", func(t *testing.T) {
 		a, q, adj := newTestAdjudicator(t)
+		setUnexportedField(t, a.runner, "tagQualityJudgeModel", "judge-model")
 		setUnexportedField(t, a.runner, "tagQualityJudge", adj)
 		ctx := context.Background()
 		docID, _ := database.CreateTestDocument(t, q, "cached-twin-doc")
@@ -1929,6 +2034,7 @@ func TestApplyTagQuality_KBInjected(t *testing.T) {
 			Outcome:       sql.NullString{String: "defer", Valid: true},
 			VerdictModel:  sql.NullString{String: "seed-model", Valid: true},
 			PolicyVersion: analyzer.TagQualityVersion,
+			Fresh:         true,
 		}); err != nil {
 			t.Fatalf("seed cached verdict: %v", err)
 		}
@@ -1945,7 +2051,7 @@ func TestApplyTagQuality_KBInjected(t *testing.T) {
 
 func TestApplyTagQuality_BatchesJudgeCalls(t *testing.T) {
 	a, q, adj := newTestAdjudicator(t)
-	a.config.Enricher.TagQuality.Llm = config.LlmConfig{Provider: "test", Model: "judge-model"}
+	setUnexportedField(t, a.runner, "tagQualityJudgeModel", "judge-model")
 	setUnexportedField(t, a.runner, "tagQualityJudge", adj)
 	var batchSizes []int
 	adj.qualityFn = func(_ context.Context, _ string, candidates []analyzer.TagQualityCandidate) ([]analyzer.TagQualityResult, error) {
@@ -2009,7 +2115,7 @@ func TestApplyTagQuality_PersonGateway(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			a, q, adj := newTestAdjudicator(t)
-			a.config.Enricher.TagQuality.Llm = config.LlmConfig{Provider: "test", Model: "judge-model"}
+			setUnexportedField(t, a.runner, "tagQualityJudgeModel", "judge-model")
 			setUnexportedField(t, a.runner, "tagQualityJudge", adj)
 
 			adj.qualityFn = func(_ context.Context, _ string, candidates []analyzer.TagQualityCandidate) ([]analyzer.TagQualityResult, error) {
@@ -2135,6 +2241,8 @@ func newSplitAdjudicator(t *testing.T, adj *mockAdjudicator, buf *bytes.Buffer) 
 	if adj != nil {
 		setUnexportedField(t, runner, "tagAdjudicator", adj)
 		setUnexportedField(t, runner, "tagLexicalGate", adj)
+		setUnexportedField(t, runner, "tagAdjudicatorModel", "test-model")
+		setUnexportedField(t, runner, "tagLexicalGateModel", "test-model")
 	}
 	q, db := database.NewTestQueries(t)
 	t.Cleanup(func() { db.Close() })
@@ -2144,7 +2252,7 @@ func newSplitAdjudicator(t *testing.T, adj *mockAdjudicator, buf *bytes.Buffer) 
 		}
 	}
 	docID := database.CreateUniqueDocument(t, q, "decompose-split")
-	return &Adjudicator{config: cfg, queries: q, logger: logger, runner: runner}, docID
+	return &Adjudicator{queries: q, logger: logger, runner: runner}, docID
 }
 
 // seedOperatorRule records one operator split rule under the store's name recipe and removes it again
@@ -2289,7 +2397,7 @@ func TestDecomposeTags_CachedVerdictSkipsJudge(t *testing.T) {
 	adjAssertEqual(t, len(cached), 1, "composition rows on the cache hit")
 	adjAssertEqual(t, cached[0].Disposition, tags.CompositionSplit, "cached verdict keeps its split")
 	adjAssertEqual(t, cached[0].Reason, tags.CompositionReasonCached, "cached verdict's reason")
-	adjAssertEqual(t, cached[0].Model, "", "a cache-applied verdict carries no model")
+	adjAssertEqual(t, cached[0].Model, "test-model", "a cache-applied verdict carries the judging model")
 }
 
 func TestDecomposeTags_SplitLogCarriesVersion(t *testing.T) {
@@ -2787,6 +2895,7 @@ func TestDecomposeTags_CompositionRows(t *testing.T) {
 				Disposition:     tags.CompositionSplit,
 				Reason:          tags.CompositionReasonConjunction,
 				CriteriaVersion: analyzer.TagSplitVersion,
+				Model:           "deterministic",
 			},
 		},
 		{
@@ -3080,7 +3189,7 @@ func TestAdjudicateTags_GenericFailureDoesNotDoubleRetry(t *testing.T) {
 
 func TestApplyTagQuality_CreditErrorEscapes(t *testing.T) {
 	a, q, adj := newTestAdjudicator(t)
-	a.config.Enricher.TagQuality.Llm = config.LlmConfig{Provider: "test", Model: "judge-model"}
+	setUnexportedField(t, a.runner, "tagQualityJudgeModel", "judge-model")
 	setUnexportedField(t, a.runner, "tagQualityJudge", adj)
 	adj.qualityFn = func(context.Context, string, []analyzer.TagQualityCandidate) ([]analyzer.TagQualityResult, error) {
 		return nil, creditExhausted()
@@ -3164,7 +3273,7 @@ func TestIdentityAnswers_CreditErrorStopsRemainingBatches(t *testing.T) {
 
 func TestIdentityAnswers_PartialSalvage(t *testing.T) {
 	a, _, adj := newTestAdjudicator(t)
-	a.config.Enricher.TagAdjudicator.Llm = config.LlmConfig{Provider: "test", Model: "test-model"}
+	setUnexportedField(t, a.runner, "tagAdjudicatorModel", "test-model")
 	setUnexportedField(t, a.runner, "tagAdjudicator", adj)
 	var buf bytes.Buffer
 	a.logger = log.NewLoggerWithWriter(&buf)
@@ -3460,7 +3569,7 @@ func TestDecomposeTags_TimeDesignationPartDropped(t *testing.T) {
 // rejected while it waits for review.
 func TestApplyTagQuality_ForceDefer(t *testing.T) {
 	a, q, adj := newTestAdjudicator(t)
-	a.config.Enricher.TagQuality.Llm = config.LlmConfig{Provider: "test", Model: "judge-model"}
+	setUnexportedField(t, a.runner, "tagQualityJudgeModel", "judge-model")
 	setUnexportedField(t, a.runner, "tagQualityJudge", adj)
 	adj.qualityFn = func(_ context.Context, _ string, candidates []analyzer.TagQualityCandidate) ([]analyzer.TagQualityResult, error) {
 		results := make([]analyzer.TagQualityResult, len(candidates))
@@ -3512,7 +3621,7 @@ func TestApplyTagQuality_ForceDefer(t *testing.T) {
 // parts-judge outage into a drop.
 func TestApplyTagQuality_MissingPartsVerdictDefers(t *testing.T) {
 	a, q, adj := newTestAdjudicator(t)
-	a.config.Enricher.TagQuality.Llm = config.LlmConfig{Provider: "test", Model: "judge-model"}
+	setUnexportedField(t, a.runner, "tagQualityJudgeModel", "judge-model")
 	setUnexportedField(t, a.runner, "tagQualityJudge", adj)
 	adj.qualityFn = func(_ context.Context, _ string, candidates []analyzer.TagQualityCandidate) ([]analyzer.TagQualityResult, error) {
 		results := make([]analyzer.TagQualityResult, len(candidates))

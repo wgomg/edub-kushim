@@ -481,6 +481,7 @@ type TagCoverageEvent struct {
 	Provisional     bool
 	RuleSetVersion  string
 	CreatedAt       time.Time
+	Fresh           bool
 }
 
 type TagIdentityEvent struct {
@@ -558,6 +559,7 @@ type TagQualityEvent struct {
 	PolicyVersion string
 	VerdictAt     time.Time
 	Outcome       sql.NullString
+	Fresh         bool
 }
 
 type TagVerdictEvent struct {
@@ -570,6 +572,7 @@ type TagVerdictEvent struct {
 	VerdictModel  sql.NullString
 	PolicyVersion string
 	VerdictAt     time.Time
+	Fresh         bool
 }
 
 type Task struct {

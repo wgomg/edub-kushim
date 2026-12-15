@@ -274,7 +274,9 @@ func CompositionActionFor(disposition CompositionDisposition, reason, readingSou
 // validated components, a keep's applied-alongside parts, empty otherwise. Reconstructible is the signal the
 // parts test read — the substrate reading's firm or gray band when sufficient, the promoted-parts proxy
 // otherwise — and is nil when no parts verdict exists; Reading keeps the evidence behind it, so a held or
-// diverted compound is auditable from its row alone.
+// diverted compound is auditable from its row alone. Model names the row's producer: the judging model, the
+// stored verdict's model on a cached verdict, the deterministic marker for a mechanical row, or operator for
+// an operator row — only the judge_unavailable keep carries none, as an undecided pending class.
 type CompositionRow struct {
 	DocumentID      int64
 	Candidate       string

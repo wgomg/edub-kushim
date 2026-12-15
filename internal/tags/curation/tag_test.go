@@ -405,6 +405,7 @@ func insertProvisionalVerdict(t *testing.T, client *database.Client, docID int64
 		Outcome:       sql.NullString{String: outcome, Valid: outcome != ""},
 		VerdictModel:  sql.NullString{String: "test-judge", Valid: true},
 		PolicyVersion: analyzer.TagQualityVersion,
+		Fresh:         true,
 	})
 	testutil.AssertNoError(t, err, "insert quality event")
 }
@@ -774,6 +775,7 @@ func TestTag_LatestQualityEventsForNames(t *testing.T) {
 		Pass:          true,
 		VerdictModel:  sql.NullString{String: "test-model", Valid: true},
 		PolicyVersion: analyzer.TagQualityVersion,
+		Fresh:         true,
 	})
 	testutil.AssertNoError(t, err, "insert quality event")
 
@@ -1086,6 +1088,7 @@ func TestTag_CreatePlannedTx_WritesCompositionEvidence(t *testing.T) {
 			Disposition:     tags.CompositionKeep,
 			Reason:          tags.CompositionReasonJudge,
 			CriteriaVersion: analyzer.TagSplitVersion,
+			Model:           "judge-model",
 		},
 		{
 			DocumentID:      docID,
@@ -1094,6 +1097,7 @@ func TestTag_CreatePlannedTx_WritesCompositionEvidence(t *testing.T) {
 			Reason:          tags.CompositionReasonPartRejected,
 			CriteriaVersion: analyzer.TagSplitVersion,
 			Reconstructible: &notReconstructible,
+			Model:           "judge-model",
 		},
 	}}
 	_, _, err = svc.CreatePlannedTx(ctx, txQ, plan, false, "auto")
@@ -1133,12 +1137,12 @@ func TestTag_CreatePlannedTx_WritesCompositionEvidence(t *testing.T) {
 
 	testutil.AssertEqual(t, got[1].parts, "[]", "keep row encodes empty parts")
 	testutil.AssertEqual(t, got[1].disposition, tags.CompositionKeep, "keep disposition")
-	testutil.AssertEqual(t, got[1].model.Valid, false, "keep without a fresh judge carries no model")
+	testutil.AssertEqual(t, got[1].model.Valid && got[1].model.String == "judge-model", true, "keep row carries its model")
 
 	testutil.AssertEqual(t, got[2].parts, "[]", "drop row encodes empty parts")
 	testutil.AssertEqual(t, got[2].disposition, tags.CompositionDrop, "part-rejected drop disposition")
 	testutil.AssertEqual(t, got[2].reason, tags.CompositionReasonPartRejected, "drop reason")
-	testutil.AssertEqual(t, got[2].model.Valid, false, "drop without a fresh judge carries no model")
+	testutil.AssertEqual(t, got[2].model.Valid && got[2].model.String == "judge-model", true, "drop row carries its model")
 
 	testutil.AssertEqual(t, got[0].reconstructible.Valid && got[0].reconstructible.Bool, true, "split row carries the reconstructibility signal")
 	testutil.AssertEqual(t, got[1].reconstructible.Valid, false, "a row without a parts reading keeps the column null")
@@ -1165,6 +1169,7 @@ func TestTag_CreatePlannedTx_HousesCompositionCandidate(t *testing.T) {
 		Disposition:     tags.CompositionKeep,
 		Reason:          tags.CompositionReasonNamedUnitReconstructible,
 		CriteriaVersion: analyzer.TagSplitVersion,
+		Model:           "judge-model",
 	}}}
 	_, _, err = svc.CreatePlannedTx(ctx, txQ, plan, false, "auto")
 	testutil.AssertNoError(t, err, "create planned tx")
@@ -1282,6 +1287,51 @@ func TestListSiblings(t *testing.T) {
 		testutil.AssertEqual(t, len(filtered.Readings), 0, "no pairs match")
 		testutil.AssertEqual(t, filtered.Absent, false, "run still present")
 	})
+}
+
+// TestTag_RecordIdentityEvidence pins the evidence writer's model guard: a pending mint (no verdict)
+// lands with a NULL model, a decided row without a model is rejected and written nowhere, and a decided
+// row with its model lands with both columns filled.
+func TestTag_RecordIdentityEvidence(t *testing.T) {
+	svc, client := newTestTag(t)
+	ctx := context.Background()
+
+	testutil.AssertNoError(t, svc.RecordIdentityEvidence(ctx, []tags.EvidenceRow{{
+		Kind:           tags.IdentityKindFoldGate,
+		Candidate:      "pending mint candidate",
+		RuleSetVersion: tags.IdentityRuleSetVersion,
+	}}), "record pending mint")
+	var verdict, model sql.NullString
+	testutil.AssertNoError(t, client.DB().QueryRowContext(ctx,
+		"SELECT verdict, model FROM tag_identity_event WHERE candidate = $1",
+		"pending mint candidate").Scan(&verdict, &model), "read pending mint row")
+	testutil.AssertEqual(t, verdict.Valid, false, "pending verdict stays NULL")
+	testutil.AssertEqual(t, model.Valid, false, "pending model stays NULL")
+
+	testutil.AssertNoError(t, svc.RecordIdentityEvidence(ctx, []tags.EvidenceRow{{
+		Kind:           tags.IdentityKindFoldGate,
+		Candidate:      "modelless decided",
+		Verdict:        tags.IdentityVerdictConfirmed,
+		RuleSetVersion: tags.IdentityRuleSetVersion,
+	}}), "recording a model-less decided row skips it without failing")
+	var n int
+	testutil.AssertNoError(t, client.DB().QueryRowContext(ctx,
+		"SELECT COUNT(*) FROM tag_identity_event WHERE candidate = $1",
+		"modelless decided").Scan(&n), "count model-less rows")
+	testutil.AssertEqual(t, n, 0, "a decided row without a model is not written")
+
+	testutil.AssertNoError(t, svc.RecordIdentityEvidence(ctx, []tags.EvidenceRow{{
+		Kind:           tags.IdentityKindFoldGate,
+		Candidate:      "decided candidate",
+		Verdict:        tags.IdentityVerdictConfirmed,
+		Model:          "judge-model",
+		RuleSetVersion: tags.IdentityRuleSetVersion,
+	}}), "record decided row")
+	testutil.AssertNoError(t, client.DB().QueryRowContext(ctx,
+		"SELECT verdict, model FROM tag_identity_event WHERE candidate = $1",
+		"decided candidate").Scan(&verdict, &model), "read decided row")
+	testutil.AssertEqual(t, verdict.String, tags.IdentityVerdictConfirmed, "decided verdict stored")
+	testutil.AssertEqual(t, model.Valid && model.String == "judge-model", true, "decided row carries its model")
 }
 
 // TestTag_Fold pins the operator fold: the loser's documents move onto the canonical value, the loser

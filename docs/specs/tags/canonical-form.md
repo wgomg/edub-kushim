@@ -241,7 +241,7 @@ blocklisted.
 Per candidate or pair: the key; the proposed fold, its relation-gate verdict under
 `RelationRuleSetVersion`, and its J1/J2/J5 result with the judged fold-relation class; the
 J3 relation with criteria and model versions — the relation and canonical direction for a
-judged pair, the M8 class with no model for a mechanically resolved one; an `uncertain`
+judged pair, the M8 class with the `deterministic` marker for a mechanically resolved one; an `uncertain`
 answer records no row and leaves the pair pending; any alias made; the identity rule-set
 version; the review outcome when deferred; and the operator's separation row over a
 refused fold, which clears the hold without applying the fold and is terminal for its

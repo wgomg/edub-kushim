@@ -122,10 +122,9 @@ func TestReconcileWorklistScans(t *testing.T) {
 		docID, rQ, rT); err != nil {
 		t.Fatalf("insert v0 event: %v", err)
 	}
-	// v1 row is cache-applied (verdict_model NULL) so the pair has no fresh
-	// row at v1 and surfaces in scan 1.
+	// v1 row is cache-applied (fresh false) so the pair has no fresh row at v1 and surfaces in scan 1.
 	if _, err := q.db.ExecContext(ctx,
-		"INSERT INTO tag_verdict_event (document_id, query, target, sim, verdict, verdict_model, policy_version, verdict_at) VALUES ($1, $2, $3, 0.9, 'same', NULL, 'v1', now())",
+		"INSERT INTO tag_verdict_event (document_id, query, target, sim, verdict, verdict_model, policy_version, verdict_at, fresh) VALUES ($1, $2, $3, 0.9, 'same', 'm', 'v1', now(), false)",
 		docID, rQ, rT); err != nil {
 		t.Fatalf("insert v1 cache-applied: %v", err)
 	}

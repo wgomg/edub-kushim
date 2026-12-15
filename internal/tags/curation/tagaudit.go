@@ -152,12 +152,14 @@ func (s *TagAudit) ApplyFlag(ctx context.Context, documentID int64, tagName stri
 	}); err != nil {
 		return errs.FromDB(err, "attach audited tag")
 	}
+	// the operator action names its producer: a review outcome is never a judged verdict
 	return s.queries.InsertTagCoverageAction(ctx, database.InsertTagCoverageActionParams{
 		DocumentID:      documentID,
 		TagName:         tagName,
 		Class:           string(tags.CoverageExplicit),
 		Source:          pair.Source,
 		Verdict:         json.RawMessage("{}"),
+		VerdictModel:    sql.NullString{String: "operator", Valid: true},
 		TextHash:        pair.TextHash,
 		CriteriaVersion: pair.CriteriaVersion,
 		Action:          string(tags.CoverageActionFill),
@@ -173,12 +175,14 @@ func (s *TagAudit) DismissFlag(ctx context.Context, documentID int64, tagName st
 	if err != nil {
 		return errs.FromDB(err, "load coverage flag")
 	}
+	// the operator action names its producer: a review outcome is never a judged verdict
 	return s.queries.InsertTagCoverageAction(ctx, database.InsertTagCoverageActionParams{
 		DocumentID:      documentID,
 		TagName:         tagName,
 		Class:           string(tags.CoverageNotApplies),
 		Source:          pair.Source,
 		Verdict:         json.RawMessage("{}"),
+		VerdictModel:    sql.NullString{String: "operator", Valid: true},
 		TextHash:        pair.TextHash,
 		CriteriaVersion: pair.CriteriaVersion,
 		Action:          string(tags.CoverageActionNone),

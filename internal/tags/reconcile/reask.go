@@ -70,7 +70,7 @@ func (r *ReaskRunner) Reask(ctx context.Context, budget int) (*ReaskReport, erro
 		queries,
 		r.runner,
 		r.logger,
-		admission.VerdictModels{Gate: cfg.ResolvedLexicalGateLlm().Model, Fold: cfg.ResolvedAdjudicatorLlm().Model},
+		admission.VerdictModels{Gate: r.runner.TagLexicalGateModel(), Fold: r.runner.TagAdjudicatorModel()},
 		tags.PromotedKeys(tags.StoreNames(promotedNames)),
 	)
 

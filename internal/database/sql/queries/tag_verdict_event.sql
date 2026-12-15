@@ -1,8 +1,8 @@
 -- name: InsertTagVerdictEvent :execrows
 INSERT INTO tag_verdict_event
-    (document_id, query, target, sim, verdict, verdict_model, policy_version)
-VALUES ($1, $2, $3, $4, $5, $6, $7)
-ON CONFLICT (query, target, policy_version) WHERE verdict_model IS NOT NULL DO NOTHING;
+    (document_id, query, target, sim, verdict, verdict_model, policy_version, fresh)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+ON CONFLICT (query, target, policy_version) WHERE fresh DO NOTHING;
 
 -- name: LatestTagVerdictsForPairs :many
 SELECT DISTINCT ON (query, target)
@@ -31,7 +31,7 @@ FROM tag_verdict_event tve
 WHERE NOT EXISTS (
     SELECT 1 FROM tag_verdict_event f
     WHERE f.query = tve.query AND f.target = tve.target
-      AND f.policy_version = $1 AND f.verdict_model IS NOT NULL
+      AND f.policy_version = $1 AND f.fresh
 )
 ORDER BY tve.query, tve.target, tve.verdict_at DESC;
 
@@ -39,14 +39,14 @@ ORDER BY tve.query, tve.target, tve.verdict_at DESC;
 SELECT DISTINCT ON (query, target)
        query, target, document_id, sim, verdict, verdict_model, policy_version, verdict_at
 FROM tag_verdict_event
-WHERE policy_version = $1 AND verdict_model IS NOT NULL AND verdict_at < $2
+WHERE policy_version = $1 AND fresh AND verdict_at < $2
 ORDER BY query, target, verdict_at DESC;
 
 -- name: TagVerdictPairsByVerdict :many
 SELECT DISTINCT ON (query, target)
        query, target, document_id, sim, verdict, verdict_model, policy_version, verdict_at
 FROM tag_verdict_event
-WHERE policy_version = $1 AND verdict_model IS NOT NULL
+WHERE policy_version = $1 AND fresh
   AND verdict IN ('variant', 'related')
 ORDER BY query, target, verdict_at DESC;
 
@@ -77,14 +77,14 @@ ORDER BY document_id;
 
 -- name: DeleteFreshTagVerdictsForPairs :execrows
 DELETE FROM tag_verdict_event
-WHERE verdict_model IS NOT NULL
+WHERE fresh
   AND (query, target) IN (SELECT unnest($1::text[]), unnest($2::text[]));
 
 -- name: UpsertFreshTagVerdict :execrows
 INSERT INTO tag_verdict_event
     (document_id, query, target, sim, verdict, verdict_model, policy_version)
 VALUES (@document_id, @query, @target, @sim, @verdict, @verdict_model, @policy_version)
-ON CONFLICT (query, target, policy_version) WHERE verdict_model IS NOT NULL
+ON CONFLICT (query, target, policy_version) WHERE fresh
 DO UPDATE SET verdict = EXCLUDED.verdict, verdict_model = EXCLUDED.verdict_model,
               sim = EXCLUDED.sim, verdict_at = now();
 
@@ -98,7 +98,7 @@ SELECT EXISTS (
     WHERE NOT EXISTS (
         SELECT 1 FROM tag_verdict_event f
         WHERE f.query = tve.query AND f.target = tve.target
-          AND f.policy_version = @policy_version::text AND f.verdict_model IS NOT NULL
+          AND f.policy_version = @policy_version::text AND f.fresh
     )
 );
 
@@ -114,7 +114,7 @@ SELECT EXISTS (
           AND EXISTS (
               SELECT 1 FROM tag_verdict_event f
               WHERE f.query = tve.query AND f.target = tve.target
-                AND f.verdict_model IS NOT NULL
+                AND f.fresh
           )
     )
     OR EXISTS (
@@ -134,7 +134,7 @@ SELECT EXISTS (
     SELECT 1
     FROM tag_verdict_event
     WHERE policy_version = @policy_version::text
-      AND verdict_model IS NOT NULL
+      AND fresh
       AND verdict_at < @verdict_before::timestamptz
 );
 
@@ -143,7 +143,7 @@ WITH kept AS (
     SELECT DISTINCT ON (query, target) query, target
     FROM tag_verdict_event
     WHERE policy_version = sqlc.arg(policy_version)::text
-      AND verdict_model IS NOT NULL
+      AND fresh
       AND verdict IN ('variant', 'related')
     ORDER BY query, target, verdict_at DESC
 ),

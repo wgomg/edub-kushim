@@ -36,7 +36,7 @@ func setUnexportedField(t *testing.T, target any, fieldName string, value any) {
 	reflect.NewAt(v.Type(), unsafe.Pointer(v.UnsafeAddr())).Elem().Set(reflect.ValueOf(value))
 }
 
-func newAdjudicateBandHarness(t *testing.T) (*Reconciler, *fakeAdjudicator, *bytes.Buffer, *config.Config) {
+func newAdjudicateBandHarness(t *testing.T) (*Reconciler, *fakeAdjudicator, *bytes.Buffer) {
 	t.Helper()
 	fake := &fakeAdjudicator{}
 	runner := &tools.Runner{}
@@ -45,15 +45,11 @@ func newAdjudicateBandHarness(t *testing.T) (*Reconciler, *fakeAdjudicator, *byt
 		Enricher: config.EnricherConfig{TagAdjudicator: config.TagAdjudicatorConfig{Timeout: 0}},
 	})
 	setUnexportedField(t, runner, "tagAdjudicator", fake)
+	setUnexportedField(t, runner, "tagAdjudicatorModel", "judge-model")
 
-	cfg := &config.Config{
-		Enricher: config.EnricherConfig{
-			TagAdjudicator: config.TagAdjudicatorConfig{Llm: config.LlmConfig{Provider: "test", Model: "judge-model"}},
-		},
-	}
 	var buf bytes.Buffer
 	r := &Reconciler{runner: runner, logger: log.NewLoggerWithWriter(&buf)}
-	return r, fake, &buf, cfg
+	return r, fake, &buf
 }
 
 func bandEntry(query, target string, stored types.TagVerdict) *entry {
@@ -62,7 +58,7 @@ func bandEntry(query, target string, stored types.TagVerdict) *entry {
 
 func TestAdjudicateBand_PartialReply(t *testing.T) {
 	t.Run("a partial reply salvages the returned verdicts", func(t *testing.T) {
-		r, fake, buf, cfg := newAdjudicateBandHarness(t)
+		r, fake, buf := newAdjudicateBandHarness(t)
 		fake.adjudicate = func(pairs []analyzer.TagPairEvidence) ([]analyzer.TagVerdictResult, error) {
 			results := make([]analyzer.TagVerdictResult, len(pairs))
 			results[0] = analyzer.TagVerdictResult{Index: 0, Relation: types.TagRelations.NearSynonym}
@@ -71,7 +67,7 @@ func TestAdjudicateBand_PartialReply(t *testing.T) {
 		salvaged := bandEntry("supply", "supply chain", types.TagVerdicts.Variant)
 		missing := bandEntry("urban planning", "city planning", types.TagVerdicts.Variant)
 
-		r.adjudicateBand(context.Background(), cfg, []*entry{salvaged, missing})
+		r.adjudicateBand(context.Background(), []*entry{salvaged, missing})
 
 		if salvaged.skipReason != "" {
 			t.Errorf("skipReason = %q, want the salvaged entry left actionable", salvaged.skipReason)
@@ -101,14 +97,14 @@ func TestAdjudicateBand_PartialReply(t *testing.T) {
 	})
 
 	t.Run("a non-typed failure still skips the whole batch", func(t *testing.T) {
-		r, fake, _, cfg := newAdjudicateBandHarness(t)
+		r, fake, _ := newAdjudicateBandHarness(t)
 		fake.adjudicate = func([]analyzer.TagPairEvidence) ([]analyzer.TagVerdictResult, error) {
 			return nil, errors.New("provider 500")
 		}
 		first := bandEntry("supply", "supply chain", types.TagVerdicts.Variant)
 		second := bandEntry("urban planning", "city planning", types.TagVerdicts.Variant)
 
-		r.adjudicateBand(context.Background(), cfg, []*entry{first, second})
+		r.adjudicateBand(context.Background(), []*entry{first, second})
 
 		if first.skipReason != "adjudication_error" || second.skipReason != "adjudication_error" {
 			t.Errorf("skipReasons = %q/%q, want adjudication_error for both", first.skipReason, second.skipReason)
@@ -119,7 +115,7 @@ func TestAdjudicateBand_PartialReply(t *testing.T) {
 	})
 
 	t.Run("a partial confirmation reply settles only the returned pairs", func(t *testing.T) {
-		r, fake, buf, cfg := newAdjudicateBandHarness(t)
+		r, fake, buf := newAdjudicateBandHarness(t)
 		call := 0
 		fake.adjudicate = func(pairs []analyzer.TagPairEvidence) ([]analyzer.TagVerdictResult, error) {
 			call++
@@ -135,7 +131,7 @@ func TestAdjudicateBand_PartialReply(t *testing.T) {
 		confirmed := bandEntry("supply", "supply chain", types.TagVerdicts.Same)
 		unconfirmed := bandEntry("urban planning", "city planning", types.TagVerdicts.Same)
 
-		r.adjudicateBand(context.Background(), cfg, []*entry{confirmed, unconfirmed})
+		r.adjudicateBand(context.Background(), []*entry{confirmed, unconfirmed})
 
 		if fake.calls != 2 {
 			t.Fatalf("adjudicator calls = %d, want 2 (adjudication then confirmation)", fake.calls)
@@ -155,7 +151,7 @@ func TestAdjudicateBand_PartialReply(t *testing.T) {
 
 func TestAdjudicateBand_UncertainIsDeferred(t *testing.T) {
 	t.Run("an uncertain answer marks the entry deferred and records nothing", func(t *testing.T) {
-		r, fake, _, cfg := newAdjudicateBandHarness(t)
+		r, fake, _ := newAdjudicateBandHarness(t)
 		fake.adjudicate = func(pairs []analyzer.TagPairEvidence) ([]analyzer.TagVerdictResult, error) {
 			results := make([]analyzer.TagVerdictResult, len(pairs))
 			results[0] = analyzer.TagVerdictResult{Index: 0, Relation: types.TagRelations.Uncertain}
@@ -164,7 +160,7 @@ func TestAdjudicateBand_UncertainIsDeferred(t *testing.T) {
 		abstained := bandEntry("supply", "supply chain", types.TagVerdicts.Variant)
 		missing := bandEntry("urban planning", "city planning", types.TagVerdicts.Variant)
 
-		r.adjudicateBand(context.Background(), cfg, []*entry{abstained, missing})
+		r.adjudicateBand(context.Background(), []*entry{abstained, missing})
 
 		if abstained.skipReason != "uncertain" {
 			t.Errorf("skipReason = %q, want the abstention deferred as uncertain", abstained.skipReason)
@@ -187,7 +183,7 @@ func TestAdjudicateBand_UncertainIsDeferred(t *testing.T) {
 	})
 
 	t.Run("an uncertain confirmation abstains instead of confirming", func(t *testing.T) {
-		r, fake, _, cfg := newAdjudicateBandHarness(t)
+		r, fake, _ := newAdjudicateBandHarness(t)
 		call := 0
 		fake.adjudicate = func(pairs []analyzer.TagPairEvidence) ([]analyzer.TagVerdictResult, error) {
 			call++
@@ -202,7 +198,7 @@ func TestAdjudicateBand_UncertainIsDeferred(t *testing.T) {
 		}
 		unconfirmed := bandEntry("urban planning", "city planning", types.TagVerdicts.Same)
 
-		r.adjudicateBand(context.Background(), cfg, []*entry{unconfirmed})
+		r.adjudicateBand(context.Background(), []*entry{unconfirmed})
 
 		if unconfirmed.skipReason != "confirmation_ambiguous" {
 			t.Errorf("skipReason = %q, want the uncertain confirmation abstained", unconfirmed.skipReason)
@@ -217,11 +213,11 @@ func TestAdjudicateBand_UncertainIsDeferred(t *testing.T) {
 }
 
 func TestAdjudicateBand_DeterministicVariant(t *testing.T) {
-	r, fake, buf, cfg := newAdjudicateBandHarness(t)
+	r, fake, buf := newAdjudicateBandHarness(t)
 	agreesWithStored := bandEntry("decolonisation", "decolonization", types.TagVerdicts.Same)
 	disputed := bandEntry("military history", "history military", types.TagVerdicts.Variant)
 
-	r.adjudicateBand(context.Background(), cfg, []*entry{agreesWithStored, disputed})
+	r.adjudicateBand(context.Background(), []*entry{agreesWithStored, disputed})
 
 	if fake.calls != 0 {
 		t.Errorf("adjudicator calls = %d, want 0 for mechanically resolved pairs", fake.calls)

@@ -1,9 +1,9 @@
 -- name: InsertTagCoverageEvent :execrows
 INSERT INTO tag_coverage_event
     (document_id, tag_name, class, source, verdict, verdict_model, text_hash,
-     criteria_version, action, provisional, rule_set_version)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
-ON CONFLICT (document_id, tag_name, text_hash, criteria_version) WHERE verdict_model IS NOT NULL DO NOTHING;
+     criteria_version, action, provisional, rule_set_version, fresh)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+ON CONFLICT (document_id, tag_name, text_hash, criteria_version) WHERE fresh DO NOTHING;
 
 -- name: InsertTagCoverageAction :exec
 INSERT INTO tag_coverage_event
@@ -27,7 +27,7 @@ WHERE document_id = @document_id
   AND tag_name = @tag_name
   AND text_hash = @text_hash
   AND criteria_version = @criteria_version
-  AND verdict_model IS NOT NULL
+  AND fresh
 ORDER BY created_at DESC, id DESC
 LIMIT 1;
 

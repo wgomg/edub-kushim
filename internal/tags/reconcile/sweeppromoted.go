@@ -179,7 +179,10 @@ func (r *Reconciler) planDemotion(report *Report, name, reason string) {
 }
 
 func (r *Reconciler) recordProvisionalVerdict(ctx context.Context, docID int64, name string, criteria json.RawMessage, pass bool, outcome string, model string) (json.RawMessage, bool, string, error) {
-	verdictModel := sql.NullString{String: model, Valid: model != ""}
+	verdictModel, ok := tags.VerdictModelColumn(r.logger, "", "tag "+name, model)
+	if !ok {
+		return criteria, pass, model, nil
+	}
 	stored, err := r.client.InsertTagQualityEvent(ctx, database.InsertTagQualityEventParams{
 		DocumentID:    docID,
 		TagName:       textnorm.NormalizeTag(name),
@@ -188,11 +191,12 @@ func (r *Reconciler) recordProvisionalVerdict(ctx context.Context, docID int64, 
 		Outcome:       sql.NullString{String: outcome, Valid: outcome != ""},
 		VerdictModel:  verdictModel,
 		PolicyVersion: analyzer.TagQualityVersion,
+		Fresh:         true,
 	})
 	if err != nil {
 		return nil, false, "", err
 	}
-	if stored > 0 || !verdictModel.Valid {
+	if stored > 0 {
 		return criteria, pass, model, nil
 	}
 

@@ -430,7 +430,7 @@ func (r *Reconciler) run(ctx context.Context, progress task.ProgressFunc) (Repor
 	compoundWorklist = append(judgedCompounds, redisposedCompounds...)
 
 	progress("evidence", "ranking worklist pairs", 0)
-	r.evidencePass(ctx, cfg, worklist)
+	r.evidencePass(ctx, worklist)
 
 	progress("splits", "disposing stored compounds", 0)
 	r.decideCompoundSplits(ctx, cfg, compoundWorklist, promotedView, liveNames)

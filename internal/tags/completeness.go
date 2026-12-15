@@ -45,8 +45,10 @@ const (
 
 // CoverageRecord is one (document, dimension) coverage reading: the class, the proposing instrument, the
 // audit verdict and its model when judged, the action taken, whether the carried value is provisional, and
-// the versions the reading was computed under. Verdict is the persisted criteria JSON (nil for an
-// unjudged, derived reading).
+// the versions the reading was computed under. Verdict is the persisted criteria JSON (nil for an unjudged,
+// derived reading). Fresh marks the judged applicability verdict that may occupy the cached verdict slot for
+// its document, dimension, text hash and criteria version — pending readings and operator actions are not
+// fresh.
 type CoverageRecord struct {
 	DocumentID      int64
 	Dimension       string
@@ -54,6 +56,7 @@ type CoverageRecord struct {
 	Source          CoverageSource
 	Verdict         []byte
 	VerdictModel    string
+	Fresh           bool
 	TextHash        string
 	CriteriaVersion string
 	Action          CoverageAction

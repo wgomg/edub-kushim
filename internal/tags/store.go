@@ -9,6 +9,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/wgomg/edub-kushim/internal/database"
+	"github.com/wgomg/edub-kushim/internal/log"
 )
 
 // Store reads the tag vocabulary for measurement sweeps and persists their
@@ -35,6 +36,17 @@ const DocumentTagSourceEnrich = "enrich"
 // DocumentTagSourceAudit marks document tag rows attached by the completeness audit's fills: an
 // evidence-recorded, reversible attachment that a re-enrichment does not clear.
 const DocumentTagSourceAudit = "audit"
+
+// VerdictModelColumn builds the verdict_model value for a verdict-carrying row: a non-empty model becomes a
+// valid column value, while an empty model is rejected with an error log so no verdict row is ever written
+// model-less. Pending rows (no verdict yet) have no model to name and skip this helper.
+func VerdictModelColumn(logger *log.Logger, reqID, what, model string) (sql.NullString, bool) {
+	if model == "" {
+		logger.Error(reqID, "verdict write rejected: empty model for %s", what)
+		return sql.NullString{}, false
+	}
+	return sql.NullString{String: model, Valid: true}, true
+}
 
 // LiveMass returns the live document count per tag id; empty input
 // returns an empty map.

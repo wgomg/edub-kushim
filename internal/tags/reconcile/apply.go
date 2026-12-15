@@ -265,6 +265,10 @@ type keepFlipResult struct {
 }
 
 func (r *Reconciler) applyKeepFlip(ctx context.Context, e *entry, blocklist map[string]struct{}) (keepFlipResult, error) {
+	verdictParams, ok := r.freshVerdictParams(e)
+	if !ok {
+		return keepFlipResult{}, nil
+	}
 	targetTag, ok := r.tagByName(ctx, e.target)
 	if !ok {
 		return keepFlipResult{}, fmt.Errorf("target tag %q not in store", e.target)
@@ -361,7 +365,7 @@ func (r *Reconciler) applyKeepFlip(ctx context.Context, e *entry, blocklist map[
 			return keepFlipResult{}, fmt.Errorf("clear orphan tag marks: %w", err)
 		}
 	}
-	if _, err := txQ.UpsertFreshTagVerdict(ctx, freshVerdictParams(e)); err != nil {
+	if _, err := txQ.UpsertFreshTagVerdict(ctx, verdictParams); err != nil {
 		return keepFlipResult{}, fmt.Errorf("upsert verdict: %w", err)
 	}
 	if err := tx.Commit(); err != nil {
@@ -378,6 +382,10 @@ func (r *Reconciler) applyKeepFlip(ctx context.Context, e *entry, blocklist map[
 // target is that name's own row: the documents already carry it and it stays, which also keeps the rule
 // from stripping the only assignment they hold.
 func (r *Reconciler) applySubstitutedKeepFlip(ctx context.Context, e *entry, targetTag database.Tag, docIDs []int64, parts []string) (keepFlipResult, error) {
+	verdictParams, ok := r.freshVerdictParams(e)
+	if !ok {
+		return keepFlipResult{}, nil
+	}
 	results, err := r.tag.Create(ctx, parts, tags.StandingAuto)
 	if err != nil {
 		return keepFlipResult{}, fmt.Errorf("create split parts for %q: %w", e.query, err)
@@ -434,7 +442,7 @@ func (r *Reconciler) applySubstitutedKeepFlip(ctx context.Context, e *entry, tar
 			return keepFlipResult{}, fmt.Errorf("clear orphan tag marks: %w", err)
 		}
 	}
-	if _, err := txQ.UpsertFreshTagVerdict(ctx, freshVerdictParams(e)); err != nil {
+	if _, err := txQ.UpsertFreshTagVerdict(ctx, verdictParams); err != nil {
 		return keepFlipResult{}, fmt.Errorf("upsert verdict: %w", err)
 	}
 	if err := tx.Commit(); err != nil {
@@ -493,17 +501,22 @@ func (r *Reconciler) logKeepFlipResult(e *entry, repointed int64) {
 }
 
 // freshVerdictParams builds the row a reconciled keep verdict records; every write path shares it so the
-// normalization, the model label, and the policy stamp stay one decision.
-func freshVerdictParams(e *entry) database.UpsertFreshTagVerdictParams {
+// normalization, the model label, and the policy stamp stay one decision. An empty fresh model is rejected
+// with an error log and the second return is false, so no verdict row lands model-less.
+func (r *Reconciler) freshVerdictParams(e *entry) (database.UpsertFreshTagVerdictParams, bool) {
+	verdictModel, ok := tags.VerdictModelColumn(r.logger, "", fmt.Sprintf("%q -> %q", e.query, e.target), e.freshModel)
+	if !ok {
+		return database.UpsertFreshTagVerdictParams{}, false
+	}
 	return database.UpsertFreshTagVerdictParams{
 		DocumentID:    e.documentID,
 		Query:         textnorm.NormalizeTag(e.query),
 		Target:        textnorm.NormalizeTag(e.target),
 		Sim:           e.freshSim,
 		Verdict:       e.freshVerdict,
-		VerdictModel:  sql.NullString{String: e.freshModel, Valid: e.freshModel != ""},
+		VerdictModel:  verdictModel,
 		PolicyVersion: tags.PolicyVersion,
-	}
+	}, true
 }
 
 func (r *Reconciler) upsertVerdict(ctx context.Context, e *entry) error {
@@ -511,7 +524,11 @@ func (r *Reconciler) upsertVerdict(ctx context.Context, e *entry) error {
 		r.logger.Warn("", "tag reconcile: corrected decision for %q (kept separate from %q) not recorded — no document to attribute it to; the pair will be re-checked next run", e.query, e.target)
 		return nil
 	}
-	_, err := r.client.UpsertFreshTagVerdict(ctx, freshVerdictParams(e))
+	params, ok := r.freshVerdictParams(e)
+	if !ok {
+		return nil
+	}
+	_, err := r.client.UpsertFreshTagVerdict(ctx, params)
 	return err
 }
 

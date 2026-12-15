@@ -225,12 +225,16 @@ func (s *VerdictStore) insertPartVerdict(ctx context.Context, q *database.Querie
 		criteria = json.RawMessage("{}")
 	}
 	fresh := PartVerdict{Dimensional: r.Dimensional, Deferred: r.Defer}
+	verdictModel, ok := tags.VerdictModelColumn(s.logger, reqID, "part "+value, s.gateModel)
+	if !ok {
+		return fresh
+	}
 	n, err := q.InsertTagPartDimensionEvent(ctx, database.InsertTagPartDimensionEventParams{
 		DocumentID:    sql.NullInt64{Int64: docId, Valid: docId != 0},
 		Value:         value,
 		Criteria:      criteria,
 		Dimensional:   r.Dimensional,
-		VerdictModel:  sql.NullString{String: s.gateModel, Valid: s.gateModel != ""},
+		VerdictModel:  verdictModel,
 		PolicyVersion: analyzer.TagPartDimensionVersion,
 	})
 	if err != nil {
@@ -398,6 +402,10 @@ func (s *VerdictStore) writePhraseFoldVerdict(ctx context.Context, docId int64, 
 		criteria = json.RawMessage("{}")
 	}
 	fresh := PhraseFoldVerdict{Fold: r.Fold, Deferred: r.Defer}
+	verdictModel, ok := tags.VerdictModelColumn(s.logger, reqID, fmt.Sprintf("%q/%q -> %q", key.Phrase, key.Part, key.Anchor), s.foldModel)
+	if !ok {
+		return fresh
+	}
 	n, err := s.queries.InsertTagPhraseFoldEvent(ctx, database.InsertTagPhraseFoldEventParams{
 		DocumentID:      sql.NullInt64{Int64: docId, Valid: docId != 0},
 		Phrase:          key.Phrase,
@@ -405,7 +413,7 @@ func (s *VerdictStore) writePhraseFoldVerdict(ctx context.Context, docId int64, 
 		Anchor:          key.Anchor,
 		Criteria:        criteria,
 		Fold:            r.Fold,
-		VerdictModel:    sql.NullString{String: s.foldModel, Valid: s.foldModel != ""},
+		VerdictModel:    verdictModel,
 		CriteriaVersion: analyzer.TagPhraseFoldVersion,
 	})
 	if err != nil {
@@ -467,6 +475,11 @@ func (s *VerdictStore) Compounds(ctx context.Context, candidates []string, docId
 		s.logger.Error(reqID, "tag split[%s]: compound verdict cache lookup failed: %v", analyzer.TagSplitVersion, err)
 	}
 	for _, row := range rows {
+		// a stored row without a model is not verdict evidence: treating it as uncached re-judges it instead of
+		// letting a model-less verdict settle the composition
+		if row.VerdictModel.String == "" {
+			continue
+		}
 		verdicts[row.Candidate] = s.compoundVerdictFromRow(row, reqID)
 	}
 	var uncached []string
@@ -508,12 +521,16 @@ func (s *VerdictStore) insertCompoundVerdict(ctx context.Context, q *database.Qu
 		criteria = json.RawMessage("{}")
 	}
 	fresh := CompoundVerdict{Status: r.Status, Deferred: r.Defer, Model: s.gateModel}
+	verdictModel, ok := tags.VerdictModelColumn(s.logger, reqID, "compound "+candidate, s.gateModel)
+	if !ok {
+		return fresh
+	}
 	n, err := q.InsertTagCompoundStatusEvent(ctx, database.InsertTagCompoundStatusEventParams{
 		DocumentID:           sql.NullInt64{Int64: docId, Valid: docId != 0},
 		Candidate:            candidate,
 		Status:               compoundRowStatus(r),
 		Criteria:             criteria,
-		VerdictModel:         sql.NullString{String: s.gateModel, Valid: s.gateModel != ""},
+		VerdictModel:         verdictModel,
 		SplitCriteriaVersion: analyzer.TagSplitVersion,
 	})
 	if err != nil {

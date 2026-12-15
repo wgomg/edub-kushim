@@ -155,10 +155,14 @@ type adapter interface {
 // newAdapter builds the client implementation the LLM configuration names: anthropic maps to the Anthropic
 // adapter, anything else to the OpenAI-compatible one. The registry supplies the capability gates; the
 // adapters skip them when the model is not cataloged; the vision contract instead refuses an uncataloged
-// model. The prompt template and minimum tag count only feed the analysis calls.
+// model. The prompt template and minimum tag count only feed the analysis calls. A configuration naming no
+// provider or model is rejected here, so no judge exists without the model its verdicts are recorded under.
 func newAdapter(logger *log.Logger, cfg config.ToolConfig, llmCfg *config.LlmConfig, promptTemplate string, minTags int, reg *llm.Registry) (adapter, error) {
 	if reg == nil {
 		return nil, fmt.Errorf("registry is required for %q adapter", llmCfg.Adapter)
+	}
+	if llmCfg.Provider == "" || llmCfg.Model == "" {
+		return nil, fmt.Errorf("provider and model are required for %q adapter", llmCfg.Adapter)
 	}
 	caps := reg.Lookup(llmCfg.Provider, llmCfg.Model)
 

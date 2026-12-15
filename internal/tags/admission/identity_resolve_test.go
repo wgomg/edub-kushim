@@ -39,6 +39,8 @@ func newIdentityResolver(t *testing.T, adjudicatorEnabled bool) (*IdentityResolv
 	if adjudicatorEnabled {
 		setUnexportedField(t, runner, "tagAdjudicator", adj)
 		setUnexportedField(t, runner, "tagLexicalGate", adj)
+		setUnexportedField(t, runner, "tagAdjudicatorModel", "test-model")
+		setUnexportedField(t, runner, "tagLexicalGateModel", "test-model")
 	}
 
 	cfg := &config.Config{
@@ -393,8 +395,8 @@ func TestResolvePending_DeterministicVariantPair(t *testing.T) {
 		if criteria.Deterministic == "" {
 			t.Errorf("row %q -> %q criteria %s do not name the class", row.Candidate, row.Partner.String, row.Criteria)
 		}
-		if row.Model.Valid {
-			t.Errorf("row %q -> %q carries model %q, want none", row.Candidate, row.Partner.String, row.Model.String)
+		if row.Model.String != "deterministic" {
+			t.Errorf("row %q -> %q carries model %q, want the deterministic marker", row.Candidate, row.Partner.String, row.Model.String)
 		}
 	}
 	testutil.AssertEqual(t, pendingIdentityCount(t, client), int64(0), "no pending rows left")

@@ -1600,6 +1600,7 @@ func TestTagPairEvidenceStatsAggregates(t *testing.T) {
 			Verdict:       verdict,
 			VerdictModel:  vm,
 			PolicyVersion: policy,
+			Fresh:         model != "",
 		})
 		assertNoError(t, err, "insert event "+query+"→"+target)
 	}
@@ -2213,6 +2214,7 @@ func TestTagVerdictEvent_RoundTrip(t *testing.T) {
 			Verdict:       verdict,
 			VerdictModel:  vm,
 			PolicyVersion: policy,
+			Fresh:         model != "",
 		})
 		assertNoError(t, err, "insert event")
 	}

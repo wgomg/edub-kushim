@@ -275,7 +275,7 @@ func (r *Reconciler) rejudgeStoredName(ctx context.Context, cfg *config.Config, 
 	} else {
 		// the parts pass owns the dimension question: resolve its verdict for this name and stamp it, so a
 		// re-judged name is not decided on a fabricated false dimension; an absent or abstained verdict defers
-		partStore := admission.NewVerdictStore(r.client.Queries, r.runner, r.logger, admission.VerdictModels{Gate: cfg.ResolvedLexicalGateLlm().Model, Fold: cfg.ResolvedAdjudicatorLlm().Model}, nil)
+		partStore := admission.NewVerdictStore(r.client.Queries, r.runner, r.logger, admission.VerdictModels{Gate: r.runner.TagLexicalGateModel(), Fold: r.runner.TagAdjudicatorModel()}, nil)
 		dimension, abstain, verr := partStore.DimensionFeature(ctx, name, docID, "")
 		if verr != nil {
 			return tags.AdmissionDecision{}, "", verr
@@ -291,7 +291,7 @@ func (r *Reconciler) rejudgeStoredName(ctx context.Context, cfg *config.Config, 
 		return tags.AdmissionDecision{}, "", err
 	}
 	decision := tags.DecideAdmission(admission.JudgeFeatures(res, tags.AdmissionFeatures{}))
-	model := cfg.ResolvedQualityLlm().Model
+	model := r.runner.TagQualityJudgeModel()
 	storedCriteria, pass, finalModel, err := r.recordProvisionalVerdict(ctx, docID, name, criteria, decision.Outcome == tags.AdmissionAdmit, decision.Outcome.String(), model)
 	if err != nil {
 		return tags.AdmissionDecision{}, "", err

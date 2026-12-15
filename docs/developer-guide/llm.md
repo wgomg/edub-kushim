@@ -927,8 +927,8 @@ for i := range 2 {
     dimension criteria, so neither is rejected for being that kind of tag; the person
     class is judged on the tag itself, store-globally, and does not depend on the document.
     Fresh verdicts
-    record the judging model and the recorded outcome, cache-applied ones a
-    NULL model; cached rows re-run the decision over the stored rubric with the
+    record the judging model and the recorded outcome, cache-applied ones the
+    cached verdict's model; cached rows re-run the decision over the stored rubric with the
     current emission's deterministic signals. A retryable judge failure (transport,
     generic provider, empty response or deadline expiry) is retried up to the
     section's `max_retries`; parse failures, incomplete replies, output-cap hits, credit

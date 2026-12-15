@@ -111,7 +111,7 @@ func (a *Adjudicator) decideQuality(ctx context.Context, docId int64, n *novelTa
 		return decision
 	}
 	outcome := tags.DecideAdmission(JudgeFeatures(r, n.features()))
-	pass, criteria, finalModel := a.writeTagQualityEvent(ctx, docId, n.emitted, marshalTagQualityCriteria(r), outcome.Outcome == tags.AdmissionAdmit, outcome.Outcome.String(), model, reqID)
+	pass, criteria, finalModel := a.writeTagQualityEvent(ctx, docId, n.emitted, marshalTagQualityCriteria(r), outcome.Outcome == tags.AdmissionAdmit, outcome.Outcome.String(), model, true, reqID)
 	decision := DecisionFromStored(criteria, pass, n.features())
 	a.logAdmission(reqID, n.emitted, "judge", decision, criteria, finalModel)
 	return decision
@@ -342,7 +342,7 @@ func (a *Adjudicator) ApplyTagQuality(ctx context.Context, in TagQualityInput, r
 				continue
 			}
 			decision := DecisionFromStored(row.Criteria, row.Pass, n.features())
-			a.writeTagQualityEvent(ctx, docId, n.emitted, row.Criteria, row.Pass, row.Outcome.String, "", reqID)
+			a.writeTagQualityEvent(ctx, docId, n.emitted, row.Criteria, row.Pass, row.Outcome.String, row.VerdictModel.String, false, reqID)
 			a.logAdmission(reqID, n.emitted, "cache", decision, row.Criteria, row.VerdictModel.String)
 			if decision.Outcome == tags.AdmissionReject {
 				rejected[n.emitted] = true
@@ -368,7 +368,7 @@ func (a *Adjudicator) ApplyTagQuality(ctx context.Context, in TagQualityInput, r
 			names = append(names, n.emitted)
 		}
 		if len(names) > 0 {
-			partStore := NewVerdictStore(a.queries, a.runner, a.logger, VerdictModels{Gate: a.config.ResolvedLexicalGateLlm().Model, Fold: a.config.ResolvedAdjudicatorLlm().Model}, tags.PromotedGuardKeys(dbNames))
+			partStore := NewVerdictStore(a.queries, a.runner, a.logger, VerdictModels{Gate: a.runner.TagLexicalGateModel(), Fold: a.runner.TagAdjudicatorModel()}, tags.PromotedGuardKeys(dbNames))
 			var derr error
 			dimensionVerdicts, derr = partStore.Parts(ctx, names, docId, reqID)
 			if derr != nil {
@@ -400,7 +400,7 @@ func (a *Adjudicator) ApplyTagQuality(ctx context.Context, in TagQualityInput, r
 				decided[n.emitted] = tags.AdmissionDecision{Outcome: tags.AdmissionDefer, Reason: reasonJudgeUnavailable}
 			}
 		} else {
-			model := a.config.ResolvedQualityLlm().Model
+			model := a.runner.TagQualityJudgeModel()
 			for start := 0; start < len(uncached); start += qualityBatchSize {
 				end := min(start+qualityBatchSize, len(uncached))
 				batch := uncached[start:end]
@@ -482,12 +482,16 @@ func (a *Adjudicator) ApplyTagQuality(ctx context.Context, in TagQualityInput, r
 	return out, decided, nil
 }
 
-// writeTagQualityEvent records a verdict row for this document. A fresh
-// verdict (model != "") writes the judged row; on conflict the row cached by
-// another worker wins for this document's decision, followed by a
-// cache-applied row with a NULL model, mirroring writeVerdictEvent.
-func (a *Adjudicator) writeTagQualityEvent(ctx context.Context, docId int64, name string, criteria json.RawMessage, pass bool, outcome string, model string, reqID string) (bool, json.RawMessage, string) {
-	verdictModel := sql.NullString{String: model, Valid: model != ""}
+// writeTagQualityEvent records a verdict row for this document: a fresh judged verdict (fresh true) writes
+// the judged row, and on conflict the row cached by another worker wins for this document's decision,
+// followed by a cache-applied row (fresh false) carrying the winner's model; a cache hit also journals a
+// cache-applied row with the cached verdict's model. An empty model on a decided write is rejected with an
+// error log, and the decision still stands on the caller's values.
+func (a *Adjudicator) writeTagQualityEvent(ctx context.Context, docId int64, name string, criteria json.RawMessage, pass bool, outcome string, model string, fresh bool, reqID string) (bool, json.RawMessage, string) {
+	verdictModel, ok := tags.VerdictModelColumn(a.logger, reqID, "tag "+name, model)
+	if !ok {
+		return pass, criteria, model
+	}
 	n, err := a.queries.InsertTagQualityEvent(ctx, database.InsertTagQualityEventParams{
 		DocumentID:    docId,
 		TagName:       textnorm.NormalizeTag(name),
@@ -496,12 +500,13 @@ func (a *Adjudicator) writeTagQualityEvent(ctx context.Context, docId int64, nam
 		Outcome:       sql.NullString{String: outcome, Valid: outcome != ""},
 		VerdictModel:  verdictModel,
 		PolicyVersion: analyzer.TagQualityVersion,
+		Fresh:         fresh,
 	})
 	if err != nil {
 		a.logger.Error(reqID, "tag quality event insert failed: %v", err)
 		return pass, criteria, model
 	}
-	if n > 0 || !verdictModel.Valid {
+	if n > 0 || !fresh {
 		return pass, criteria, model
 	}
 
@@ -517,18 +522,26 @@ func (a *Adjudicator) writeTagQualityEvent(ctx context.Context, docId int64, nam
 		return pass, criteria, model
 	}
 	row := rows[0]
-	if _, err := a.queries.InsertTagQualityEvent(ctx, database.InsertTagQualityEventParams{
-		DocumentID:    docId,
-		TagName:       textnorm.NormalizeTag(name),
-		Criteria:      row.Criteria,
-		Pass:          row.Pass,
-		Outcome:       row.Outcome,
-		VerdictModel:  sql.NullString{},
-		PolicyVersion: analyzer.TagQualityVersion,
-	}); err != nil {
-		a.logger.Error(reqID, "tag quality event insert failed: %v", err)
+	copyModel := row.VerdictModel.String
+	if copyModel == "" {
+		copyModel = model
 	}
-	if row.VerdictModel.Valid {
+	copyCell, copyOK := tags.VerdictModelColumn(a.logger, reqID, "tag "+name, copyModel)
+	if copyOK {
+		if _, err := a.queries.InsertTagQualityEvent(ctx, database.InsertTagQualityEventParams{
+			DocumentID:    docId,
+			TagName:       textnorm.NormalizeTag(name),
+			Criteria:      row.Criteria,
+			Pass:          row.Pass,
+			Outcome:       row.Outcome,
+			VerdictModel:  copyCell,
+			PolicyVersion: analyzer.TagQualityVersion,
+			Fresh:         false,
+		}); err != nil {
+			a.logger.Error(reqID, "tag quality event insert failed: %v", err)
+		}
+	}
+	if row.VerdictModel.Valid && row.VerdictModel.String != "" {
 		model = row.VerdictModel.String
 	}
 	return row.Pass, row.Criteria, model

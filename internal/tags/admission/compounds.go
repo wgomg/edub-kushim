@@ -2,8 +2,8 @@ package admission
 
 import (
 	"context"
-	"database/sql"
 	"errors"
+	"fmt"
 
 	"github.com/wgomg/edub-kushim/internal/database"
 	"github.com/wgomg/edub-kushim/internal/llm/analyzer"
@@ -41,7 +41,7 @@ type CompoundVerdict struct {
 // parts test reads the substrate's reconstructibility over each judged cover; a compound the store does not
 // hold has no extension, so the prospective ladder's promoted-parts proxy answers for it.
 func (a *Adjudicator) JudgeCompounds(ctx context.Context, candidates []string, liveNames map[string]struct{}, promotedNames map[string]string, filter *analyzer.TagFilter, docId int64, reqID string) ([]tags.CompositionRow, error) {
-	store := NewVerdictStore(a.queries, a.runner, a.logger, VerdictModels{Gate: a.config.ResolvedLexicalGateLlm().Model, Fold: a.config.ResolvedAdjudicatorLlm().Model}, tags.PromotedKeys(promotedNames))
+	store := NewVerdictStore(a.queries, a.runner, a.logger, VerdictModels{Gate: a.runner.TagLexicalGateModel(), Fold: a.runner.TagAdjudicatorModel()}, tags.PromotedKeys(promotedNames))
 	substrate := tags.NewStore(a.queries)
 	fans := make(map[string]Fan, len(candidates))
 	for _, candidate := range candidates {
@@ -147,7 +147,7 @@ func (a *Adjudicator) JudgeCompounds(ctx context.Context, candidates []string, l
 	if err != nil {
 		return nil, err
 	}
-	arbiterModel := a.config.ResolvedAdjudicatorLlm().Model
+	arbiterModel := a.runner.TagAdjudicatorModel()
 
 	for i, candidate := range candidates {
 		jc := judged[i]
@@ -184,7 +184,7 @@ func (a *Adjudicator) JudgeCompounds(ctx context.Context, candidates []string, l
 					analyzer.TagSplitVersion, candidate, parts)
 				row.Disposition = tags.CompositionKeep
 				row.Reason = tags.CompositionReasonInvalidComponents
-				row.Model = freshModel(cv)
+				row.Model = cv.Model
 				break
 			}
 			row.Disposition = tags.CompositionSplit
@@ -198,12 +198,12 @@ func (a *Adjudicator) JudgeCompounds(ctx context.Context, candidates []string, l
 		case tags.CompositionDrop:
 			row.Disposition = tags.CompositionDrop
 			row.Reason = decision.Reason
-			row.Model = freshModel(cv)
+			row.Model = cv.Model
 			a.logger.Info(reqID, "tag split[%s]: drop %q (reason=%s)", analyzer.TagSplitVersion, candidate, row.Reason)
 		default:
 			row.Disposition = tags.CompositionKeep
 			row.Reason = decision.Reason
-			row.Model = freshModel(cv)
+			row.Model = cv.Model
 			if arbitrated {
 				row.Reason, row.Model = tags.CompositionReasonConflictArbitrated, arbiterModel
 			}
@@ -278,8 +278,9 @@ func ConjunctionComponents(candidate string, promotedNames map[string]string, li
 }
 
 // conjunctionSplits is the no-adjudicator fallback: explicit coordination splits mechanically through the
-// joint-tag grammar (fold-resolved and validated like a judged split), every other compound keeps whole
-// under judge_unavailable. It persists nothing and writes only composition rows.
+// joint-tag grammar (fold-resolved and validated like a judged split) and records the deterministic marker;
+// every other compound keeps whole under judge_unavailable, an undecided pending class that carries no model
+// until a judge answers. It persists nothing and writes only composition rows.
 func (a *Adjudicator) conjunctionSplits(names, candidates []string, promotedNames map[string]string, liveNames map[string]struct{}, filter *analyzer.TagFilter, reqID string) ([]string, []tags.CompositionRow, error) {
 	components := make(map[string][]string, len(candidates))
 	dropped := make(map[string]bool, len(candidates))
@@ -293,6 +294,7 @@ func (a *Adjudicator) conjunctionSplits(names, candidates []string, promotedName
 			rows = append(rows, row)
 			continue
 		}
+		row.Model = "deterministic"
 		valid := ConjunctionComponents(candidate, promotedNames, liveNames, filter)
 		if valid == nil {
 			row.Disposition = tags.CompositionKeep
@@ -429,23 +431,15 @@ func expandCandidates(names []string, components map[string][]string, dropped ma
 	return out
 }
 
-// splitSource names a split decision's verdict source and the model that judged it: a cached compound
-// verdict has no fresh call behind it and no model; a fresh judge call carries its model. Exported so the
-// stored-compound sweep records the same verdict source the emission gate does.
+// splitSource names a split decision's verdict source and the model that judged it: a cached stored verdict
+// carries the model its row was judged under, exactly as a fresh judge call carries its own, so the
+// composition row records the verdict's provenance either way. The stored-compound sweep reads the same
+// source the emission gate does.
 func splitSource(cv CompoundVerdict) (reason, model string) {
 	if cv.Cached {
-		return tags.CompositionReasonCached, ""
+		return tags.CompositionReasonCached, cv.Model
 	}
 	return tags.CompositionReasonJudge, cv.Model
-}
-
-// freshModel is the model a composition row records: the judge's model for a fresh verdict, empty for a
-// cached one. Exported so the stored-compound sweep records the same model the emission gate does.
-func freshModel(cv CompoundVerdict) string {
-	if cv.Cached {
-		return ""
-	}
-	return cv.Model
 }
 
 // ApplyDeletedTagPolicy drops a tag list's blocked names: an operator deletion lands in the blocklist
@@ -478,8 +472,8 @@ func isCreditError(err error) bool {
 	return errors.As(err, &credErr)
 }
 
-// bandPair carries the verdict provenance a stored pair row needs: the judge's answer and whether it
-// came from the cache.
+// bandPair carries the verdict provenance a stored pair row needs: the verdict's producer — the judge model
+// or the deterministic marker — and whether it came from the cache.
 type bandPair struct {
 	verdict types.TagVerdict
 	model   string
@@ -487,9 +481,10 @@ type bandPair struct {
 }
 
 func (a *Adjudicator) writeVerdictEvent(ctx context.Context, docId int64, d tags.PolicyDecision, bp *bandPair, reqID string) {
-	var verdictModel sql.NullString
-	if !bp.cached {
-		verdictModel = sql.NullString{String: bp.model, Valid: bp.model != ""}
+	what := fmt.Sprintf("%q -> %q", d.Query, d.Target)
+	verdictModel, ok := tags.VerdictModelColumn(a.logger, reqID, what, bp.model)
+	if !ok {
+		return
 	}
 	n, err := a.queries.InsertTagVerdictEvent(ctx, database.InsertTagVerdictEventParams{
 		DocumentID:    docId,
@@ -499,6 +494,7 @@ func (a *Adjudicator) writeVerdictEvent(ctx context.Context, docId int64, d tags
 		Verdict:       bp.verdict,
 		VerdictModel:  verdictModel,
 		PolicyVersion: tags.PolicyVersion,
+		Fresh:         !bp.cached,
 	})
 	if err != nil {
 		a.logger.Error(reqID, "tag verdict event insert failed: %v", err)
@@ -522,8 +518,12 @@ func (a *Adjudicator) writeVerdictEvent(ctx context.Context, docId int64, d tags
 	}
 	bp.verdict = rows[0].Verdict
 	bp.cached = true
-	if rows[0].VerdictModel.Valid {
+	if rows[0].VerdictModel.Valid && rows[0].VerdictModel.String != "" {
 		bp.model = rows[0].VerdictModel.String
+	}
+	copyCell, copyOK := tags.VerdictModelColumn(a.logger, reqID, what, bp.model)
+	if !copyOK {
+		return
 	}
 	if _, err := a.queries.InsertTagVerdictEvent(ctx, database.InsertTagVerdictEventParams{
 		DocumentID:    docId,
@@ -531,8 +531,9 @@ func (a *Adjudicator) writeVerdictEvent(ctx context.Context, docId int64, d tags
 		Target:        textnorm.NormalizeTag(d.Target),
 		Sim:           d.Sim,
 		Verdict:       bp.verdict,
-		VerdictModel:  sql.NullString{},
+		VerdictModel:  copyCell,
 		PolicyVersion: tags.PolicyVersion,
+		Fresh:         false,
 	}); err != nil {
 		a.logger.Error(reqID, "tag verdict event insert failed: %v", err)
 	}

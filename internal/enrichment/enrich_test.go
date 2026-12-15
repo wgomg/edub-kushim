@@ -790,6 +790,9 @@ func TestEnrich_ReKeptCompoundIsJudgedInline(t *testing.T) {
 			setUnexportedField(t, e.runner, "tagAdjudicator", judge)
 			setUnexportedField(t, e.runner, "tagLexicalGate", judge)
 			setUnexportedField(t, e.runner, "tagQualityJudge", judge)
+			setUnexportedField(t, e.runner, "tagAdjudicatorModel", "judge-model")
+			setUnexportedField(t, e.runner, "tagLexicalGateModel", "judge-model")
+			setUnexportedField(t, e.runner, "tagQualityJudgeModel", "judge-model")
 
 			docID := database.CreateUniqueDocument(t, client.Queries, "rekept-compound")
 			doc := database.Document{

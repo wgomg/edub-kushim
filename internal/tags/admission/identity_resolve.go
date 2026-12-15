@@ -107,7 +107,6 @@ func (r *IdentityResolver) ResolvePending(ctx context.Context, budget int) (*Ide
 	if budget <= 0 {
 		return report, nil
 	}
-	cfg := r.getConfig()
 	if !r.runner.HasTagAdjudicator() {
 		pending, err := r.client.Queries.CountPendingTagIdentityEvents(ctx)
 		if err != nil {
@@ -152,13 +151,13 @@ func (r *IdentityResolver) ResolvePending(ctx context.Context, budget int) (*Ide
 		entry.rows[event.Kind] = event
 	}
 
-	r.resolveGateCandidates(ctx, cfg, candidates, report)
-	r.resolveCandidates(ctx, cfg, candidates, report)
-	r.resolvePairs(ctx, cfg, pairs, pairRows, report)
+	r.resolveGateCandidates(ctx, candidates, report)
+	r.resolveCandidates(ctx, candidates, report)
+	r.resolvePairs(ctx, pairs, pairRows, report)
 	return report, nil
 }
 
-func (r *IdentityResolver) resolveCandidates(ctx context.Context, cfg *config.Config, candidates map[string]*pendingCandidate, report *IdentityReport) {
+func (r *IdentityResolver) resolveCandidates(ctx context.Context, candidates map[string]*pendingCandidate, report *IdentityReport) {
 	if len(candidates) == 0 {
 		return
 	}
@@ -194,7 +193,7 @@ func (r *IdentityResolver) resolveCandidates(ctx context.Context, cfg *config.Co
 	}
 	storeNames := tags.StoreNames(storeTagNames)
 
-	model := cfg.ResolvedAdjudicatorLlm().Model
+	model := r.runner.TagAdjudicatorModel()
 	resolveCandidate := func(name, proposal string, result analyzer.TagIdentityResult) {
 		entry := candidates[name]
 		criteria := result.CriteriaRecord(proposal)
@@ -269,7 +268,7 @@ type relatedFold struct {
 // no fold evidence, and a related verdict hands the candidate to the identity judge in the same pass. A
 // gate that cannot answer stays pending; a related gate whose fold judge cannot answer writes pending fold
 // rows so the next pass retries, and no fold evidence is ever written before a related verdict.
-func (r *IdentityResolver) resolveGateCandidates(ctx context.Context, cfg *config.Config, candidates map[string]*pendingCandidate, report *IdentityReport) {
+func (r *IdentityResolver) resolveGateCandidates(ctx context.Context, candidates map[string]*pendingCandidate, report *IdentityReport) {
 	names := make([]string, 0, len(candidates))
 	for name, entry := range candidates {
 		if _, ok := entry.rows[tags.IdentityKindRelationGate]; ok {
@@ -302,13 +301,18 @@ func (r *IdentityResolver) resolveGateCandidates(ctx context.Context, cfg *confi
 		items = append(items, gateItem{name: name, proposal: proposal})
 	}
 
-	model := cfg.ResolvedAdjudicatorLlm().Model
+	model := r.runner.TagAdjudicatorModel()
 	resolveGate := func(item gateItem, verdict string) {
 		row := candidates[item.name].rows[tags.IdentityKindRelationGate]
+		modelCell, valid := tags.VerdictModelColumn(r.logger, "", "relation_gate "+item.name, model)
+		if !valid {
+			report.Failed++
+			return
+		}
 		if _, err := r.client.Queries.ResolveTagIdentityEvent(ctx, database.ResolveTagIdentityEventParams{
 			ID:       row.ID,
 			Verdict:  sql.NullString{String: verdict, Valid: true},
-			Model:    sql.NullString{String: model, Valid: model != ""},
+			Model:    modelCell,
 			Criteria: row.Criteria,
 		}); err != nil {
 			r.logger.Error("", "tag identity: resolve relation gate %q failed: %v", item.name, err)
@@ -500,10 +504,15 @@ func (r *IdentityResolver) resolveRow(ctx context.Context, entry *pendingCandida
 	if !ok {
 		return
 	}
+	modelCell, valid := tags.VerdictModelColumn(r.logger, "", kind+" "+entry.name, model)
+	if !valid {
+		report.Failed++
+		return
+	}
 	n, err := r.client.Queries.ResolveTagIdentityEvent(ctx, database.ResolveTagIdentityEventParams{
 		ID:       row.ID,
 		Verdict:  sql.NullString{String: verdict, Valid: true},
-		Model:    sql.NullString{String: model, Valid: model != ""},
+		Model:    modelCell,
 		Criteria: criteria,
 	})
 	if err != nil {
@@ -514,7 +523,7 @@ func (r *IdentityResolver) resolveRow(ctx context.Context, entry *pendingCandida
 	report.Resolved += int(n)
 }
 
-func (r *IdentityResolver) resolvePairs(ctx context.Context, cfg *config.Config, pairs []*identityPair, rows []database.TagIdentityEvent, report *IdentityReport) {
+func (r *IdentityResolver) resolvePairs(ctx context.Context, pairs []*identityPair, rows []database.TagIdentityEvent, report *IdentityReport) {
 	if len(pairs) == 0 {
 		return
 	}
@@ -530,7 +539,7 @@ func (r *IdentityResolver) resolvePairs(ctx context.Context, cfg *config.Config,
 		p.verdict = types.TagVerdicts.Same
 		p.variantClass = class
 		p.canonical = ""
-		p.model = ""
+		p.model = "deterministic"
 		p.decided = true
 		r.resolveDeterministicPair(ctx, rows[i], class, report)
 		r.logger.Info("", "tag identity: deterministic %s variant %q ~ %q resolved same", class, p.query, p.target)
@@ -541,7 +550,7 @@ func (r *IdentityResolver) resolvePairs(ctx context.Context, cfg *config.Config,
 		evidence[i] = analyzer.TagPairEvidence{Query: p.query, Target: p.target}
 	}
 
-	model := cfg.ResolvedAdjudicatorLlm().Model
+	model := r.runner.TagAdjudicatorModel()
 	resolvePair := func(p *identityPair, row database.TagIdentityEvent, result analyzer.TagVerdictResult) {
 		p.relation = result.Relation
 		p.canonical = result.Canonical
@@ -552,13 +561,18 @@ func (r *IdentityResolver) resolvePairs(ctx context.Context, cfg *config.Config,
 			report.Deferred++
 			return
 		}
+		modelCell, valid := tags.VerdictModelColumn(r.logger, "", "pair "+p.query+" ~ "+p.target, model)
+		if !valid {
+			report.Failed++
+			return
+		}
 		p.verdict = verdict
 		p.model = model
 		p.decided = true
 		if _, err := r.client.Queries.ResolveTagIdentityEvent(ctx, database.ResolveTagIdentityEventParams{
 			ID:       row.ID,
 			Verdict:  sql.NullString{String: string(p.verdict), Valid: true},
-			Model:    sql.NullString{String: model, Valid: model != ""},
+			Model:    modelCell,
 			Criteria: sameIntentCriteria(p.canonical, "", p.relation),
 		}); err != nil {
 			r.logger.Error("", "tag identity: resolve pair %q -> %q failed: %v", p.query, p.target, err)
@@ -657,7 +671,7 @@ func (r *IdentityResolver) resolveDeterministicPair(ctx context.Context, row dat
 	if _, err := r.client.Queries.ResolveTagIdentityEvent(ctx, database.ResolveTagIdentityEventParams{
 		ID:       row.ID,
 		Verdict:  sql.NullString{String: string(types.TagVerdicts.Same), Valid: true},
-		Model:    sql.NullString{},
+		Model:    sql.NullString{String: "deterministic", Valid: true},
 		Criteria: sameIntentCriteria("", class, ""),
 	}); err != nil {
 		r.logger.Error("", "tag identity: resolve deterministic pair %q -> %q failed: %v", row.Candidate, row.Partner.String, err)

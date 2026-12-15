@@ -1731,6 +1731,9 @@ func newQualityJudgeReconciler(t *testing.T, client *database.Client, judge *fak
 	setUnexportedField(t, runner, "tagQualityJudge", judge)
 	setUnexportedField(t, runner, "tagAdjudicator", judge)
 	setUnexportedField(t, runner, "tagLexicalGate", judge)
+	setUnexportedField(t, runner, "tagQualityJudgeModel", "judge-model")
+	setUnexportedField(t, runner, "tagAdjudicatorModel", "judge-model")
+	setUnexportedField(t, runner, "tagLexicalGateModel", "judge-model")
 	return &Reconciler{
 		client: client,
 		tag:    curation.NewTag(client, logger, testutil.NewMockEmbedder()),
@@ -2221,9 +2224,6 @@ func TestRejudgeComposition_ProxyKeepUnchanged(t *testing.T) {
 		tag:    curation.NewTag(client, logger, testutil.NewMockEmbedder()),
 		logger: logger,
 	}
-	cfg := &config.Config{Enricher: config.EnricherConfig{
-		TagAdjudicator: config.TagAdjudicatorConfig{Enabled: true},
-	}}
 	countRows := func(t *testing.T, name string) int {
 		t.Helper()
 		var n int
@@ -2242,7 +2242,7 @@ func TestRejudgeComposition_ProxyKeepUnchanged(t *testing.T) {
 		stored, err := client.Queries.GetTag(ctx, proxyID)
 		testutil.AssertNoError(t, err, "read the proxy fixture")
 
-		row, err := r.rejudgeComposition(ctx, cfg, stored)
+		row, err := r.rejudgeComposition(ctx, stored)
 		testutil.AssertNoError(t, err, "re-judge composition")
 		if row.Reason != tags.CompositionReasonRelationalKeep || !row.ProxyRelationalKeep() {
 			t.Fatalf("row = %+v, want an unchanged proxy relational keep", row)
@@ -2257,7 +2257,7 @@ func TestRejudgeComposition_ProxyKeepUnchanged(t *testing.T) {
 		stored, err := client.Queries.GetTag(ctx, changedID)
 		testutil.AssertNoError(t, err, "read the changed fixture")
 
-		row, err := r.rejudgeComposition(ctx, cfg, stored)
+		row, err := r.rejudgeComposition(ctx, stored)
 		testutil.AssertNoError(t, err, "re-judge composition")
 		testutil.AssertEqual(t, row.Reason, tags.CompositionReasonNamedUnit, "the fresh keep reason")
 		testutil.AssertEqual(t, countRows(t, stored.Name), 1, "a changed keep journals one row")

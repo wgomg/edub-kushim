@@ -525,7 +525,7 @@ func (a *Adjudicator) relationGateAnswers(ctx context.Context, candidates []*ide
 		return out, rows, nil
 	}
 
-	model := a.config.ResolvedAdjudicatorLlm().Model
+	model := a.runner.TagAdjudicatorModel()
 	record := func(cand *identityCandidate, related bool) {
 		verdict := tags.IdentityVerdictUnrelated
 		if related {
@@ -643,7 +643,9 @@ func (a *Adjudicator) identityAnswers(ctx context.Context, flagged map[string]bo
 			continue
 		}
 		entry, ok := cached[cand.name]
-		if !ok || !entry[tags.IdentityKindBaseForm].Verdict.Valid ||
+		// the fold answer's model comes from the base-form row alone, so a base-form row without a model is
+		// not cache evidence
+		if !ok || !entry[tags.IdentityKindBaseForm].Verdict.Valid || entry[tags.IdentityKindBaseForm].Model.String == "" ||
 			!entry[tags.IdentityKindFoldGate].Verdict.Valid ||
 			!entry[tags.IdentityKindConventionalForm].Verdict.Valid {
 			uncached = append(uncached, cand)
@@ -669,7 +671,7 @@ func (a *Adjudicator) identityAnswers(ctx context.Context, flagged map[string]bo
 		return out, nil
 	}
 
-	model := a.config.ResolvedAdjudicatorLlm().Model
+	model := a.runner.TagAdjudicatorModel()
 	recordAnswer := func(cand *identityCandidate, r analyzer.TagIdentityResult) {
 		answer := identityAnswer{
 			FoldToBase:              r.FoldToBase,
@@ -760,7 +762,9 @@ func (a *Adjudicator) adjudicateIdentityPairs(ctx context.Context, docID int64, 
 	var unresolved []*identityPair
 	for _, p := range pairs {
 		row, ok := cached[p.query+"\x00"+p.target]
-		if !ok {
+		// a stored verdict without a model is not cache evidence: leaving the pair unresolved makes it re-judged
+		// or re-resolved instead of re-applying a model-less row to the pair
+		if !ok || row.Model.String == "" {
 			unresolved = append(unresolved, p)
 			continue
 		}
@@ -786,6 +790,7 @@ func (a *Adjudicator) adjudicateIdentityPairs(ctx context.Context, docID int64, 
 		}
 		p.verdict = types.TagVerdicts.Same
 		p.variantClass = class
+		p.model = "deterministic"
 		p.decided = true
 		a.logger.Info(reqID, "identity[%s]: deterministic %s variant %q ~ %q resolved same",
 			tags.IdentityRuleSetVersion, class, p.query, p.target)
@@ -804,7 +809,7 @@ func (a *Adjudicator) adjudicateIdentityPairs(ctx context.Context, docID int64, 
 	for i, p := range judged {
 		evidence[i] = analyzer.TagPairEvidence{Query: p.query, Target: p.target}
 	}
-	model := a.config.ResolvedAdjudicatorLlm().Model
+	model := a.runner.TagAdjudicatorModel()
 	applyVerdict := func(p *identityPair, r analyzer.TagVerdictResult) {
 		p.relation = r.Relation
 		p.canonical = r.Canonical
@@ -904,9 +909,9 @@ func sameIntentCriteria(canonical, variantClass string, relation types.TagRelati
 
 func (a *Adjudicator) recordIdentityPair(ctx context.Context, docID int64, p *identityPair, reqID string) {
 	criteria := sameIntentCriteria(p.canonical, p.variantClass, p.relation)
-	var model sql.NullString
-	if p.model != "" {
-		model = sql.NullString{String: p.model, Valid: true}
+	model, ok := tags.VerdictModelColumn(a.logger, reqID, "same_intent "+p.query+" ~ "+p.target, p.model)
+	if !ok {
+		return
 	}
 	n, err := a.queries.InsertTagIdentityEvent(ctx, database.InsertTagIdentityEventParams{
 		Kind:           tags.IdentityKindSameIntent,
@@ -938,7 +943,7 @@ func (a *Adjudicator) recordIdentityPair(ctx context.Context, docID int64, p *id
 			p.verdict, _ = types.ParseTagVerdict(row.Verdict.String)
 			applySameIntentCriteria(row.Criteria, p)
 			p.cached = true
-			if row.Model.Valid {
+			if row.Model.Valid && row.Model.String != "" {
 				p.model = row.Model.String
 			}
 			break

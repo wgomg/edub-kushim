@@ -29,9 +29,9 @@ func (q *Queries) DeleteQualityEventsByName(ctx context.Context, names []string)
 
 const insertTagQualityEvent = `-- name: InsertTagQualityEvent :execrows
 INSERT INTO tag_quality_event
-    (document_id, tag_name, criteria, pass, outcome, verdict_model, policy_version)
-VALUES ($1, $2, $3, $4, $5, $6, $7)
-ON CONFLICT (tag_name, policy_version) WHERE verdict_model IS NOT NULL DO NOTHING
+    (document_id, tag_name, criteria, pass, outcome, verdict_model, policy_version, fresh)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+ON CONFLICT (tag_name, policy_version) WHERE fresh DO NOTHING
 `
 
 type InsertTagQualityEventParams struct {
@@ -42,6 +42,7 @@ type InsertTagQualityEventParams struct {
 	Outcome       sql.NullString
 	VerdictModel  sql.NullString
 	PolicyVersion string
+	Fresh         bool
 }
 
 func (q *Queries) InsertTagQualityEvent(ctx context.Context, arg InsertTagQualityEventParams) (int64, error) {
@@ -53,6 +54,7 @@ func (q *Queries) InsertTagQualityEvent(ctx context.Context, arg InsertTagQualit
 		arg.Outcome,
 		arg.VerdictModel,
 		arg.PolicyVersion,
+		arg.Fresh,
 	)
 	if err != nil {
 		return 0, err

@@ -54,9 +54,14 @@ type Runner struct {
 	tagAdjudicator    analyzer.TagAdjudicator
 	tagLexicalGate    analyzer.TagLexicalGate
 	tagQualityJudge   analyzer.TagQualityJudge
-	fallbackAnalyzers []analyzer.Analyzer
-	textReducer       textreducer.TextReducer
-	reductionCache    *textreducer.ReductionCache
+	// the models the adjudicator, gate and quality judges were built with, so writers journal the provenance of
+	// the judge that actually answered instead of re-reading live config
+	tagAdjudicatorModel  string
+	tagLexicalGateModel  string
+	tagQualityJudgeModel string
+	fallbackAnalyzers    []analyzer.Analyzer
+	textReducer          textreducer.TextReducer
+	reductionCache       *textreducer.ReductionCache
 }
 
 // TextExtractionResult carries the extracted text; nil when nothing could be extracted. Garbled marks text
@@ -268,6 +273,7 @@ func NewRunner(logger *log.Logger, cfg *config.Config, tools []string) *Runner {
 					logger.Error("", "create tag adjudicator: %v", adjErr)
 				} else {
 					r.tagAdjudicator = adj
+					r.tagAdjudicatorModel = adjLlm.Model
 				}
 				gateLlm := cfg.ResolvedLexicalGateLlm()
 				gate, gateErr := analyzer.NewTagLexicalGate(logger, config.ToolConfig{Timeout: time.Duration(cfg.Enricher.TagLexicalGate.Timeout) * time.Second}, &gateLlm, reg)
@@ -275,6 +281,7 @@ func NewRunner(logger *log.Logger, cfg *config.Config, tools []string) *Runner {
 					logger.Error("", "create tag lexical gate: %v", gateErr)
 				} else {
 					r.tagLexicalGate = gate
+					r.tagLexicalGateModel = gateLlm.Model
 				}
 			}
 			if cfg.Enricher.TagQuality.Enabled || cfg.Enricher.TagAudit.Enabled || cfg.Enricher.TagMaintenance.Enabled {
@@ -289,6 +296,7 @@ func NewRunner(logger *log.Logger, cfg *config.Config, tools []string) *Runner {
 						logger.Error("", "create tag quality judge: %v", qErr)
 					} else {
 						r.tagQualityJudge = q
+						r.tagQualityJudgeModel = qLlm.Model
 					}
 				}
 			}
@@ -732,6 +740,24 @@ func (r *Runner) JudgeTagConflicts(ctx context.Context, candidates []analyzer.Ta
 // and the coverage audit.
 func (r *Runner) HasTagQualityJudge() bool {
 	return r.tagQualityJudge != nil
+}
+
+// TagAdjudicatorModel returns the model the tag adjudicator was built with, empty when none is configured.
+// Writers journal this value so a verdict row records the judge that actually answered.
+func (r *Runner) TagAdjudicatorModel() string {
+	return r.tagAdjudicatorModel
+}
+
+// TagLexicalGateModel returns the model the tag lexical gate was built with, empty when none is configured.
+// Writers journal this value as the gate's verdict provenance.
+func (r *Runner) TagLexicalGateModel() string {
+	return r.tagLexicalGateModel
+}
+
+// TagQualityJudgeModel returns the model the tag quality judge was built with, empty when none is configured.
+// Writers journal this value as the quality verdict and audit provenance.
+func (r *Runner) TagQualityJudgeModel() string {
+	return r.tagQualityJudgeModel
 }
 
 // JudgeTagQuality scores candidate tags against a document's text.

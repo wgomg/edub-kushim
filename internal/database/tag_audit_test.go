@@ -22,6 +22,7 @@ func seedCoverageEvent(t *testing.T, q *Queries, docID int64, mutate func(p *Ins
 		CriteriaVersion: "v1",
 		Action:          "flag",
 		RuleSetVersion:  "v1",
+		Fresh:           true,
 	}
 	if mutate != nil {
 		mutate(&p)
@@ -47,6 +48,7 @@ func TestTagCoverageEvent_FreshDedupe(t *testing.T) {
 		DocumentID: doc, TagName: "zqauditdim", Class: "gray", Source: "trigger",
 		Verdict: json.RawMessage("{}"), VerdictModel: sql.NullString{String: "judge-model", Valid: true},
 		TextHash: "hash-1", CriteriaVersion: "v1", Action: "flag", RuleSetVersion: "v1",
+		Fresh: true,
 	})
 	assertNoError(t, err, "re-insert the judged verdict")
 	if rows != 0 {
@@ -59,6 +61,7 @@ func TestTagCoverageEvent_FreshDedupe(t *testing.T) {
 		p.VerdictModel = sql.NullString{}
 		p.TextHash = ""
 		p.Action = "none"
+		p.Fresh = false
 	})
 	rows, err = q.InsertTagCoverageEvent(ctx, InsertTagCoverageEventParams{
 		DocumentID: doc, TagName: "zqauditdim", Class: "pending_coverage", Source: "skip",
@@ -67,6 +70,45 @@ func TestTagCoverageEvent_FreshDedupe(t *testing.T) {
 	assertNoError(t, err, "re-insert a derived row")
 	if rows == 0 {
 		t.Error("derived rows carry no model, so the fresh index does not dedupe them")
+	}
+
+	// a deterministic pending reading names its producer but is not a judged verdict: it lands beside the
+	// judged row without occupying the fresh slot
+	seedCoverageEvent(t, q, doc, func(p *InsertTagCoverageEventParams) {
+		p.Class = "pending_split"
+		p.Action = "none"
+		p.VerdictModel = sql.NullString{String: "deterministic", Valid: true}
+		p.Fresh = false
+	})
+	rows, err = q.InsertTagCoverageEvent(ctx, InsertTagCoverageEventParams{
+		DocumentID: doc, TagName: "zqauditdim", Class: "gray", Source: "trigger",
+		Verdict: json.RawMessage("{}"), VerdictModel: sql.NullString{String: "judge-model", Valid: true},
+		TextHash: "hash-1", CriteriaVersion: "v1", Action: "flag", RuleSetVersion: "v1",
+		Fresh: true,
+	})
+	assertNoError(t, err, "re-insert the judged verdict beside the deterministic row")
+	if rows != 0 {
+		t.Errorf("the judged verdict must still dedupe against its fresh row, inserted %d rows", rows)
+	}
+
+	// an operator action row is a review outcome, never a judged verdict: it neither dedupes nor shadows
+	if err := q.InsertTagCoverageAction(ctx, InsertTagCoverageActionParams{
+		DocumentID: doc, TagName: "zqauditdim", Class: "explicit", Source: "trigger",
+		Verdict: json.RawMessage("{}"), VerdictModel: sql.NullString{String: "operator", Valid: true},
+		TextHash: "hash-1", CriteriaVersion: "v1", Action: "fill",
+		ReviewOutcome:  sql.NullString{String: "applied", Valid: true},
+		RuleSetVersion: "v1",
+	}); err != nil {
+		t.Fatalf("insert operator action: %v", err)
+	}
+
+	verdict, err := q.LatestTagCoverageVerdict(ctx, LatestTagCoverageVerdictParams{
+		DocumentID: doc, TagName: "zqauditdim", TextHash: "hash-1", CriteriaVersion: "v1",
+	})
+	assertNoError(t, err, "read the cached judged verdict")
+	if verdict.Class != "gray" || verdict.VerdictModel.String != "judge-model" {
+		t.Errorf("cached verdict = class %q model %q, want the judged row (gray, judge-model), not a pending or operator row",
+			verdict.Class, verdict.VerdictModel.String)
 	}
 }
 
@@ -102,6 +144,7 @@ func TestListOpenTagCoverageFlags(t *testing.T) {
 		p.Action = "fill"
 		p.Provisional = true
 		p.VerdictModel = sql.NullString{}
+		p.Fresh = false
 	})
 	flags, err = q.ListOpenTagCoverageFlags(ctx, ListOpenTagCoverageFlagsParams{PageLimit: 10, PageOffset: 0})
 	assertNoError(t, err, "list flags after the fill")

@@ -509,7 +509,7 @@ func (a *AuditRunner) auditDocument(ctx context.Context, docID, sweep int64, vie
 	}
 
 	cfg := a.cfg()
-	judgeModel := cfg.ResolvedQualityLlm().Model
+	judgeModel := a.runner.TagQualityJudgeModel()
 	llmText := text
 	if r, rerr := a.runner.ReduceContent(ctx, text, matcher.TargetWordCount(int(content.WordCount), cfg.Enricher.TextReducer.TargetWords)); rerr == nil {
 		llmText = r.Text
@@ -562,10 +562,13 @@ func (a *AuditRunner) auditDocument(ctx context.Context, docID, sweep int64, vie
 			if recorded {
 				continue
 			}
+			// a mechanical reading has no judge model: it names its producer instead, the sanctioned non-llm marker
+			// that the write guard accepts
 			records = append(records, tags.CoverageRecord{
 				DocumentID: docID, Dimension: f.dim, Class: class, Source: f.source,
 				TextHash: hash, CriteriaVersion: analyzer.TagAuditVersion,
 				Action: tags.CoverageActionNone, RuleSetVersion: tags.RuleSetVersion,
+				VerdictModel: "deterministic",
 			})
 			continue
 		}
@@ -641,6 +644,7 @@ func (a *AuditRunner) auditDocument(ctx context.Context, docID, sweep int64, vie
 		if rv.fresh {
 			rec.Verdict = rv.raw
 			rec.VerdictModel = rv.model
+			rec.Fresh = true
 		}
 		switch {
 		case rv.result.Defer:
@@ -715,18 +719,23 @@ func (a *AuditRunner) persistDocument(ctx context.Context, docID, sweep int64, r
 		if len(verdict) == 0 {
 			verdict = json.RawMessage("{}")
 		}
+		verdictModel, ok := tags.VerdictModelColumn(a.logger, "", "coverage "+rec.Dimension, rec.VerdictModel)
+		if !ok {
+			continue
+		}
 		if _, err := q.InsertTagCoverageEvent(ctx, database.InsertTagCoverageEventParams{
 			DocumentID:      docID,
 			TagName:         rec.Dimension,
 			Class:           string(rec.Class),
 			Source:          string(rec.Source),
 			Verdict:         verdict,
-			VerdictModel:    sql.NullString{String: rec.VerdictModel, Valid: rec.VerdictModel != ""},
+			VerdictModel:    verdictModel,
 			TextHash:        rec.TextHash,
 			CriteriaVersion: rec.CriteriaVersion,
 			Action:          string(rec.Action),
 			Provisional:     rec.Provisional,
 			RuleSetVersion:  rec.RuleSetVersion,
+			Fresh:           rec.Fresh,
 		}); err != nil {
 			return fmt.Errorf("record coverage for %q: %w", rec.Dimension, err)
 		}

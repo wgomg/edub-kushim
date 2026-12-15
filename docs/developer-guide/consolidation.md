@@ -262,7 +262,8 @@ section's `timeout` (default `20` seconds per HTTP attempt, `0` disables it) and
   as missing, never as a rejection; a truncated reply returns the verdicts it did read, and
   only the omitted pairs stay pending.
 - **Cache**: every verdict is stored keyed by `(query, target, policy_version)` in
-  `tag_verdict_event` (fresh rows carry the judging model; cache-applied rows store NULL).
+  `tag_verdict_event` (fresh rows carry the judging model; cache-applied rows carry the cached
+  verdict's model and are marked non-fresh).
   Decided pairs are also recorded as document-anchored rows so the reconciler's pair view
   stays complete. A partial unique index deduplicates fresh verdicts per pair/version
   across concurrent workers with no in-flight coordination.

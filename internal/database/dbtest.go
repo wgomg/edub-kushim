@@ -233,6 +233,7 @@ func MustInsertTagQualityEvent(t TB, queries *Queries, documentID int64, name, c
 		Outcome:       sql.NullString{String: outcome, Valid: true},
 		VerdictModel:  sql.NullString{String: "judge", Valid: true},
 		PolicyVersion: policyVersion,
+		Fresh:         true,
 	}); err != nil {
 		t.Fatalf("insert tag quality event %q: %v", name, err)
 	}

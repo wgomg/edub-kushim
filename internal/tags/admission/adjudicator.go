@@ -15,7 +15,6 @@ package admission
 import (
 	"context"
 
-	"github.com/wgomg/edub-kushim/internal/config"
 	"github.com/wgomg/edub-kushim/internal/database"
 	"github.com/wgomg/edub-kushim/internal/kb"
 	"github.com/wgomg/edub-kushim/internal/llm/analyzer"
@@ -47,7 +46,6 @@ const (
 // verdicts, and judges the quality of novel tags. The enricher holds one and delegates the corresponding
 // flow steps.
 type Adjudicator struct {
-	config  *config.Config
 	logger  *log.Logger
 	queries *database.Queries
 	runner  *tools.Runner
@@ -56,11 +54,11 @@ type Adjudicator struct {
 
 // NewAdjudicator wires the machinery. When the LLM adjudicator or the quality judge is not configured,
 // the corresponding steps degrade: conjunction splits fall back to the plain grammar split and novel
-// tags stay, born provisional. A nil knowledge base store disables the KB nomination and containment
-// channels without touching any other step.
-func NewAdjudicator(cfg *config.Config, logger *log.Logger, queries *database.Queries, runner *tools.Runner, store *kb.Store) *Adjudicator {
+// tags stay, born provisional. The runner owns the judging models, so verdict rows record the model of
+// the judge that actually answered rather than re-reading config. A nil knowledge base store disables
+// the KB nomination and containment channels without touching any other step.
+func NewAdjudicator(logger *log.Logger, queries *database.Queries, runner *tools.Runner, store *kb.Store) *Adjudicator {
 	return &Adjudicator{
-		config:  cfg,
 		logger:  logger,
 		queries: queries,
 		runner:  runner,

@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 
-	"github.com/wgomg/edub-kushim/internal/config"
 	"github.com/wgomg/edub-kushim/internal/llm/analyzer"
 	"github.com/wgomg/edub-kushim/internal/matcher"
 	"github.com/wgomg/edub-kushim/internal/tags"
@@ -17,7 +16,7 @@ const (
 	reconcileDocID      = "tagreconcile"
 )
 
-func (r *Reconciler) evidencePass(ctx context.Context, cfg *config.Config, worklist []*entry) {
+func (r *Reconciler) evidencePass(ctx context.Context, worklist []*entry) {
 	for i := 0; i < len(worklist); i += rankBatchSize {
 		end := min(i+rankBatchSize, len(worklist))
 		queries := make([]string, 0, end-i)
@@ -102,12 +101,12 @@ func (r *Reconciler) evidencePass(ctx context.Context, cfg *config.Config, workl
 	}
 
 	if len(bandEntries) > 0 {
-		r.adjudicateBand(ctx, cfg, bandEntries)
+		r.adjudicateBand(ctx, bandEntries)
 	}
 }
 
-func (r *Reconciler) adjudicateBand(ctx context.Context, cfg *config.Config, bandEntries []*entry) {
-	adjudicatorModel := cfg.ResolvedAdjudicatorLlm().Model
+func (r *Reconciler) adjudicateBand(ctx context.Context, bandEntries []*entry) {
+	adjudicatorModel := r.runner.TagAdjudicatorModel()
 
 	judgedEntries := make([]*entry, 0, len(bandEntries))
 	for _, e := range bandEntries {
@@ -117,7 +116,8 @@ func (r *Reconciler) adjudicateBand(ctx context.Context, cfg *config.Config, ban
 			continue
 		}
 		e.freshVerdict = types.TagVerdicts.Same
-		// verdict_model is the fresh-verdict arbiter, so a non-null provenance marker keeps the pair settled
+		// the fresh row must name its producer even for a mechanical verdict: without the marker the write guard
+		// rejects the upsert and leaves the pair unsettled
 		e.freshModel = "deterministic"
 		e.reason = "deterministic"
 		r.logger.Info("", "tag reconcile: deterministic %s variant %q ~ %q resolved same", class, e.query, e.target)

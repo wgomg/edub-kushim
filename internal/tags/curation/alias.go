@@ -420,9 +420,11 @@ func (s *Tag) recordIdentityEvidence(ctx context.Context, q *database.Queries, r
 		var verdict, model sql.NullString
 		if row.Verdict != "" {
 			verdict = sql.NullString{String: row.Verdict, Valid: true}
-		}
-		if row.Model != "" {
-			model = sql.NullString{String: row.Model, Valid: true}
+			cell, ok := tags.VerdictModelColumn(s.logger, "", "identity "+row.Kind+" "+candidate, row.Model)
+			if !ok {
+				continue
+			}
+			model = cell
 		}
 		version := row.RuleSetVersion
 		if version == "" {
