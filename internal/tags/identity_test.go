@@ -936,6 +936,80 @@ func TestIdentityHeldNamesAnyVersion(t *testing.T) {
 	}
 }
 
+// TestLatestIdentityPairsForNames pins the review surface's pair read: both journal orientations feed
+// one map keyed by the looked-up name, the canonical winner resolves only for a same_concept answer,
+// and deterministic, pending and old-stamp rows stay invisible to the current-stamp read.
+func TestLatestIdentityPairsForNames(t *testing.T) {
+	client := database.NewTestClient(t)
+	database.ResetTestDatabase(client.DB())
+	ctx := context.Background()
+	q := client.Queries
+
+	seed := func(candidate, partner, criteria, verdict, version string, at time.Time) {
+		t.Helper()
+		partnerValue := sql.NullString{String: partner, Valid: partner != ""}
+		verdictValue := sql.NullString{}
+		if verdict != "" {
+			verdictValue = sql.NullString{String: verdict, Valid: true}
+		}
+		if _, err := client.DB().ExecContext(ctx, `
+			INSERT INTO tag_identity_event
+			    (kind, candidate, partner, criteria, verdict, rule_set_version, created_at)
+			VALUES ($1, $2, $3, $4::jsonb, $5, $6, $7)`,
+			IdentityKindSameIntent, candidate, partnerValue, criteria, verdictValue, version, at); err != nil {
+			t.Fatalf("seed same_intent row for %q: %v", candidate, err)
+		}
+	}
+
+	old := time.Now().Add(-2 * time.Hour).UTC()
+	fresh := time.Now().Add(-time.Hour).UTC()
+
+	// a near synonym answer surfaces beside its partner and never names a canonical winner
+	seed("zqpairnear", "zqpairfar", `{"relation":"near_synonym","canonical":""}`, string(types.TagVerdicts.Variant), IdentityRuleSetVersion, fresh)
+	// one judged row serves both names, so each side sees the other as its partner
+	seed("zqpairwin", "zqpairlose", `{"relation":"same_concept","canonical":"target"}`, string(types.TagVerdicts.Same), IdentityRuleSetVersion, fresh)
+	// a tie names no winner, so both sides carry an empty canonical
+	seed("zqpairtiea", "zqpairtieb", `{"relation":"same_concept","canonical":"tie"}`, string(types.TagVerdicts.Same), IdentityRuleSetVersion, fresh)
+	// the newest decided row wins when a name was judged more than once under the current stamp
+	seed("zqpairlate", "zqpairlateold", `{"relation":"near_synonym","canonical":""}`, string(types.TagVerdicts.Variant), IdentityRuleSetVersion, old)
+	seed("zqpairlate", "zqpairlatenew", `{"relation":"distinct","canonical":""}`, string(types.TagVerdicts.Related), IdentityRuleSetVersion, fresh)
+	// a mechanically resolved pair records no relation and never reaches the review surface
+	seed("zqpairdet", "zqpairdeto", `{"deterministic":"orthographic"}`, string(types.TagVerdicts.Same), IdentityRuleSetVersion, fresh)
+	// an older stamp stays invisible to the current-stamp read
+	seed("zqpairold", "zqpairoldp", `{"relation":"near_synonym","canonical":""}`, string(types.TagVerdicts.Variant), "v9", fresh)
+	// an undecided row writes no verdict; the pending pill owns that state, not this field
+	seed("zqpairpend", "zqpairpendp", `{"relation":"near_synonym","canonical":""}`, "", IdentityRuleSetVersion, fresh)
+
+	pairs, err := LatestIdentityPairsForNames(ctx, q, []string{
+		"zqpairnear", "zqpairwin", "zqpairlose", "zqpairtiea", "zqpairtieb",
+		"zqpairlate", "zqpairdet", "zqpairdeto", "zqpairold", "zqpairpend", "zqpairunknown",
+		// a mixed-case input still finds its normalized journal row
+		"Zqpairnear",
+	})
+	if err != nil {
+		t.Fatalf("LatestIdentityPairsForNames: %v", err)
+	}
+	want := map[string]IdentityPair{
+		"zqpairnear": {Partner: "zqpairfar", Relation: types.TagRelations.NearSynonym},
+		"zqpairwin":  {Partner: "zqpairlose", Relation: types.TagRelations.SameConcept, Canonical: "zqpairlose"},
+		"zqpairlose": {Partner: "zqpairwin", Relation: types.TagRelations.SameConcept, Canonical: "zqpairlose"},
+		"zqpairtiea": {Partner: "zqpairtieb", Relation: types.TagRelations.SameConcept},
+		"zqpairtieb": {Partner: "zqpairtiea", Relation: types.TagRelations.SameConcept},
+		"zqpairlate": {Partner: "zqpairlatenew", Relation: types.TagRelations.Distinct},
+	}
+	if !reflect.DeepEqual(pairs, want) {
+		t.Errorf("pairs = %v, want %v", pairs, want)
+	}
+
+	empty, err := LatestIdentityPairsForNames(ctx, q, nil)
+	if err != nil {
+		t.Fatalf("LatestIdentityPairsForNames(nil): %v", err)
+	}
+	if len(empty) != 0 {
+		t.Errorf("empty input = %v, want no pairs", empty)
+	}
+}
+
 func TestCompositionHeldNames(t *testing.T) {
 	client := database.NewTestClient(t)
 	database.ResetTestDatabase(client.DB())

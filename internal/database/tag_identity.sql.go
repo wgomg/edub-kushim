@@ -152,6 +152,79 @@ func (q *Queries) LatestRelationGatesForCandidates(ctx context.Context, arg Late
 	return items, nil
 }
 
+const latestSameIntentPairsForNames = `-- name: LatestSameIntentPairsForNames :many
+SELECT DISTINCT ON (name)
+       name, candidate, partner, other, relation, canonical
+FROM (
+    SELECT candidate AS name, candidate, partner, partner AS other,
+           COALESCE(criteria ->> 'relation', '')::text AS relation,
+           COALESCE(criteria ->> 'canonical', '')::text AS canonical,
+           created_at
+    FROM tag_identity_event ie
+    WHERE ie.kind = 'same_intent'
+      AND ie.rule_set_version = $1
+      AND ie.verdict IS NOT NULL
+      AND ie.candidate = ANY($2::text[])
+    UNION ALL
+    SELECT ie.partner AS name, ie.candidate, ie.partner, ie.candidate AS other,
+           COALESCE(ie.criteria ->> 'relation', '')::text,
+           COALESCE(ie.criteria ->> 'canonical', '')::text,
+           ie.created_at
+    FROM tag_identity_event ie
+    WHERE ie.kind = 'same_intent'
+      AND ie.rule_set_version = $1
+      AND ie.verdict IS NOT NULL
+      AND ie.partner = ANY($2::text[])
+) pairs
+ORDER BY name, created_at DESC
+`
+
+type LatestSameIntentPairsForNamesParams struct {
+	RuleSetVersion string
+	Names          []string
+}
+
+type LatestSameIntentPairsForNamesRow struct {
+	Name      string
+	Candidate string
+	Partner   sql.NullString
+	Other     sql.NullString
+	Relation  string
+	Canonical string
+}
+
+// LatestSameIntentPairsForNames returns, per looked-up name, the newest decided same_intent pair from either
+// journal orientation, with the pair's recorded relation, canonical direction and the other side of the pair.
+func (q *Queries) LatestSameIntentPairsForNames(ctx context.Context, arg LatestSameIntentPairsForNamesParams) ([]LatestSameIntentPairsForNamesRow, error) {
+	rows, err := q.db.QueryContext(ctx, latestSameIntentPairsForNames, arg.RuleSetVersion, pq.Array(arg.Names))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []LatestSameIntentPairsForNamesRow
+	for rows.Next() {
+		var i LatestSameIntentPairsForNamesRow
+		if err := rows.Scan(
+			&i.Name,
+			&i.Candidate,
+			&i.Partner,
+			&i.Other,
+			&i.Relation,
+			&i.Canonical,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const latestTagIdentityEventsForCandidates = `-- name: LatestTagIdentityEventsForCandidates :many
 SELECT DISTINCT ON (kind, candidate, COALESCE(partner, ''))
        id, kind, candidate, partner, criteria, verdict, model, rule_set_version, created_at

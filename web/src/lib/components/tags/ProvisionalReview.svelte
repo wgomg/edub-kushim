@@ -14,6 +14,7 @@
 	import { confirmStore } from '#lib/stores/confirmStore.svelte.js';
 	import { toastStore } from '#lib/stores/toastStore.svelte.js';
 	import { documentsLabel, formatDate, formatDateTime, formatNumber } from '#lib/utils/html.js';
+	import { pairRelationLabel, pairRelations } from '#lib/utils/tagIdentity.js';
 	import { demotionLabel } from '#lib/utils/tagReconcile.js';
 	import { criteria, provisionalQuery, reviewStates } from './provisionalQuery.js';
 
@@ -718,6 +719,39 @@
 				return '';
 		}
 	}
+
+	function pairPill(tag) {
+		const partner = tag.identity_pair_partner;
+		const relation = tag.identity_pair_relation;
+		const canonical = tag.identity_pair_canonical;
+		const label = pairRelationLabel(relation);
+		if (relation === pairRelations.sameConcept && !canonical) {
+			return {
+				tone: pillWarn,
+				label: `fold deferred → ${partner}`,
+				title:
+					'The pair judge found one concept but could not name the canonical, so both values stay live; fold one into the other with Fold into… to resolve the pair'
+			};
+		}
+		if (relation === pairRelations.sameConcept) {
+			const title =
+				canonical === tag.name
+					? `The pair judge folded “${partner}” into this name: the same concept, with this label as the canonical`
+					: `The pair judge named “${canonical}” as the canonical of this same-concept pair with “${partner}”`;
+			return { tone: pillPlain, label: `${label} → ${partner}`, title };
+		}
+		const reason =
+			relation === pairRelations.nearSynonym
+				? 'closely related but not substitutable'
+				: relation === pairRelations.distinct
+					? 'the two name different concepts'
+					: 'the judge recorded this relation';
+		return {
+			tone: pillPlain,
+			label: `${label} → ${partner}`,
+			title: `The pair judge kept this value separate from “${partner}”: ${reason} (${label})`
+		};
+	}
 </script>
 
 <div class="mb-4 flex flex-wrap items-center gap-x-3 gap-y-2">
@@ -889,6 +923,15 @@
 									: ''}"
 								onclick={() => openHelp('identity-hold')}
 								>identity hold → {tag.identity_hold}{foldClass ? ` · ${foldClass}` : ''}</button
+							>
+						{/if}
+						{#if tag.identity_pair_relation}
+							{@const pair = pairPill(tag)}
+							<button
+								type="button"
+								class="{pair.tone} {pillButton}"
+								title={pair.title}
+								onclick={() => openHelp('identity-pair')}>{pair.label}</button
 							>
 						{/if}
 						{#if tag.composition_hold}

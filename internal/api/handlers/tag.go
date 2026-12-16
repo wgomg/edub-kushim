@@ -351,8 +351,8 @@ func (h *TagHandler) Delete(w http.ResponseWriter, r *http.Request) {
 }
 
 // ListProvisional serves the paged provisional tag list with its quality verdicts, pending identity
-// counts and identity holds, plus the review-state filter and, when requested, the optional per-state
-// facet counts kept under the same name and rubric constraints.
+// counts, identity holds and each name's latest decided same-intent pair, plus the review-state filter
+// and, when requested, the optional per-state facet counts kept under the same name and rubric constraints.
 func (h *TagHandler) ListProvisional(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	reqID := log.ReqIDFrom(ctx)
@@ -377,7 +377,7 @@ func (h *TagHandler) ListProvisional(w http.ResponseWriter, r *http.Request) {
 	// the list query returns the state-filtered page and its total from one pass, so the separate count
 	// runs only for the legacy facets parameter and for an out-of-range page whose rows cannot carry the
 	// window total; the global pending count is independent of the list, so both run together
-	errs := make([]error, 8)
+	errs := make([]error, 9)
 	var rows []database.ListProvisionalTagsWithDocumentCountRow
 	var pendingIdentityTotal int64
 	var wg sync.WaitGroup
@@ -408,6 +408,7 @@ func (h *TagHandler) ListProvisional(w http.ResponseWriter, r *http.Request) {
 			events            []database.LatestTagQualityEventsForNamesRow
 			pending           map[string]int64
 			held              map[string]tags.IdentityHold
+			identityPairs     map[string]tags.IdentityPair
 			compositionHeld   map[string]string
 			compositionEvents []database.LatestCompositionEventsForNamesRow
 		)
@@ -424,6 +425,9 @@ func (h *TagHandler) ListProvisional(w http.ResponseWriter, r *http.Request) {
 		})
 		wg.Go(func() {
 			held, errs[5] = h.tag.IdentityHeldNamesAnyVersion(ctx, names)
+		})
+		wg.Go(func() {
+			identityPairs, errs[8] = h.tag.LatestIdentityPairsForNames(ctx, names)
 		})
 		wg.Go(func() {
 			compositionHeld, errs[6] = h.tag.CompositionHeldNames(ctx, names)
@@ -469,18 +473,22 @@ func (h *TagHandler) ListProvisional(w http.ResponseWriter, r *http.Request) {
 		for i, t := range rows {
 			hold, identityHeld := held[t.Name]
 			_, compositionHeldReason := compositionHeld[t.Name]
+			pair := identityPairs[t.Name]
 			responses[i] = ProvisionalTagResponse{
 				ID:            t.ID,
 				Name:          t.Name,
 				DocumentCount: t.DocumentCount,
 				// the list query coalesces created_at, so the value is always present
-				CreatedAt:         t.CreatedAt.Time,
-				PendingIdentity:   pending[t.Name],
-				IdentityHold:      hold.Anchor,
-				IdentityFoldClass: hold.FoldClass,
-				CompositionHold:   compositionHeld[t.Name],
-				DemotedReason:     t.DemotedReason.String,
-				StandingSource:    t.StandingSource,
+				CreatedAt:             t.CreatedAt.Time,
+				PendingIdentity:       pending[t.Name],
+				IdentityHold:          hold.Anchor,
+				IdentityFoldClass:     hold.FoldClass,
+				IdentityPairPartner:   pair.Partner,
+				IdentityPairRelation:  string(pair.Relation),
+				IdentityPairCanonical: pair.Canonical,
+				CompositionHold:       compositionHeld[t.Name],
+				DemotedReason:         t.DemotedReason.String,
+				StandingSource:        t.StandingSource,
 				// the list query's hold flags are journal-gated, so an unfiltered load reads them false;
 				// the authoritative reads above decide whether the recovery actions are actually available
 				FloorReached: t.FloorReached.Bool && !identityHeld && !compositionHeldReason,
@@ -510,7 +518,7 @@ func (h *TagHandler) ListProvisional(w http.ResponseWriter, r *http.Request) {
 
 	// the error slots are checked in the sequential order this handler used to run its calls, so a single
 	// failure answers and logs with the same label as before
-	failureLabels := [8]string{
+	failureLabels := [9]string{
 		"list provisional tags",
 		"count provisional tags",
 		"count pending identity events",
@@ -519,6 +527,7 @@ func (h *TagHandler) ListProvisional(w http.ResponseWriter, r *http.Request) {
 		"provisional tag identity holds",
 		"provisional tag composition holds",
 		"provisional tag composition events",
+		"provisional tag identity pairs",
 	}
 	for i, callErr := range errs {
 		if callErr != nil {
@@ -1572,27 +1581,34 @@ type TagQualityVerdictInfo struct {
 // hold withholds, so the queue offers the recovery actions. CriteriaDisagreement carries the current
 // verdict's non-admission reason beside an acceptance, so the queue can show that the operator decision
 // outranks the fresh judgment. IdentityFoldClass carries the judge's fold-relation class behind the
-// identity hold, empty when the hold has none or predates it.
+// identity hold, empty when the hold has none or predates it. IdentityPairPartner, IdentityPairRelation
+// and IdentityPairCanonical carry the latest decided same-intent pair under the current rule set — the
+// partner label, the judged relation and, for a same_concept pair, the canonical winner label. The first
+// two are empty when the name has no decided pair; the canonical is also empty when the relation is not
+// same_concept or is a tie.
 type ProvisionalTagResponse struct {
-	ID                   int64                  `json:"id"`
-	Name                 string                 `json:"name"`
-	DocumentCount        int64                  `json:"document_count"`
-	CreatedAt            time.Time              `json:"created_at"`
-	Verdict              *TagQualityVerdictInfo `json:"verdict"`
-	PendingIdentity      int64                  `json:"pending_identity"`
-	IdentityHold         string                 `json:"identity_hold,omitempty"`
-	IdentityFoldClass    string                 `json:"identity_fold_class,omitempty"`
-	CompositionHold      string                 `json:"composition_hold,omitempty"`
-	CompositionReason    string                 `json:"composition_reason,omitempty"`
-	CompositionAction    tags.CompositionAction `json:"composition_action,omitempty"`
-	CompositionParts     []string               `json:"composition_parts,omitempty"`
-	DemotedAt            *time.Time             `json:"demoted_at,omitempty"`
-	DemotedReason        string                 `json:"demoted_reason,omitempty"`
-	AcceptedAt           *time.Time             `json:"accepted_at,omitempty"`
-	StandingSource       string                 `json:"standing_source,omitempty"`
-	FloorReached         bool                   `json:"floor_reached,omitempty"`
-	CriteriaDisagreement string                 `json:"criteria_disagreement,omitempty"`
-	Compound             bool                   `json:"compound,omitempty"`
+	ID                    int64                  `json:"id"`
+	Name                  string                 `json:"name"`
+	DocumentCount         int64                  `json:"document_count"`
+	CreatedAt             time.Time              `json:"created_at"`
+	Verdict               *TagQualityVerdictInfo `json:"verdict"`
+	PendingIdentity       int64                  `json:"pending_identity"`
+	IdentityHold          string                 `json:"identity_hold,omitempty"`
+	IdentityFoldClass     string                 `json:"identity_fold_class,omitempty"`
+	IdentityPairPartner   string                 `json:"identity_pair_partner,omitempty"`
+	IdentityPairRelation  string                 `json:"identity_pair_relation,omitempty"`
+	IdentityPairCanonical string                 `json:"identity_pair_canonical,omitempty"`
+	CompositionHold       string                 `json:"composition_hold,omitempty"`
+	CompositionReason     string                 `json:"composition_reason,omitempty"`
+	CompositionAction     tags.CompositionAction `json:"composition_action,omitempty"`
+	CompositionParts      []string               `json:"composition_parts,omitempty"`
+	DemotedAt             *time.Time             `json:"demoted_at,omitempty"`
+	DemotedReason         string                 `json:"demoted_reason,omitempty"`
+	AcceptedAt            *time.Time             `json:"accepted_at,omitempty"`
+	StandingSource        string                 `json:"standing_source,omitempty"`
+	FloorReached          bool                   `json:"floor_reached,omitempty"`
+	CriteriaDisagreement  string                 `json:"criteria_disagreement,omitempty"`
+	Compound              bool                   `json:"compound,omitempty"`
 }
 
 // compositionView is one candidate's latest composition journal row as the queue reads it: the recorded

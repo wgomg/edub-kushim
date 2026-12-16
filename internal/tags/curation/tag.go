@@ -323,6 +323,17 @@ func (s *Tag) IdentityHeldNamesAnyVersion(ctx context.Context, names []string) (
 	return held, nil
 }
 
+// LatestIdentityPairsForNames returns, per name, the latest decided same-intent pair under the current
+// rule set — partner label, judged relation and canonical winner label — for the review surface; names
+// without a decided judged pair are absent.
+func (s *Tag) LatestIdentityPairsForNames(ctx context.Context, names []string) (map[string]tags.IdentityPair, error) {
+	pairs, err := tags.LatestIdentityPairsForNames(ctx, s.client.Queries, names)
+	if err != nil {
+		return nil, errs.FromDB(err, "latest identity pairs")
+	}
+	return pairs, nil
+}
+
 // CompositionHeldNames returns, per name, the reason its latest composition verdict under the current
 // split criteria version withholds promotion; names without a hold are absent from the result.
 func (s *Tag) CompositionHeldNames(ctx context.Context, names []string) (map[string]string, error) {

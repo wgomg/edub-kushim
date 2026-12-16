@@ -2993,6 +2993,79 @@ func TestListProvisionalIdentityHoldOldStamp(t *testing.T) {
 	}
 }
 
+// TestListProvisionalIdentityPair pins the review surface's pair-relation contract: a decided same-intent
+// pair surfaces its partner, judged relation and canonical winner label from both journal orientations and a
+// tie, a mechanical fold and an older stamp leave the fields empty as the lookup rules them.
+func TestListProvisionalIdentityPair(t *testing.T) {
+	env := newHandlerTestEnv(t)
+	ctx := context.Background()
+	h := NewTagHandler(env.tagSvc, env.tagIdentity, env.tagAudit, env.tagRejudge, func() *config.Config { return config.DefaultConfig("/tmp/test") }, env.logger)
+
+	type pairWant struct {
+		partner   string
+		relation  string
+		canonical string
+	}
+	seed := func(tag, candidate, partner, criteria, verdict, version string) int64 {
+		t.Helper()
+		id := database.MustCreateTag(t, env.client.Queries, tag)
+		if _, err := env.client.DB().ExecContext(ctx, "UPDATE tag SET promoted_at = NULL WHERE id = $1", id); err != nil {
+			t.Fatalf("set %q provisional: %v", tag, err)
+		}
+		docID := database.CreateUniqueDocument(t, env.client.Queries, tag+"-doc")
+		database.MustAddDocumentTag(t, env.client.Queries, docID, id)
+		if _, err := env.client.Queries.InsertTagIdentityEvent(ctx, database.InsertTagIdentityEventParams{
+			Kind:           tags.IdentityKindSameIntent,
+			Candidate:      candidate,
+			Partner:        sql.NullString{String: partner, Valid: true},
+			Criteria:       []byte(criteria),
+			Verdict:        sql.NullString{String: verdict, Valid: true},
+			RuleSetVersion: version,
+		}); err != nil {
+			t.Fatalf("seed same_intent pair for %q: %v", tag, err)
+		}
+		return id
+	}
+
+	near := seed("pair-near-tag", "pair near tag", "pair far tag", `{"relation":"near_synonym","canonical":""}`, string(itypes.TagVerdicts.Variant), tags.IdentityRuleSetVersion)
+	tie := seed("pair-tie-tag", "pair tie tag", "pair tie other", `{"relation":"same_concept","canonical":"tie"}`, string(itypes.TagVerdicts.Same), tags.IdentityRuleSetVersion)
+	win := seed("pair-win-tag", "pair win tag", "pair usa tag", `{"relation":"same_concept","canonical":"query"}`, string(itypes.TagVerdicts.Same), tags.IdentityRuleSetVersion)
+	aside := seed("pair-aside-tag", "pair cand tag", "pair aside tag", `{"relation":"same_concept","canonical":"query"}`, string(itypes.TagVerdicts.Same), tags.IdentityRuleSetVersion)
+	det := seed("pair-det-tag", "pair det tag", "pair det other", `{"deterministic":"orthographic"}`, string(itypes.TagVerdicts.Same), tags.IdentityRuleSetVersion)
+	oldStamp := seed("pair-old-tag", "pair old tag", "pair old other", `{"relation":"near_synonym","canonical":""}`, string(itypes.TagVerdicts.Variant), "v9")
+
+	w := rec()
+	r := req(t, "GET", "/api/v1/tags/provisional", nil)
+	h.ListProvisional(w, r)
+	testutil.AssertEqual(t, w.Code, http.StatusOK, "status")
+
+	var resp ProvisionalTagListResponse
+	testutil.AssertNoError(t, json.NewDecoder(w.Body).Decode(&resp), "decode")
+
+	want := map[int64]pairWant{
+		near:     {partner: "pair far tag", relation: "near_synonym"},
+		tie:      {partner: "pair tie other", relation: "same_concept"},
+		win:      {partner: "pair usa tag", relation: "same_concept", canonical: "pair win tag"},
+		aside:    {partner: "pair cand tag", relation: "same_concept", canonical: "pair cand tag"},
+		det:      {},
+		oldStamp: {},
+	}
+	checked := 0
+	for _, tag := range resp.Results {
+		expected, ok := want[tag.ID]
+		if !ok {
+			continue
+		}
+		checked++
+		testutil.AssertEqual(t, tag.IdentityPairPartner, expected.partner, tag.Name+" pair partner")
+		testutil.AssertEqual(t, tag.IdentityPairRelation, expected.relation, tag.Name+" pair relation")
+		testutil.AssertEqual(t, tag.IdentityPairCanonical, expected.canonical, tag.Name+" pair canonical")
+	}
+	if checked != len(want) {
+		t.Errorf("checked %d of %d seeded tags in the provisional list", checked, len(want))
+	}
+}
+
 // TestListProvisionalComposition pins the review surface's composition contract: a held compound
 // carries the reason that withholds promotion, and a degraded keep carries its latest composition
 // reason and holds too — no promotion without a decision. The held event is written as the emitted

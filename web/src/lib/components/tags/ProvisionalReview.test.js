@@ -323,6 +323,58 @@ describe('ProvisionalReview verdict labels', () => {
 	});
 });
 
+describe('ProvisionalReview pair relation pills', () => {
+	it('labels a near synonym pair beside its partner', async () => {
+		await renderLabel(
+			tag({ identity_pair_partner: 'deep learning', identity_pair_relation: 'near_synonym' }),
+			'near synonym → deep learning'
+		);
+	});
+
+	it('labels a distinct pair as never folded', async () => {
+		await renderLabel(
+			tag({ identity_pair_partner: 'fascism', identity_pair_relation: 'distinct' }),
+			'distinct → fascism'
+		);
+	});
+
+	it('labels a deferred fold when the judge could not name the canonical', async () => {
+		await renderLabel(
+			tag({
+				identity_pair_partner: 'black american',
+				identity_pair_relation: 'same_concept',
+				identity_pair_canonical: ''
+			}),
+			'fold deferred → black american'
+		);
+	});
+
+	it('labels a folded same-concept pair with its winner', async () => {
+		await renderLabel(
+			tag({
+				name: 'united states',
+				identity_pair_partner: 'usa',
+				identity_pair_relation: 'same_concept',
+				identity_pair_canonical: 'united states'
+			}),
+			'same concept → usa'
+		);
+	});
+
+	it('hides the pair pill when no decided pair was recorded', async () => {
+		provisionalList.mockResolvedValue({
+			ok: true,
+			data: { results: [tag({ identity_pair_relation: '' })], total: 1 }
+		});
+		render(ProvisionalReview);
+		await screen.findByText('sample tag');
+		expect(screen.queryByText(/fold deferred →/)).toBeNull();
+		expect(screen.queryByText(/near synonym →/)).toBeNull();
+		expect(screen.queryByText(/same concept →/)).toBeNull();
+		expect(screen.queryByText(/distinct →/)).toBeNull();
+	});
+});
+
 describe('ProvisionalReview filters and paging', () => {
 	it('sends an active criterion to the API and syncs it to the URL', async () => {
 		page.url.hash = '#provisional';

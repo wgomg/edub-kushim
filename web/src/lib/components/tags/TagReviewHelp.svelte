@@ -6,6 +6,7 @@
 -->
 <script>
 	import Icon from '#lib/components/Icon.svelte';
+	import { pairRelationLabel, pairRelations } from '#lib/utils/tagIdentity.js';
 	import { demotionReasonLabels } from '#lib/utils/tagReconcile.js';
 
 	let { section = 'overview' } = $props();
@@ -247,6 +248,48 @@
 			A same-intent claim about this tag is waiting for the identity pass. The daily pass resolves
 			it on its own; <b class="text-parchment-300">Reevaluate identity</b> in the queue header runs it
 			now.
+		</p>
+	</section>
+
+	<section id="help-identity-pair">
+		<h3 class={sectionTitle}>Pair relation</h3>
+		<p class={text}>
+			When a new tag is compared with an existing value, the pair judge records how the two relate.
+			The pill beside the value shows the latest judged pair under the current rules, with its
+			partner label.
+		</p>
+		<ul class="mt-2 flex flex-col gap-1.5">
+			<li>
+				<span class={pillPlain}>{pairRelationLabel(pairRelations.nearSynonym)} → partner</span>
+				<span class="ms-1.5 {text}"
+					>closely related but not substitutable — one may be broader or narrower; both values stay
+					live.</span
+				>
+			</li>
+			<li>
+				<span class={pillPlain}>{pairRelationLabel(pairRelations.distinct)} → partner</span>
+				<span class="ms-1.5 {text}">different concepts; the pair was never folded.</span>
+			</li>
+			<li>
+				<span class={pillWarn}>fold deferred → partner</span>
+				<span class="ms-1.5 {text}"
+					>the judge found one concept but could not name the canonical, so both values stay live —
+					use <b class="text-parchment-300">Fold into…</b> to merge one into the other, or
+					<b class="text-parchment-300">Keep separate</b> to record that the names stand on their own.</span
+				>
+			</li>
+			<li>
+				<span class={pillPlain}>{pairRelationLabel(pairRelations.sameConcept)} → partner</span>
+				<span class="ms-1.5 {text}"
+					>the judge found one concept and named the canonical; the partner is, or will be, an alias
+					of it.</span
+				>
+			</li>
+		</ul>
+		<p class="mt-2 {text}">
+			A value with no decided pair under the current rules shows no pair pill; an undecided pair
+			appears as <b class="text-parchment-300">identity pending</b>. The ordinary review flow —
+			approve, reject and the other queue actions — applies to the rest as usual.
 		</p>
 	</section>
 

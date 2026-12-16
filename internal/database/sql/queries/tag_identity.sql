@@ -98,3 +98,31 @@ WHERE kind = 'relation_gate'
   AND verdict IS NOT NULL
   AND candidate = ANY(@candidates::text[])
 ORDER BY candidate, created_at DESC;
+
+-- LatestSameIntentPairsForNames returns, per looked-up name, the newest decided same_intent pair from either
+-- journal orientation, with the pair's recorded relation, canonical direction and the other side of the pair.
+-- name: LatestSameIntentPairsForNames :many
+SELECT DISTINCT ON (name)
+       name, candidate, partner, other, relation, canonical
+FROM (
+    SELECT candidate AS name, candidate, partner, partner AS other,
+           COALESCE(criteria ->> 'relation', '')::text AS relation,
+           COALESCE(criteria ->> 'canonical', '')::text AS canonical,
+           created_at
+    FROM tag_identity_event ie
+    WHERE ie.kind = 'same_intent'
+      AND ie.rule_set_version = @rule_set_version
+      AND ie.verdict IS NOT NULL
+      AND ie.candidate = ANY(@names::text[])
+    UNION ALL
+    SELECT ie.partner AS name, ie.candidate, ie.partner, ie.candidate AS other,
+           COALESCE(ie.criteria ->> 'relation', '')::text,
+           COALESCE(ie.criteria ->> 'canonical', '')::text,
+           ie.created_at
+    FROM tag_identity_event ie
+    WHERE ie.kind = 'same_intent'
+      AND ie.rule_set_version = @rule_set_version
+      AND ie.verdict IS NOT NULL
+      AND ie.partner = ANY(@names::text[])
+) pairs
+ORDER BY name, created_at DESC;

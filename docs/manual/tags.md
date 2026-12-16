@@ -103,6 +103,7 @@ matching section of the guide.
 | `judge rejected` | amber | the judge found the value failing the rubric |
 | `identity pending` | amber | a fold proposal's relation gate or a same-intent claim about this tag awaits the identity pass |
 | `identity hold → *value*` | amber | the identity judge refused to fold this tag onto that value; when the judge labelled the term's fold relation, the badge also shows the class — relational adjective, inflection, derivation, or no fold class — as evidence for the review decision, not the decision itself |
+| `near synonym → *value*`, `distinct → *value*`, `same concept → *value*` / `fold deferred → *value*` | grey; amber for `fold deferred` | the latest judged same-intent pair under the current rules and its partner: near synonym and distinct pairs were kept separate, same concept names the canonical that won the fold, and fold deferred means the judge found one concept but named no canonical, so both values stay live |
 | `split hold → *reason*` | amber | the composition judge could not settle the compound |
 | `composition → judge_unavailable` | grey | the last composition decision predates the current rules and needs a re-judge |
 | `demoted → *reason*` | amber | the value's standing was revoked and it is provisional again |

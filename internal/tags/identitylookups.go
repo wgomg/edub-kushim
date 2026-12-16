@@ -6,6 +6,7 @@ import (
 
 	"github.com/wgomg/edub-kushim/internal/database"
 	"github.com/wgomg/edub-kushim/internal/textnorm"
+	"github.com/wgomg/edub-kushim/internal/types"
 )
 
 // ResolveAliases maps each normalized name to its canonical form through
@@ -32,6 +33,16 @@ func ResolveAliases(ctx context.Context, q *database.Queries, names []string) (m
 type IdentityHold struct {
 	Anchor    string
 	FoldClass string
+}
+
+// IdentityPair is one listed name's latest decided same-intent pair under the current rule set: the
+// partner label, the judge's relation, and the winner label a same_concept canonical direction names —
+// empty when the relation is not same_concept or the direction is a tie or absent. Mechanically resolved
+// pairs record no relation and are never reported.
+type IdentityPair struct {
+	Partner   string
+	Relation  types.TagRelation
+	Canonical string
 }
 
 // IdentityHeldNames maps each held candidate name to the live store value its refused fold targeted and the
@@ -93,6 +104,44 @@ func IdentityHeldNamesAnyVersion(ctx context.Context, q *database.Queries, names
 		}
 	}
 	return held, nil
+}
+
+// LatestIdentityPairsForNames returns each named candidate's latest decided same-intent pair under the
+// current rule set, read from both journal orientations because a name can be either side of the pair.
+// Partner is the other label, Relation the recorded typed relation, and Canonical the winner label a
+// same_concept canonical direction names — empty when the relation is not same_concept or the direction is
+// a tie or absent. Mechanically resolved pairs record no relation and are omitted, as are names with no
+// decided judged pair; an empty input returns an empty map.
+func LatestIdentityPairsForNames(ctx context.Context, q *database.Queries, names []string) (map[string]IdentityPair, error) {
+	normalized := distinctNames(names, textnorm.NormalizeTag)
+	if len(normalized) == 0 {
+		return map[string]IdentityPair{}, nil
+	}
+
+	rows, err := q.LatestSameIntentPairsForNames(ctx, database.LatestSameIntentPairsForNamesParams{
+		RuleSetVersion: IdentityRuleSetVersion,
+		Names:          normalized,
+	})
+	if err != nil {
+		return nil, err
+	}
+	pairs := make(map[string]IdentityPair, len(rows))
+	for _, row := range rows {
+		if row.Relation == "" {
+			continue
+		}
+		pair := IdentityPair{Partner: row.Other.String, Relation: types.TagRelation(row.Relation)}
+		if pair.Relation == types.TagRelations.SameConcept {
+			switch row.Canonical {
+			case types.TagDirectionQuery:
+				pair.Canonical = row.Candidate
+			case types.TagDirectionTarget:
+				pair.Canonical = row.Partner.String
+			}
+		}
+		pairs[row.Name] = pair
+	}
+	return pairs, nil
 }
 
 // identityHoldForDecision resolves one identity decision of record into the review detail a hold carries:
