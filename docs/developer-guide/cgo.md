@@ -445,6 +445,9 @@ toolchain installed:
   filler-bearing single-page chunks: `JoinPDFs` preserves page count, order
   and sizes without leaking one chunk's stream onto another page, rejects an
   empty chunk list, and leaves no output file when a chunk is missing.
+- `internal/cgo/mupdf_convert_test.go` — builds a minimal EPUB in memory to exercise
+  `ConvertDocumentToPdf`: the produced PDF opens with MuPDF's default A5 layout, keeps the
+  chapter text, and a failed conversion names the input without leaving an output file.
 - `internal/documents/ocr/gosseract_test.go`, `downscale_test.go`,
   `tiles_test.go` — OCR stderr tolerance, image helpers, and the tiling and
   chunking geometry (`planTiles`/`coreBounds`: exact partition, budget, order,

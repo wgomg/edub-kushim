@@ -51,11 +51,10 @@ var _ runner = (*tools.Runner)(nil)
 
 const commitTxTimeout = 30 * time.Second
 
-// Consumer turns one file into a stored document: dedup check, office
-// conversion when needed, text extraction with OCR fallback for empty
-// text, PDF optimization, checksums, placement into the storage layout,
-// and the document row committed in one transaction. Failures move the
-// original into errors, or quarantine it through the task-discard path.
+// Consumer turns one file into a stored document: dedup check, conversion of EPUB and office files to PDF
+// when needed, text extraction with OCR fallback for empty text, PDF optimization, checksums, placement
+// into the storage layout, and the document row committed in one transaction. Failures move the original
+// into errors, or quarantine it through the task-discard path.
 type Consumer struct {
 	config      *config.Config
 	logger      *log.Logger
@@ -598,11 +597,15 @@ func calculateSHA512(path string) (string, error) {
 }
 
 func (c *Consumer) convertToPdf(ctx context.Context, file File, documentID string, report task.ProgressFunc) (File, error) {
-	if !c.config.Consumer.Converter.Enabled {
-		return file, nil
-	}
-	if !mime.IsOfficeDoc(file.MimeType) {
-		return file, nil
+	// EPUB conversion is built into kushim (MuPDF), so consumer.converter.enabled — the LibreOffice binary
+	// gate — does not apply to it; only office documents pass through that gate
+	if !mime.IsEPUB(file.MimeType) {
+		if !c.config.Consumer.Converter.Enabled {
+			return file, nil
+		}
+		if !mime.IsOfficeDoc(file.MimeType) {
+			return file, nil
+		}
 	}
 
 	report("convert", "", 0)

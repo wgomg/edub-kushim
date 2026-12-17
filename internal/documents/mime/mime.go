@@ -12,6 +12,7 @@ import "strings"
 // and configuration must use these values verbatim.
 const (
 	PDF         = "application/pdf"
+	EPUB        = "application/epub+zip"
 	DOCX        = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
 	ODT         = "application/vnd.oasis.opendocument.text"
 	TIFF        = "image/tiff"
@@ -41,6 +42,7 @@ var Supported = []MimeInfo{
 	{MimeType: TIFF, Extension: ".tiff", Label: "TIFF"},
 	{MimeType: JPEG, Extension: ".jpg", Label: "JPEG"},
 	{MimeType: PNG, Extension: ".png", Label: "PNG"},
+	{MimeType: EPUB, Extension: ".epub", Label: "EPUB"},
 }
 
 // extensionAliases holds accepted alternative extensions per MIME type; content
@@ -77,6 +79,11 @@ func IsImage(mimeType string) bool {
 // formats, DOCX or ODT, which need conversion before text extraction.
 func IsOfficeDoc(mimeType string) bool {
 	return mimeType == DOCX || mimeType == ODT
+}
+
+// IsEPUB reports whether the type is the canonical EPUB type.
+func IsEPUB(mimeType string) bool {
+	return mimeType == EPUB
 }
 
 // ExtensionFromMimeType returns the canonical extension of a supported

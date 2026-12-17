@@ -379,8 +379,8 @@ func TestConfigResponseFrom_AvailableFileTypes(t *testing.T) {
 	cfg := config.DefaultConfig("/tmp/test")
 	resp := ConfigResponseFrom(cfg)
 
-	if len(resp.AvailableFileTypes) != 6 {
-		t.Fatalf("AvailableFileTypes has %d entries, want 6", len(resp.AvailableFileTypes))
+	if len(resp.AvailableFileTypes) != 7 {
+		t.Fatalf("AvailableFileTypes has %d entries, want 7", len(resp.AvailableFileTypes))
 	}
 
 	pdf := resp.AvailableFileTypes[0]

@@ -14,6 +14,7 @@ import (
 
 	"github.com/wgomg/edub-kushim/internal/cgo"
 	"github.com/wgomg/edub-kushim/internal/config"
+	"github.com/wgomg/edub-kushim/internal/documents/converter"
 	"github.com/wgomg/edub-kushim/internal/documents/ocr"
 	"github.com/wgomg/edub-kushim/internal/documents/storage"
 	"github.com/wgomg/edub-kushim/internal/documents/thumbnail"
@@ -209,6 +210,33 @@ func main() {
 			os.Exit(1)
 		}
 		ctx.Close()
+		return
+	}
+
+	if commandName == "internal-epub-convert" {
+		var inputPath, outputPath string
+		for i := 0; i < len(args); i++ {
+			switch args[i] {
+			case "--input":
+				if i+1 < len(args) {
+					inputPath = args[i+1]
+					i++
+				}
+			case "--output":
+				if i+1 < len(args) {
+					outputPath = args[i+1]
+					i++
+				}
+			}
+		}
+		if inputPath == "" || outputPath == "" {
+			_, _ = fmt.Fprintf(os.Stderr, "usage: kushim internal-epub-convert --input <file> --output <file>\n")
+			os.Exit(1)
+		}
+		if err := converter.RunStandalone(inputPath, outputPath); err != nil {
+			_, _ = fmt.Fprintf(os.Stderr, "epub convert: %v\n", err)
+			os.Exit(1)
+		}
 		return
 	}
 

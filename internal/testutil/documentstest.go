@@ -96,3 +96,80 @@ func CreateMinimalOdt(t testing.TB, path, content string) {
 		t.Fatalf("failed to close odt zip: %v", err)
 	}
 }
+
+// CreateMinimalEpub writes a minimal valid DRM-free EPUB 2 book to the given path, with the specified
+// text as the body of its single XHTML chapter.
+func CreateMinimalEpub(t testing.TB, path, content string) {
+	if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
+		t.Fatalf("failed to create parent dir for %s: %v", path, err)
+	}
+
+	f, err := os.Create(path)
+	if err != nil {
+		t.Fatalf("failed to create epub: %v", err)
+	}
+	defer f.Close()
+
+	zw := zip.NewWriter(f)
+
+	mt, err := zw.CreateHeader(&zip.FileHeader{
+		Name:   "mimetype",
+		Method: zip.Store,
+	})
+	if err != nil {
+		t.Fatalf("failed to create mimetype: %v", err)
+	}
+	if _, err := mt.Write([]byte("application/epub+zip")); err != nil {
+		t.Fatalf("failed to write mimetype: %v", err)
+	}
+
+	entry := func(name, body string) {
+		w, err := zw.Create(name)
+		if err != nil {
+			t.Fatalf("failed to create %s: %v", name, err)
+		}
+		if _, err := w.Write([]byte(body)); err != nil {
+			t.Fatalf("failed to write %s: %v", name, err)
+		}
+	}
+
+	entry("META-INF/container.xml", `<?xml version="1.0" encoding="UTF-8"?>
+<container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
+  <rootfiles>
+    <rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/>
+  </rootfiles>
+</container>`)
+	entry("OEBPS/content.opf", `<?xml version="1.0" encoding="UTF-8"?>
+<package xmlns="http://www.idpf.org/2007/opf" version="2.0" unique-identifier="BookId">
+  <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
+    <dc:title>Test Book</dc:title>
+    <dc:language>en</dc:language>
+    <dc:identifier id="BookId">urn:uuid:12345678-1234-1234-1234-1234567890ab</dc:identifier>
+  </metadata>
+  <manifest>
+    <item id="ncx" href="toc.ncx" media-type="application/x-dtbncx+xml"/>
+    <item id="chapter" href="chapter1.xhtml" media-type="application/xhtml+xml"/>
+  </manifest>
+  <spine toc="ncx">
+    <itemref idref="chapter"/>
+  </spine>
+</package>`)
+	entry("OEBPS/toc.ncx", `<?xml version="1.0" encoding="UTF-8"?>
+<ncx xmlns="http://www.daisy.org/z3986/2005/ncx/" version="2005-1">
+  <head><meta name="dtb:uid" content="urn:uuid:12345678-1234-1234-1234-1234567890ab"/></head>
+  <docTitle><text>Test Book</text></docTitle>
+  <navMap><navPoint id="chapter" playOrder="1"><navLabel><text>Chapter 1</text></navLabel><content src="chapter1.xhtml"/></navPoint></navMap>
+</ncx>`)
+	entry("OEBPS/chapter1.xhtml", `<?xml version="1.0" encoding="UTF-8"?>
+<html xmlns="http://www.w3.org/1999/xhtml">
+<head><title>Chapter 1</title></head>
+<body>
+<h1>Chapter One</h1>
+<p>`+content+`</p>
+</body>
+</html>`)
+
+	if err := zw.Close(); err != nil {
+		t.Fatalf("failed to close epub zip: %v", err)
+	}
+}

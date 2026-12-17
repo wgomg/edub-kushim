@@ -282,6 +282,40 @@ static int mupdf_pdf_clean_file(fz_context *ctx, const char *input_path,
 	return 0;
 }
 
+// mupdf_convert_document_to_pdf opens the document at input_path, lays reflowable formats out with MuPDF's
+// default page geometry, and writes every page into a PDF at output_path. On failure it stores a strdup of
+// MuPDF's error message in *out_error (NULL when out_error is NULL); the caller frees it. Returns 0 on
+// success, non-zero on error.
+static int mupdf_convert_document_to_pdf(fz_context *ctx, const char *input_path, const char *output_path,
+                                         char **out_error)
+{
+	fz_document *doc = NULL;
+	fz_document_writer *writer = NULL;
+
+	if (out_error)
+		*out_error = NULL;
+
+	fz_var(doc);
+	fz_var(writer);
+
+	fz_try(ctx) {
+		doc = fz_open_document(ctx, input_path);
+		writer = fz_new_document_writer(ctx, output_path, "pdf", NULL);
+		fz_write_document(ctx, writer, doc);
+		fz_close_document_writer(ctx, writer);
+	}
+	fz_always(ctx) {
+		fz_drop_document_writer(ctx, writer);
+		fz_drop_document(ctx, doc);
+	}
+	fz_catch(ctx) {
+		if (out_error)
+			*out_error = strdup(fz_caught_message(ctx));
+		return 1;
+	}
+	return 0;
+}
+
 // mupdf_join_pdfs appends every page of every chunk into one new document and saves it at out_path.
 // Chunks are opened one at a time, and each gets a single graft map so shared objects (the embedded
 // font, images) are copied once per chunk instead of once per page. Streams are written out raw; the
@@ -514,6 +548,27 @@ func (c *MuContext) PdfCleanFile(inputPath, outputPath string, opts *CleanOption
 
 	if rc != 0 {
 		return fmt.Errorf("mupdf: pdf_clean_file failed")
+	}
+	return nil
+}
+
+// ConvertDocumentToPdf converts the document at inputPath into a PDF at outputPath, laying reflowable
+// formats such as EPUB out with MuPDF's default page geometry. The paths must be absolute. A failure
+// carries MuPDF's error message.
+func (c *MuContext) ConvertDocumentToPdf(inputPath, outputPath string) error {
+	cIn := C.CString(inputPath)
+	defer C.free(unsafe.Pointer(cIn))
+	cOut := C.CString(outputPath)
+	defer C.free(unsafe.Pointer(cOut))
+
+	var cErr *C.char
+	if C.mupdf_convert_document_to_pdf(c.p, cIn, cOut, &cErr) != 0 {
+		cause := "unknown error"
+		if cErr != nil {
+			cause = C.GoString(cErr)
+			C.free(unsafe.Pointer(cErr))
+		}
+		return fmt.Errorf("mupdf: failed to convert document %s to PDF: %s", inputPath, cause)
 	}
 	return nil
 }

@@ -390,6 +390,7 @@ test-web-e2e:
 
 TEST_CGO_PKGS := \
 	./internal/cgo/ \
+	./internal/documents/converter/ \
 	./internal/documents/ocr/ \
 	./internal/documents/textextractor/ \
 	./internal/documents/thumbnail/ \

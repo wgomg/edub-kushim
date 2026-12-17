@@ -62,6 +62,24 @@ func TestIsOfficeDoc(t *testing.T) {
 	}
 }
 
+func TestIsEPUB(t *testing.T) {
+	tests := []struct {
+		input string
+		want  bool
+	}{
+		{EPUB, true},
+		{PDF, false},
+		{ZIP, false},
+		{"", false},
+	}
+	for _, tt := range tests {
+		got := IsEPUB(tt.input)
+		if got != tt.want {
+			t.Errorf("IsEPUB(%q) = %v, want %v", tt.input, got, tt.want)
+		}
+	}
+}
+
 func TestExtensionFromMimeType(t *testing.T) {
 	tests := []struct {
 		input string
@@ -73,6 +91,7 @@ func TestExtensionFromMimeType(t *testing.T) {
 		{TIFF, ".tiff"},
 		{JPEG, ".jpg"},
 		{PNG, ".png"},
+		{EPUB, ".epub"},
 		{"unknown/type", ".pdf"},
 	}
 	for _, tt := range tests {
@@ -97,6 +116,7 @@ func TestMimeTypeFromExtension(t *testing.T) {
 		{".jpg", JPEG},
 		{".jpeg", JPEG},
 		{".png", PNG},
+		{".epub", EPUB},
 		{".txt", OctetStream},
 		{"pdf", OctetStream},
 	}
@@ -142,6 +162,9 @@ func TestSupportedConstants(t *testing.T) {
 	if PNG != "image/png" {
 		t.Errorf("PNG = %q", PNG)
 	}
+	if EPUB != "application/epub+zip" {
+		t.Errorf("EPUB = %q", EPUB)
+	}
 	if ZIP != "application/zip" {
 		t.Errorf("ZIP = %q", ZIP)
 	}
@@ -159,6 +182,7 @@ func TestExtensionsFor(t *testing.T) {
 		{DOCX, []string{".docx"}},
 		{ODT, []string{".odt"}},
 		{PNG, []string{".png"}},
+		{EPUB, []string{".epub"}},
 		{TIFF, []string{".tiff", ".tif"}},
 		{JPEG, []string{".jpg", ".jpeg"}},
 		{"unknown/type", nil},
@@ -178,8 +202,8 @@ func TestExtensionsFor(t *testing.T) {
 }
 
 func TestSupportedSlice(t *testing.T) {
-	if len(Supported) != 6 {
-		t.Fatalf("Supported has %d entries, want 6", len(Supported))
+	if len(Supported) != 7 {
+		t.Fatalf("Supported has %d entries, want 7", len(Supported))
 	}
 
 	for _, m := range Supported {

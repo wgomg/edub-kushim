@@ -44,7 +44,7 @@ edub-kushim/
 │   │           └── migrations  # goose migrations, the schema source of truth
 │   ├── documents  # document domain: ingestion, storage, MIME, processing adapters
 │   │   ├── consumption  # processing engine and its task handlers
-│   │   ├── converter  # LibreOffice headless DOCX/ODT to PDF conversion
+│   │   ├── converter  # document-to-PDF conversion: LibreOffice DOCX/ODT, MuPDF EPUB
 │   │   ├── mime  # MIME predicates, extension mapping, supported types
 │   │   ├── ocr  # OCR engines: gosseract, ocrmypdf, standalone pipeline
 │   │   ├── pdfoptimizer  # PDF optimization adapters

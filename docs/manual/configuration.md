@@ -126,7 +126,8 @@ The ingestion pipeline: which files are accepted and which tools process them.
 - `reclaim` — crash recovery: `enabled` (default `true`), `max_retries` (`3`),
   `stale_task_after` (seconds, `600`) after which a processing task counts as stale.
 - `converter` — DOCX/ODT → PDF via LibreOffice headless: `enabled` (default `false`),
-  `binary` (name on PATH or full path), `timeout` (seconds).
+  `binary` (name on PATH or full path), `timeout` (seconds). EPUB conversion is built in and
+  does not depend on these settings.
 - `textextractor` — engine `mupdf` | `gopdf` | `pdftotext`, `timeout`.
 - `pdfoptimizer` — engine `mupdf` | `gs`, `timeout` (`0` = disabled), optional `fallback`
   optimizer tried when the primary fails.

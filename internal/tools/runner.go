@@ -49,6 +49,7 @@ type Runner struct {
 	pdfOptimizer      pdfoptimizer.PdfOptimizer
 	thumbnailer       thumbnail.Thumbnailer
 	documentConverter converter.DocumentConverter
+	epubConverter     converter.DocumentConverter
 	tagMatcher        matcher.Matcher
 	contentAnalyzer   analyzer.Analyzer
 	tagAdjudicator    analyzer.TagAdjudicator
@@ -223,6 +224,7 @@ func NewRunner(logger *log.Logger, cfg *config.Config, tools []string) *Runner {
 			}
 			r.thumbnailer = th
 		case "converter":
+			r.epubConverter = converter.NewMuPDF(logger)
 			if cfg.Consumer.Converter.Enabled {
 				dc, dcErr := converter.NewDocumentConverter(
 					logger,
@@ -445,10 +447,16 @@ func (r *Runner) DetectLanguages(ctx context.Context, documentID, path string) (
 	})
 }
 
-// ConvertToPdf converts an office document to PDF, returning the temp path
-// of the converted file. The path must exist.
+// ConvertToPdf converts a supported document to PDF and returns the converted PDF's path — under the
+// system temp directory for EPUB, beside the source file for office documents. The path must exist.
 func (r *Runner) ConvertToPdf(ctx context.Context, path string, mimeType string) (*string, error) {
-	if r.documentConverter == nil {
+	var dc converter.DocumentConverter
+	if r.epubConverter != nil && r.epubConverter.CanHandle(mimeType) {
+		dc = r.epubConverter
+	} else if r.documentConverter != nil && r.documentConverter.CanHandle(mimeType) {
+		dc = r.documentConverter
+	}
+	if dc == nil {
 		return nil, fmt.Errorf("document converter not configured")
 	}
 	timeout := time.Duration(r.config.Consumer.Converter.Timeout) * time.Second
@@ -463,7 +471,7 @@ func (r *Runner) ConvertToPdf(ctx context.Context, path string, mimeType string)
 	}
 
 	outputPath, err := runWithTimeout(ctx, func() (*string, error) {
-		return r.documentConverter.Convert(ctx, path, mimeType)
+		return dc.Convert(ctx, path, mimeType)
 	})
 	if err != nil {
 		return nil, fmt.Errorf("document converter: %w", err)

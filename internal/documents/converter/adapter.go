@@ -1,5 +1,5 @@
-// Package converter turns office documents into PDFs. The current engine
-// is LibreOffice headless, invoked through the configured binary.
+// Package converter turns documents into PDFs: office documents through LibreOffice headless and EPUB files
+// through the built-in MuPDF library.
 package converter
 
 import (
@@ -9,7 +9,7 @@ import (
 	"github.com/wgomg/edub-kushim/internal/log"
 )
 
-// DocumentConverter turns an office document into a PDF.
+// DocumentConverter turns a document into a PDF.
 type DocumentConverter interface {
 	// Convert converts the document at path to PDF and returns the temp
 	// path of the converted file; the original is untouched. The path must
@@ -21,8 +21,7 @@ type DocumentConverter interface {
 	Name() string
 }
 
-// NewDocumentConverter builds the converter; LibreOffice is the only
-// engine today.
+// NewDocumentConverter builds the office-document converter; LibreOffice is its only engine today.
 func NewDocumentConverter(logger *log.Logger, cfg config.ToolConfig, binary string) (DocumentConverter, error) {
 	return NewLibreOffice(logger, cfg, binary)
 }
