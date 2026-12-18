@@ -250,7 +250,7 @@ of the extraction contract:
 
 ```
 Analyze the excerpts of a document provided below and extract the following data:
-- Document title: The title as written in the document, in excerpts language, copied verbatim — never invent or append wording of your own; colons and subtitles are legitimate only when the original title itself has one. If no title line appears in the excerpts, use the first substantive line of the text as the title, still copied verbatim. Truncate to 127 characters if longer
+- Document title: The title as written in the document, in excerpts language, copied verbatim — never invent or append wording of your own; colons and subtitles are legitimate only when the original title itself has one. If no title line appears in the excerpts, use the first substantive line of the text as the title, still copied verbatim. Truncate to {{.TitleMaxRunes}} characters if longer
 {{.DocTypePrompt}}
 - Tags: At least {{.MinTags}} tags naming the broad subjects the document is about — the topics a reader would use to find other documents like this one. English only. ... Tags describe subject matter only; what the document is as a publication — its publishing format (a book, article, tutorial, report) — belongs in the document type field, never in tags. A genre or art form (poetry, science fiction, autobiography) is subject matter and may be a tag. Tags are never specific people or works. A place may be a tag only when it denotes a country or a continent — including contested or partially recognized states such as 'palestine' or 'taiwan' — never a city, province, region, or other sub-national place. ... When the parts of a phrase each name a subject that would work as a tag on its own, emit the parts as separate tags instead of the phrase — 'russia' and 'history', not 'russian history'; ... A phrase that names one subject its parts cannot compose stays whole ('cold war', 'internet of things', 'black bloc', '19th century', 'air fryer'). ... Each tag is an object with keys: term, category. Category is exactly one of: topic (subject matter), form_genre (the document's publishing format), place, person, work, other. Do not emit tags like these: 'literary anthology' (a form — it belongs in the document type), 'racial scapegoating' (an argument specific to this document), 'newfoundland' (a sub-national place — only countries and continents may be tags).{{.TagsPrompt}}
 - People: People associated with the document. For each person provide: name (the person's name in their own native script/language ...), name_romanized (...), and a type from the list below. ...
@@ -271,7 +271,7 @@ Design points:
   own title verbatim — no invented subtitles, summaries, or appended
   clauses; colons/subtitles are legitimate only when the original title has
   one. With no title line in the excerpts, it falls back to the first
-  substantive line of the text, also verbatim. The 127-char cap in the
+  substantive line of the text, also verbatim. The title cap in the
   prompt is guidance; `enricher.go` truncates server-side regardless.
 - **The constraint lists are injected** as template sub-blocks:
   `documentTypePrompt` (`"- Document type: choose one of the following:\n  -
@@ -947,8 +947,8 @@ for i := range 2 {
     registration before persist while the composition row keeps its
     `partial_parts` keep. Only a judge outage or interruption at birth leaves a
     provisional verdict-less.
-13. **Persist metadata** (`enricher.go:456-463`): title truncated to 127
-    (`truncate`), doc type validated against the DB list (fallback
+13. **Persist metadata** (`enricher.go:456-463`): title truncated to the cap
+    (`truncate`, see `algorithms.md` §11), doc type validated against the DB list (fallback
     `"undetermined"`), `UpdateDocumentMetadata`.
 14. **OCR language auto-detect** (`enricher.go:465`,
     `ensureOCRLanguage` `enricher.go:818`): the detected 3-letter ISO

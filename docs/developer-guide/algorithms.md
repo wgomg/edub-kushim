@@ -426,7 +426,7 @@ no per-key re-normalization — so store keys always equal DB names.
 
 `truncate(s, maxLength)` (`internal/enrichment/text.go`) truncates by **runes, not bytes**
 (essential for CJK), trims trailing whitespace, and returns `"Unknown"` for
-blank input — the project's "no title" sentinel. Titles are truncated to 127
+blank input — the project's "no title" sentinel. Titles are truncated to 500
 chars before persisting (the LLM prompt demands the same limit).
 
 ### `cleanCodeBlock` — LLM output cleanup
@@ -501,7 +501,7 @@ keeps memory flat for multi-GB files. `ListFilePaths` additionally sorts by
 | `TargetWordCount` | `internal/matcher/client.go:49-55` | negative config = fraction of document; floor 2000 |
 | `NormalizeForDB` | `internal/enrichment/enricher.go:426`, people/curation services | canonical DB keys for dedup/lookup |
 | `estimateTokens` | `analyzer/gates.go` `checkContentTooLarge` | LLM pre-flight budget check |
-| `truncate` | `internal/enrichment/enricher.go:709-724` | title ≤ 127 chars |
+| `truncate` | `internal/enrichment/enricher.go:709-724` | title ≤ 500 chars |
 | `cleanCodeBlock` | both LLM adapters | strip fences before JSON parse |
 | `CalculateMD5` / SHA-512 | `internal/documents/consumption/scan.go` | content dedup + uniqueness |
 | `stripTags` | textextractor output | remove HTML noise from extracted text |

@@ -78,6 +78,9 @@ func TestBuildPrompt_DefaultTemplate(t *testing.T) {
 	if !strings.Contains(result, "At least 3 tags") {
 		t.Error("expected prompt to contain 'At least 3 tags' from the MinTags field")
 	}
+	if !strings.Contains(result, "Truncate to 500 characters if longer") {
+		t.Error("expected prompt to contain 'Truncate to 500 characters if longer' from the TitleMaxRunes field")
+	}
 	if strings.Contains(defaultPromptTemplate, "{{.MaxTags}}") {
 		t.Error("default template must not render the upper tag bound")
 	}

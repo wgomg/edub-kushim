@@ -604,7 +604,7 @@ func (e *Enricher) Enrich(ctx context.Context, document database.Document, repor
 	e.logger.Info(logId, "analysis result: title=%q type=%q tags=%v people=%v lang=%q stats=%s",
 		analysis.Title, analysis.DocType, analysis.Tags, analysis.People, analysis.Language, statsStr)
 
-	analysis.Title = truncate(analysis.Title, 127)
+	analysis.Title = truncate(analysis.Title, analyzer.TitleMaxRunes)
 
 	docTypeMap := make(map[string]int64, len(docTypes))
 	for _, dt := range docTypes {
