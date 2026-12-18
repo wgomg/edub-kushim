@@ -363,11 +363,13 @@ export const api = {
 			}),
 		reevaluateIdentity: () => requestRaw('/api/v1/tags/identity/reevaluate', { method: 'POST' }),
 		reevaluateAudit: () => requestRaw('/api/v1/tags/audit/reevaluate', { method: 'POST' }),
-		auditFlags: (limit = 50, offset = 0, q = '', signal) => {
+		auditFlags: (limit = 50, offset = 0, { q = '', class: cls = '', source = '', signal } = {}) => {
 			const params = new URLSearchParams({ limit: String(limit), offset: String(offset) });
 			if (q) params.set('q', q);
+			if (cls) params.set('class', cls);
+			if (source) params.set('source', source);
 			return request(`/api/v1/tags/audit/flags?${params.toString()}`, { signal }).then(
-				(data) => data ?? { results: [], total: 0 }
+				(data) => data ?? { results: [], total: 0, total_flags: 0 }
 			);
 		},
 		applyAuditFlag: (body) =>

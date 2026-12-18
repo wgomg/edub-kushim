@@ -106,7 +106,7 @@
 			...counts,
 			provisional: provisional.ok ? (provisional.data?.total ?? 0) : 0,
 			deleted: deleted?.total ?? 0,
-			coverage: coverage?.total ?? 0,
+			coverage: coverage?.total_flags ?? 0,
 			splitRules: splitRules?.total ?? 0
 		};
 	}

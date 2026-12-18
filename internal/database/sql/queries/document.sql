@@ -24,6 +24,11 @@ SELECT document_id FROM document
 WHERE deleted_at IS NULL
 ORDER BY id;
 
+-- name: ListCoverageDocumentsByIDs :many
+SELECT d.id AS document_id, d.document_id AS document_uuid, d.title AS document_title
+FROM document d
+WHERE d.id = ANY($1::bigint[]);
+
 -- name: CreateDocument :one
 INSERT INTO document (
     document_id, title, md5_checksum, sha512_checksum, original_type, file_size, processed_size, page_count, word_count,

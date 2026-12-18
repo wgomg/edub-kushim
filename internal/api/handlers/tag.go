@@ -1293,7 +1293,9 @@ func (h *TagHandler) ListSiblings(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// ListAuditFlags serves the paged open coverage flags, filtered by tag name through the optional q.
+// ListAuditFlags serves one page of flagged documents, newest matching flag first, each card carrying
+// the document's current tags and its open coverage flags. The optional q narrows to tag names containing
+// the text; class and source narrow to those exact values; pagination pages documents.
 func (h *TagHandler) ListAuditFlags(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	reqID := log.ReqIDFrom(ctx)
@@ -1305,31 +1307,52 @@ func (h *TagHandler) ListAuditFlags(w http.ResponseWriter, r *http.Request) {
 	}
 
 	q := pb.Get("q", "")
+	class := pb.Get("class", "")
+	source := pb.Get("source", "")
+	if class != "" && class != string(tags.CoverageGray) && class != string(tags.CoverageMissing) {
+		http.Error(w, "Invalid class filter", http.StatusBadRequest)
+		return
+	}
+	if source != "" && source != string(tags.CoverageSourceTrigger) && source != string(tags.CoverageSourceLexical) {
+		http.Error(w, "Invalid source filter", http.StatusBadRequest)
+		return
+	}
 	limit := pb.GetInt64("limit", 50, 1, 100)
 	offset := pb.GetInt64("offset", 0, 0, 100000)
 
-	flags, total, err := h.audit.ListFlags(ctx, q, int32(limit), int32(offset))
+	cards, totals, err := h.audit.ListCards(ctx, q, class, source, int32(limit), int32(offset))
 	if err != nil {
-		writeServiceError(w, h.logger, reqID, "list coverage flags", err)
+		writeServiceError(w, h.logger, reqID, "list coverage documents", err)
 		return
 	}
 
-	responses := make([]CoverageFlagResponse, len(flags))
-	for i, f := range flags {
-		responses[i] = CoverageFlagResponse{
-			ID:            f.ID,
-			DocumentID:    f.DocumentID,
-			DocumentUUID:  f.DocumentUUID,
-			DocumentTitle: f.DocumentTitle,
-			TagName:       f.TagName,
-			Class:         f.Class,
-			Source:        f.Source,
-			Provisional:   f.Provisional,
-			CreatedAt:     f.CreatedAt,
+	results := make([]CoverageCardResponse, len(cards))
+	for i, c := range cards {
+		flags := make([]CoverageFlagResponse, len(c.Flags))
+		for j, f := range c.Flags {
+			flags[j] = CoverageFlagResponse{
+				ID:        f.ID,
+				TagName:   f.TagName,
+				Class:     f.Class,
+				Source:    f.Source,
+				CreatedAt: f.CreatedAt,
+			}
+		}
+		results[i] = CoverageCardResponse{
+			DocumentID:    c.DocumentID,
+			DocumentUUID:  c.DocumentUUID,
+			DocumentTitle: c.DocumentTitle,
+			FlaggedAt:     c.FlaggedAt,
+			CurrentTags:   c.CurrentTags,
+			Flags:         flags,
 		}
 	}
 
-	writeJSON(w, http.StatusOK, CoverageFlagListResponse{Results: responses, Total: total})
+	writeJSON(w, http.StatusOK, CoverageCardListResponse{
+		Results:    results,
+		Total:      totals.DocumentCount,
+		TotalFlags: totals.FlagCount,
+	})
 }
 
 // ApplyAuditFlag confirms a coverage flag, attaching the dimension to the document.
@@ -1686,23 +1709,33 @@ type RejudgeTagRequest struct {
 	Scope string `json:"scope"`
 }
 
-// CoverageFlagResponse is one open coverage flag as the API shows it.
+// CoverageFlagResponse is one open coverage flag as the API shows it: the proposed tag with its coverage
+// class, source and flag time.
 type CoverageFlagResponse struct {
-	ID            int64     `json:"id"`
-	DocumentID    int64     `json:"document_id"`
-	DocumentUUID  string    `json:"document_uuid"`
-	DocumentTitle string    `json:"document_title"`
-	TagName       string    `json:"tag_name"`
-	Class         string    `json:"class"`
-	Source        string    `json:"source"`
-	Provisional   bool      `json:"provisional"`
-	CreatedAt     time.Time `json:"created_at"`
+	ID        int64     `json:"id"`
+	TagName   string    `json:"tag_name"`
+	Class     string    `json:"class"`
+	Source    string    `json:"source"`
+	CreatedAt time.Time `json:"created_at"`
 }
 
-// CoverageFlagListResponse is one page of open coverage flags.
-type CoverageFlagListResponse struct {
-	Results []CoverageFlagResponse `json:"results"`
-	Total   int64                  `json:"total"`
+// CoverageCardResponse is one flagged document as the API shows it: its identity, the newest matching
+// flag's time, the tags the document already carries, and its open coverage flags.
+type CoverageCardResponse struct {
+	DocumentID    int64                  `json:"document_id"`
+	DocumentUUID  string                 `json:"document_uuid"`
+	DocumentTitle string                 `json:"document_title"`
+	FlaggedAt     time.Time              `json:"flagged_at"`
+	CurrentTags   []string               `json:"current_tags"`
+	Flags         []CoverageFlagResponse `json:"flags"`
+}
+
+// CoverageCardListResponse is one page of flagged documents: results carries the cards, total the flagged-
+// document count across all pages, and total_flags the open-flag count under the same filters.
+type CoverageCardListResponse struct {
+	Results    []CoverageCardResponse `json:"results"`
+	Total      int64                  `json:"total"`
+	TotalFlags int64                  `json:"total_flags"`
 }
 
 // SiblingReadingResponse is one near-contained tag pair, A holding nearly all of B's documents: containment

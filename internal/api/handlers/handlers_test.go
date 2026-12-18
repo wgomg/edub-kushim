@@ -3575,17 +3575,28 @@ func TestListAuditFlagsCarriesDocumentUUID(t *testing.T) {
 	})
 	testutil.AssertNoError(t, err, "insert coverage flag")
 
+	tagID := database.MustCreateTag(t, env.client.Queries, "audit-uuid-carried")
+	database.MustAddDocumentTag(t, env.client.Queries, docID, tagID)
+
 	w := rec()
 	h.ListAuditFlags(w, req(t, "GET", "/api/v1/tags/audit-flags", nil))
 	testutil.AssertEqual(t, w.Code, http.StatusOK, "status")
 
-	var resp CoverageFlagListResponse
+	var resp CoverageCardListResponse
 	testutil.AssertNoError(t, json.NewDecoder(w.Body).Decode(&resp), "decode")
 	if len(resp.Results) != 1 {
-		t.Fatalf("got %d flags, want 1", len(resp.Results))
+		t.Fatalf("got %d cards, want 1", len(resp.Results))
 	}
 	testutil.AssertEqual(t, resp.Results[0].DocumentID, docID, "internal document id")
 	testutil.AssertEqual(t, resp.Results[0].DocumentUUID, wantUUID, "public document uuid")
+	if len(resp.Results[0].Flags) != 1 || resp.Results[0].Flags[0].TagName != "audit-uuid-tag" {
+		t.Errorf("flags = %+v, want the flagged dimension", resp.Results[0].Flags)
+	}
+	if len(resp.Results[0].CurrentTags) != 1 || resp.Results[0].CurrentTags[0] != "audit uuid carried" {
+		t.Errorf("current tags = %+v, want the assigned tag", resp.Results[0].CurrentTags)
+	}
+	testutil.AssertEqual(t, resp.Total, int64(1), "document total")
+	testutil.AssertEqual(t, resp.TotalFlags, int64(1), "flag total")
 }
 
 func TestPromoteTag(t *testing.T) {

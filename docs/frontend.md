@@ -76,8 +76,8 @@ Every route below is a SvelteKit `+page.svelte` under `web/src/routes/`.
 - **`src/lib/components/tags/`** — the tag review surfaces: `ProvisionalReview.svelte` with its
   filter bar in `ProvisionalFilters.svelte` (search, review-state menu with facet counts, rubric
   menu, chips, quick views), `TagReviewHelp.svelte` (the in-app guide the queue's Help button
-  opens), `TagDefinitionPanel.svelte` (the definition panel a queue tag name opens, fed by
-  `termLookup.js`), `TagDocumentsPanel.svelte` (the paged list of a tag's documents the queue's
+  opens), `TagDefinitionPanel.svelte` (the definition panel a queue tag name or a Coverage proposal
+  opens, fed by `termLookup.js`), `TagDocumentsPanel.svelte` (the paged list of a tag's documents the queue's
   document-count control opens, backed by the structured search endpoint), `FoldTagModal.svelte`
   and `SplitTagModal.svelte` (the shared fold and split dialogs both the queue and the
   Vocabulary table open), `CoverageReview.svelte`, `DeletedTags.svelte`, `SiblingReview.svelte`

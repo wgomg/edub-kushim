@@ -381,7 +381,9 @@ which resolves `$app/*` modules — and the `child_process`/`url` stub aliases):
   suggestions for a missing term querying the picked title, and the explicit
   no-definition vs. unreachable terminal states),
   `tags/CoverageReview.svelte` (the flagged document title links to its detail page by public
-  uuid), `tags/SiblingReview.svelte` (pair rendering with the `.ui-symbol` separator, the
+  uuid, cards start collapsed and reveal current tags and proposals on expand, the already-assigned
+  pill, gray-only bulk counts, the registered-value state, and the queue-clear/filtered empty states),
+  `tags/SiblingReview.svelte` (pair rendering with the `.ui-symbol` separator, the
   gray band, run totals and the empty state), `tags/FoldTagModal.svelte` (the fold target
   picker: submit disabled until a live target is picked, the loser excluded from its own
   suggestions, the success path firing `onfolded`/close/toast, and a 409 refusal surfacing the

@@ -73,7 +73,7 @@ beforeEach(() => {
 		data: { total: 0, pending_identity_total: 0 }
 	});
 	apiMocks.deletedList.mockResolvedValue({ results: [], total: 0 });
-	apiMocks.auditFlags.mockResolvedValue({ results: [], total: 0 });
+	apiMocks.auditFlags.mockResolvedValue({ results: [], total: 0, total_flags: 0 });
 	apiMocks.siblings.mockResolvedValue({ total: 0 });
 	apiMocks.split.mockResolvedValue({ ok: true, status: 204 });
 	apiMocks.splitRulesList.mockResolvedValue({ results: [], total: 0 });

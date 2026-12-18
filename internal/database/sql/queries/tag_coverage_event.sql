@@ -55,28 +55,31 @@ FROM unnest(@document_ids::bigint[]) WITH ORDINALITY AS d(document_id, ord)
 JOIN unnest(@tag_names::text[]) WITH ORDINALITY AS n(tag_name, ord) USING (ord)
 ON CONFLICT DO NOTHING;
 
--- name: ListOpenTagCoverageFlags :many
-SELECT e.id, e.document_id, e.tag_name, e.class, e.source, e.verdict, e.verdict_model,
-       e.text_hash, e.criteria_version, e.action, e.review_outcome, e.provisional,
-       e.rule_set_version, e.created_at, d.title AS document_title,
-       d.document_id AS document_uuid
-FROM tag_coverage_event e
-JOIN document d ON d.id = e.document_id
-WHERE e.action IN ('flag', 'proposal') AND e.review_outcome IS NULL
-  AND (@name_pattern::text = '' OR e.tag_name ILIKE @name_pattern::text)
-  AND NOT EXISTS (
-      SELECT 1 FROM tag_coverage_event newer
-      WHERE newer.document_id = e.document_id AND newer.tag_name = e.tag_name AND newer.id > e.id
-  )
-ORDER BY e.created_at DESC
-LIMIT @page_limit OFFSET @page_offset;
+-- name: ListOpenCoverageFlagOrder :many
+-- the @last_created_at/@last_id cursor must be the previous batch's last row; batches must be read in
+-- order, and a NULL cursor restarts from the newest flag.
+SELECT id, document_id, created_at
+FROM open_coverage_flag
+WHERE (@name_pattern::text = '' OR tag_name ILIKE @name_pattern::text)
+  AND (@class_filter::text = '' OR class = @class_filter::text)
+  AND (@source_filter::text = '' OR source = @source_filter::text)
+  AND (sqlc.narg('last_created_at')::timestamptz IS NULL
+       OR (created_at, id) < (sqlc.narg('last_created_at')::timestamptz, sqlc.narg('last_id')::bigint))
+ORDER BY created_at DESC, id DESC
+LIMIT @row_limit;
 
--- name: CountOpenTagCoverageFlags :one
-SELECT COUNT(*)
-FROM tag_coverage_event e
-WHERE e.action IN ('flag', 'proposal') AND e.review_outcome IS NULL
-  AND (@name_pattern::text = '' OR e.tag_name ILIKE @name_pattern::text)
-  AND NOT EXISTS (
-      SELECT 1 FROM tag_coverage_event newer
-      WHERE newer.document_id = e.document_id AND newer.tag_name = e.tag_name AND newer.id > e.id
-  );
+-- name: ListOpenTagCoverageFlagsForDocuments :many
+SELECT id, document_id, tag_name, class, source, created_at
+FROM open_coverage_flag
+WHERE document_id = ANY(@document_ids::bigint[])
+  AND (@name_pattern::text = '' OR tag_name ILIKE @name_pattern::text)
+  AND (@class_filter::text = '' OR class = @class_filter::text)
+  AND (@source_filter::text = '' OR source = @source_filter::text)
+ORDER BY created_at DESC, id DESC;
+
+-- name: CountOpenCoverageTotals :one
+SELECT COUNT(*) AS flag_count, COUNT(DISTINCT document_id) AS document_count
+FROM open_coverage_flag
+WHERE (@name_pattern::text = '' OR tag_name ILIKE @name_pattern::text)
+  AND (@class_filter::text = '' OR class = @class_filter::text)
+  AND (@source_filter::text = '' OR source = @source_filter::text);

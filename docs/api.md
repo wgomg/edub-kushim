@@ -430,17 +430,21 @@ A name carrying a recorded operator split rule is refused with 409 and the rule'
 
 #### `GET /api/v1/tags/audit/flags`
 
-ListAuditFlags serves the paged open coverage flags, filtered by tag name through the optional q.
+ListAuditFlags serves one page of flagged documents, newest matching flag first, each card carrying the document's current tags and its open coverage flags.
+
+The optional q narrows to tag names containing the text; class and source narrow to those exact values; pagination pages documents.
 
 | Parameter | In | Type | Required | Default |
 |---|---|---|---|---|
 | `q` | query | string | no | "" |
+| `class` | query | string | no | "" |
+| `source` | query | string | no | "" |
 | `limit` | query | integer | no | `50` |
 | `offset` | query | integer | no | `0` |
 
 | Status | Body |
 |---|---|
-| 200 | [CoverageFlagListResponse](#coverageflaglistresponse) |
+| 200 | [CoverageCardListResponse](#coveragecardlistresponse) |
 | 400 | object |
 | 404 | no body |
 | 409 | object |
@@ -2306,6 +2310,29 @@ ContentAnalyzerResponse is the analyzer section's API view.
 | `prompt_template` | string | no |
 | `timeout` | integer | yes |
 
+### CoverageCardListResponse
+
+CoverageCardListResponse is one page of flagged documents: results carries the cards, total the flagged- document count across all pages, and total_flags the open-flag count under the same filters.
+
+| Field | Type | Required |
+|---|---|---|
+| `results` | array of [CoverageCardResponse](#coveragecardresponse) (nullable) | yes |
+| `total` | integer | yes |
+| `total_flags` | integer | yes |
+
+### CoverageCardResponse
+
+CoverageCardResponse is one flagged document as the API shows it: its identity, the newest matching flag's time, the tags the document already carries, and its open coverage flags.
+
+| Field | Type | Required |
+|---|---|---|
+| `current_tags` | array of string (nullable) | yes |
+| `document_id` | integer | yes |
+| `document_title` | string | yes |
+| `document_uuid` | string | yes |
+| `flagged_at` | string (date-time) | yes |
+| `flags` | array of [CoverageFlagResponse](#coverageflagresponse) (nullable) | yes |
+
 ### CoverageFlagActionRequest
 
 CoverageFlagActionRequest is the body of the coverage flag apply and dismiss actions.
@@ -2315,28 +2342,15 @@ CoverageFlagActionRequest is the body of the coverage flag apply and dismiss act
 | `document_id` | integer | yes |
 | `tag_name` | string | yes |
 
-### CoverageFlagListResponse
-
-CoverageFlagListResponse is one page of open coverage flags.
-
-| Field | Type | Required |
-|---|---|---|
-| `results` | array of [CoverageFlagResponse](#coverageflagresponse) (nullable) | yes |
-| `total` | integer | yes |
-
 ### CoverageFlagResponse
 
-CoverageFlagResponse is one open coverage flag as the API shows it.
+CoverageFlagResponse is one open coverage flag as the API shows it: the proposed tag with its coverage class, source and flag time.
 
 | Field | Type | Required |
 |---|---|---|
 | `class` | string | yes |
 | `created_at` | string (date-time) | yes |
-| `document_id` | integer | yes |
-| `document_title` | string | yes |
-| `document_uuid` | string | yes |
 | `id` | integer | yes |
-| `provisional` | boolean | yes |
 | `source` | string | yes |
 | `tag_name` | string | yes |
 

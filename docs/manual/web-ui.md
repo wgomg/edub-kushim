@@ -174,21 +174,23 @@ The vocabulary workspace with six tabs, deep-linkable by hash (`/tags#provisiona
 | **New tags** (provisional) | The review queue: rubric verdicts, identity/composition holds, promote, reject, accept a deferral, restore a rule-driven demotion, fold a tag into any other live value, split any tag into components, and the contextual hold actions; filters by name, rubric criteria and review state, with quick views and live per-state counts in the state menu |
 | **Deleted** | The blocklist of rejected names, restorable |
 | **Split rules** | Every recorded manual split — the name with the components future emissions apply in its place; editors can revert a rule, which leaves components and the documents already on them untouched |
-| **Coverage** | Open coverage flags from the audit pass — titles link to their documents; apply, dismiss, or register a missing name |
+| **Coverage** | Open coverage flags from the audit pass, one collapsible card per flagged document showing its current tags and proposed flags; titles link to the documents, tag names open the definition panel, and editors can apply or dismiss individual flags or all gray flags at once, or register a missing name |
 | **Overlap** (siblings) | Near-containment pairs from the latest measurement; `gray` marks the review band |
 
-The Split rules, Coverage and Overlap tabs each carry a name filter above its table: typing narrows
+The Split rules and Overlap tabs each carry a name filter above its table: typing narrows
 the rows to tag names containing the text, case-insensitively, and clearing the field restores the
-full list.
+full list. Coverage has the same name filter above its cards, plus class (`gray`, `missing`) and
+source (`trigger`, `lexical`) chips; its **Help** button explains the classes, sources and bulk actions.
 
 Moderation actions require the editor role; the queue and reports are readable by viewers.
 What the badges mean, what each action does, and how tags move between provisional and promoted
 standing are explained in [tags.md](tags.md); the queue's **Help** button opens the same reference
 in-app. Review decisions are described in the [tag review workflow](api.md#tag-review).
 
-Clicking a tag name (magnifier icon) opens a definition panel drawn from Wikipedia, Wiktionary and
-the Free Dictionary, so an unfamiliar compound can be judged without leaving the queue. Lookups run
-only on click; when no source has an entry, the panel says so.
+Clicking a tag name (magnifier icon in the queue, proposed name in Coverage) opens a definition panel
+drawn from Wikipedia, Wiktionary and the Free Dictionary, so an unfamiliar compound can be judged
+without leaving the review surface. Lookups run only on click; when no source has an entry, the panel
+says so.
 
 Clicking a queue entry's document count (document icon) opens a panel listing the documents that
 carry the tag — each row shows the document's title and its current tags and links to the document's

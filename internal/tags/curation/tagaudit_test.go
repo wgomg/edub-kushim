@@ -3,6 +3,7 @@ package curation
 import (
 	"context"
 	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/wgomg/edub-kushim/internal/database"
@@ -12,7 +13,7 @@ import (
 	"github.com/wgomg/edub-kushim/internal/types"
 )
 
-func TestListFlagsFiltersByTagName(t *testing.T) {
+func TestListCardsFiltersByTagName(t *testing.T) {
 	client := newEnqueueTestClient(t)
 	ctx := context.Background()
 	audit := NewTagAudit(client.Queries, newCurationEnqueuer(client))
@@ -35,32 +36,52 @@ func TestListFlagsFiltersByTagName(t *testing.T) {
 	insertFlag("alpha-flag")
 	insertFlag("beta-flag")
 
-	flags, total, err := audit.ListFlags(ctx, "alpha", 10, 0)
-	testutil.AssertNoError(t, err, "list flags filtered by alpha")
-	testutil.AssertEqual(t, total, int64(1), "total filtered count")
-	if len(flags) != 1 || flags[0].TagName != "alpha-flag" {
-		t.Errorf("got flags %+v, want alpha-flag", flags)
+	cards, totals, err := audit.ListCards(ctx, "alpha", "", "", 10, 0)
+	testutil.AssertNoError(t, err, "list cards filtered by alpha")
+	testutil.AssertEqual(t, totals.DocumentCount, int64(1), "filtered document count")
+	testutil.AssertEqual(t, totals.FlagCount, int64(1), "filtered flag count")
+	if len(cards) != 1 || len(cards[0].Flags) != 1 || cards[0].Flags[0].TagName != "alpha-flag" {
+		t.Errorf("got cards %+v, want one alpha-flag card", cards)
 	}
 
-	flags, total, err = audit.ListFlags(ctx, "FLAG", 10, 0)
-	testutil.AssertNoError(t, err, "list flags filtered case-insensitively")
-	testutil.AssertEqual(t, total, int64(2), "total case-insensitive count")
-	if len(flags) != 2 {
-		t.Errorf("got %d flags, want 2", len(flags))
+	cards, totals, err = audit.ListCards(ctx, "FLAG", "", "", 10, 0)
+	testutil.AssertNoError(t, err, "list cards filtered case-insensitively")
+	testutil.AssertEqual(t, totals.DocumentCount, int64(1), "case-insensitive document count")
+	testutil.AssertEqual(t, totals.FlagCount, int64(2), "case-insensitive flag count")
+	if len(cards) != 1 || len(cards[0].Flags) != 2 {
+		t.Errorf("got cards %+v, want one card with two flags", cards)
 	}
 
-	flags, total, err = audit.ListFlags(ctx, "nomatch", 10, 0)
-	testutil.AssertNoError(t, err, "list flags with no match")
-	testutil.AssertEqual(t, total, int64(0), "total no-match count")
-	if len(flags) != 0 {
-		t.Errorf("got %d flags, want 0", len(flags))
+	cards, totals, err = audit.ListCards(ctx, "nomatch", "", "", 10, 0)
+	testutil.AssertNoError(t, err, "list cards with no match")
+	testutil.AssertEqual(t, totals.DocumentCount, int64(0), "no-match document count")
+	testutil.AssertEqual(t, totals.FlagCount, int64(0), "no-match flag count")
+	if len(cards) != 0 {
+		t.Errorf("got %d cards, want 0", len(cards))
 	}
 
-	flags, total, err = audit.ListFlags(ctx, "", 10, 0)
-	testutil.AssertNoError(t, err, "list flags unfiltered")
-	testutil.AssertEqual(t, total, int64(2), "total unfiltered count")
-	if len(flags) != 2 {
-		t.Errorf("got %d flags, want 2", len(flags))
+	cards, totals, err = audit.ListCards(ctx, "", "", "", 10, 0)
+	testutil.AssertNoError(t, err, "list cards unfiltered")
+	testutil.AssertEqual(t, totals.DocumentCount, int64(1), "unfiltered document count")
+	testutil.AssertEqual(t, totals.FlagCount, int64(2), "unfiltered flag count")
+	if len(cards) != 1 || len(cards[0].Flags) != 2 {
+		t.Errorf("got cards %+v, want one card with two flags", cards)
+	}
+
+	cards, totals, err = audit.ListCards(ctx, "", string(tags.CoverageMissing), string(tags.CoverageSourceTrigger), 10, 0)
+	testutil.AssertNoError(t, err, "list cards filtered by class and source")
+	testutil.AssertEqual(t, totals.DocumentCount, int64(1), "class and source document count")
+	testutil.AssertEqual(t, totals.FlagCount, int64(2), "class and source flag count")
+	if len(cards) != 1 || len(cards[0].Flags) != 2 {
+		t.Errorf("got cards %+v, want one card with two flags", cards)
+	}
+
+	cards, totals, err = audit.ListCards(ctx, "", string(tags.CoverageGray), "", 10, 0)
+	testutil.AssertNoError(t, err, "list cards filtered by gray class")
+	testutil.AssertEqual(t, totals.DocumentCount, int64(0), "gray document count")
+	testutil.AssertEqual(t, totals.FlagCount, int64(0), "gray flag count")
+	if len(cards) != 0 {
+		t.Errorf("got %d cards, want 0", len(cards))
 	}
 }
 
@@ -100,5 +121,87 @@ func TestAuditSpecs_BracketsThePass(t *testing.T) {
 		if payload.Scope != TagAuditDedupKey {
 			t.Errorf("measure payload scope = %q, want %q", payload.Scope, TagAuditDedupKey)
 		}
+	}
+}
+
+// TestListCardsPagesDocuments pins the card list's paging contract: limit and offset page documents, a
+// document's flags never split across pages, and each card carries the document's assigned tags.
+func TestListCardsPagesDocuments(t *testing.T) {
+	client := newEnqueueTestClient(t)
+	ctx := context.Background()
+	audit := NewTagAudit(client.Queries, newCurationEnqueuer(client))
+
+	first := database.CreateUniqueDocument(t, client.Queries, "audit-page-first")
+	second := database.CreateUniqueDocument(t, client.Queries, "audit-page-second")
+	insertFlag := func(docID int64, tagName string) {
+		t.Helper()
+		_, err := client.Queries.InsertTagCoverageEvent(ctx, database.InsertTagCoverageEventParams{
+			DocumentID:      docID,
+			TagName:         tagName,
+			Class:           string(tags.CoverageMissing),
+			Source:          string(tags.CoverageSourceTrigger),
+			Verdict:         json.RawMessage("{}"),
+			CriteriaVersion: analyzer.TagQualityVersion,
+			Action:          string(tags.CoverageActionProposal),
+			RuleSetVersion:  "test",
+		})
+		testutil.AssertNoError(t, err, "insert coverage flag")
+	}
+	insertFlag(first, "first-one")
+	insertFlag(first, "first-two")
+	insertFlag(second, "second-one")
+	insertFlag(second, "second-two")
+
+	carried := database.MustCreateTag(t, client.Queries, "page-carried")
+	database.MustAddDocumentTag(t, client.Queries, first, carried)
+	database.MustAddDocumentTag(t, client.Queries, second, carried)
+
+	docPrefix := map[int64]string{first: "first-", second: "second-"}
+
+	cards, totals, err := audit.ListCards(ctx, "", "", "", 1, 0)
+	testutil.AssertNoError(t, err, "list the first page")
+	testutil.AssertEqual(t, totals.DocumentCount, int64(2), "document total")
+	testutil.AssertEqual(t, totals.FlagCount, int64(4), "flag total")
+	if len(cards) != 1 || len(cards[0].Flags) != 2 {
+		t.Fatalf("cards = %+v, want one card with two flags", cards)
+	}
+	firstPage := cards[0].DocumentID
+	prefix := docPrefix[cards[0].DocumentID]
+	if prefix == "" {
+		t.Fatalf("card document %d, want one of the flagged documents", cards[0].DocumentID)
+	}
+	for _, flag := range cards[0].Flags {
+		if !strings.HasPrefix(flag.TagName, prefix) {
+			t.Errorf("flag %q does not belong to the paged document", flag.TagName)
+		}
+	}
+	if len(cards[0].CurrentTags) != 1 || cards[0].CurrentTags[0] != "page carried" {
+		t.Errorf("current tags = %+v, want the assigned tag", cards[0].CurrentTags)
+	}
+
+	// pages hold whole documents in newest-flag order; the second page returns the other document with
+	// its own two flags, so no document's flags split across pages
+	cards, totals, err = audit.ListCards(ctx, "", "", "", 1, 1)
+	testutil.AssertNoError(t, err, "list the second page")
+	if len(cards) != 1 || len(cards[0].Flags) != 2 || cards[0].DocumentID == firstPage {
+		t.Fatalf("cards = %+v, want the other document with its two flags", cards)
+	}
+	prefix = docPrefix[cards[0].DocumentID]
+	for _, flag := range cards[0].Flags {
+		if !strings.HasPrefix(flag.TagName, prefix) {
+			t.Errorf("flag %q does not belong to the paged document", flag.TagName)
+		}
+	}
+	if len(cards[0].CurrentTags) != 1 || cards[0].CurrentTags[0] != "page carried" {
+		t.Errorf("current tags = %+v, want the assigned tag", cards[0].CurrentTags)
+	}
+
+	cards, totals, err = audit.ListCards(ctx, "", "", "", 1, 2)
+	testutil.AssertNoError(t, err, "list past the last page")
+	if len(cards) != 0 {
+		t.Fatalf("cards = %+v, want an empty page past the end", cards)
+	}
+	if totals.DocumentCount != 2 || totals.FlagCount != 4 {
+		t.Errorf("totals = %+v, want the unfiltered counts", totals)
 	}
 }

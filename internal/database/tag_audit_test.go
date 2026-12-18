@@ -112,9 +112,10 @@ func TestTagCoverageEvent_FreshDedupe(t *testing.T) {
 	}
 }
 
-// TestListOpenTagCoverageFlags pins the review surface's reading: the latest event of a pair decides, so a
-// flag disappears once a later event closes it and reappears when the audit re-flags under a new content.
-func TestListOpenTagCoverageFlags(t *testing.T) {
+// TestOpenCoverageFlagQueries pins the review surface's reading: the shared view's latest-event rule makes
+// the flag disappear once a later event closes it, and the order scan, flag lookup, document lookup and
+// totals all read that same set.
+func TestOpenCoverageFlagQueries(t *testing.T) {
 	q, db := NewTestQueries(t)
 	defer db.Close()
 	resetDB(t, q)
@@ -123,18 +124,27 @@ func TestListOpenTagCoverageFlags(t *testing.T) {
 	doc := CreateUniqueDocument(t, q, "coverage flags")
 	seedCoverageEvent(t, q, doc, nil)
 
-	flags, err := q.ListOpenTagCoverageFlags(ctx, ListOpenTagCoverageFlagsParams{PageLimit: 10, PageOffset: 0})
-	assertNoError(t, err, "list open flags")
-	if len(flags) != 1 {
-		t.Fatalf("open flags = %d, want 1", len(flags))
+	order, err := q.ListOpenCoverageFlagOrder(ctx, ListOpenCoverageFlagOrderParams{RowLimit: 10})
+	assertNoError(t, err, "list open coverage flag order")
+	if len(order) != 1 || order[0].DocumentID != doc {
+		t.Fatalf("order = %+v, want the flagged document", order)
 	}
-	if flags[0].TagName != "zqauditdim" || flags[0].DocumentTitle == "" {
-		t.Errorf("flag = %+v, want the dimension with its document title", flags[0])
+	flags, err := q.ListOpenTagCoverageFlagsForDocuments(ctx, ListOpenTagCoverageFlagsForDocumentsParams{
+		DocumentIds: []int64{doc},
+	})
+	assertNoError(t, err, "list flags for the paged document")
+	if len(flags) != 1 || flags[0].TagName != "zqauditdim" {
+		t.Errorf("flags = %+v, want the flagged dimension", flags)
 	}
-	total, err := q.CountOpenTagCoverageFlags(ctx, "")
-	assertNoError(t, err, "count open flags")
-	if total != 1 {
-		t.Errorf("total = %d, want 1", total)
+	docs, err := q.ListCoverageDocumentsByIDs(ctx, []int64{doc})
+	assertNoError(t, err, "load the paged document")
+	if len(docs) != 1 || docs[0].DocumentTitle == "" || docs[0].DocumentUuid == "" {
+		t.Errorf("documents = %+v, want the title and public uuid", docs)
+	}
+	totals, err := q.CountOpenCoverageTotals(ctx, CountOpenCoverageTotalsParams{})
+	assertNoError(t, err, "count open coverage totals")
+	if totals.DocumentCount != 1 || totals.FlagCount != 1 {
+		t.Errorf("totals = %+v, want one document and one flag", totals)
 	}
 
 	// a later review action for the same pair closes the flag; carrying no judge model, it is not
@@ -146,10 +156,15 @@ func TestListOpenTagCoverageFlags(t *testing.T) {
 		p.VerdictModel = sql.NullString{}
 		p.Fresh = false
 	})
-	flags, err = q.ListOpenTagCoverageFlags(ctx, ListOpenTagCoverageFlagsParams{PageLimit: 10, PageOffset: 0})
-	assertNoError(t, err, "list flags after the fill")
-	if len(flags) != 0 {
-		t.Errorf("open flags after the fill = %+v, want none: the latest event closed it", flags)
+	order, err = q.ListOpenCoverageFlagOrder(ctx, ListOpenCoverageFlagOrderParams{RowLimit: 10})
+	assertNoError(t, err, "list open coverage flag order after the fill")
+	if len(order) != 0 {
+		t.Errorf("open coverage flag order after the fill = %+v, want none: the latest event closed it", order)
+	}
+	totals, err = q.CountOpenCoverageTotals(ctx, CountOpenCoverageTotalsParams{})
+	assertNoError(t, err, "count open coverage totals after the fill")
+	if totals.DocumentCount != 0 || totals.FlagCount != 0 {
+		t.Errorf("totals after the fill = %+v, want none", totals)
 	}
 }
 

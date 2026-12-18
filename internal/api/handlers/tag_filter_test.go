@@ -37,24 +37,33 @@ func TestListAuditFlagsFiltersByTagName(t *testing.T) {
 	insertFlag("alpha-flag")
 	insertFlag("beta-flag")
 
-	get := func(path string) CoverageFlagListResponse {
+	get := func(path string) CoverageCardListResponse {
 		t.Helper()
 		w := rec()
 		h.ListAuditFlags(w, req(t, "GET", path, nil))
 		testutil.AssertEqual(t, w.Code, http.StatusOK, "status")
-		var resp CoverageFlagListResponse
+		var resp CoverageCardListResponse
 		testutil.AssertNoError(t, json.NewDecoder(w.Body).Decode(&resp), "decode")
 		return resp
 	}
 
 	filtered := get("/api/v1/tags/audit/flags?q=alpha")
-	testutil.AssertEqual(t, filtered.Total, int64(1), "total filtered")
-	if len(filtered.Results) != 1 || filtered.Results[0].TagName != "alpha-flag" {
-		t.Errorf("got %+v, want alpha-flag", filtered.Results)
+	testutil.AssertEqual(t, filtered.Total, int64(1), "filtered document total")
+	testutil.AssertEqual(t, filtered.TotalFlags, int64(1), "filtered flag total")
+	if len(filtered.Results) != 1 || len(filtered.Results[0].Flags) != 1 || filtered.Results[0].Flags[0].TagName != "alpha-flag" {
+		t.Errorf("got %+v, want one card with alpha-flag", filtered.Results)
 	}
 
 	all := get("/api/v1/tags/audit/flags")
-	testutil.AssertEqual(t, all.Total, int64(2), "total unfiltered")
+	testutil.AssertEqual(t, all.Total, int64(1), "unfiltered document total")
+	testutil.AssertEqual(t, all.TotalFlags, int64(2), "unfiltered flag total")
+	if len(all.Results) != 1 || len(all.Results[0].Flags) != 2 {
+		t.Errorf("got %+v, want one card with two flags", all.Results)
+	}
+
+	bad := rec()
+	h.ListAuditFlags(bad, req(t, "GET", "/api/v1/tags/audit/flags?class=bogus", nil))
+	testutil.AssertEqual(t, bad.Code, http.StatusBadRequest, "invalid class filter status")
 }
 
 func TestListSplitRulesFiltersByCandidate(t *testing.T) {

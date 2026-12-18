@@ -342,6 +342,42 @@ func (q *Queries) GetTagDocuments(ctx context.Context, tagID int64) ([]GetTagDoc
 	return items, nil
 }
 
+const listDocumentTagNamesForDocuments = `-- name: ListDocumentTagNamesForDocuments :many
+SELECT dt.document_id, t.name AS tag_name
+FROM document_tag dt
+JOIN tag t ON t.id = dt.tag_id
+WHERE dt.document_id = ANY($1::bigint[])
+ORDER BY dt.document_id, t.name
+`
+
+type ListDocumentTagNamesForDocumentsRow struct {
+	DocumentID int64
+	TagName    string
+}
+
+func (q *Queries) ListDocumentTagNamesForDocuments(ctx context.Context, documentIds []int64) ([]ListDocumentTagNamesForDocumentsRow, error) {
+	rows, err := q.db.QueryContext(ctx, listDocumentTagNamesForDocuments, pq.Array(documentIds))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListDocumentTagNamesForDocumentsRow
+	for rows.Next() {
+		var i ListDocumentTagNamesForDocumentsRow
+		if err := rows.Scan(&i.DocumentID, &i.TagName); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const reassignDocumentTags = `-- name: ReassignDocumentTags :execrows
 UPDATE document_tag dt
 SET tag_id = $1

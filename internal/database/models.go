@@ -366,6 +366,15 @@ type MatcherTextEmbedding struct {
 	CreatedAt   time.Time
 }
 
+type OpenCoverageFlag struct {
+	ID         int64
+	DocumentID int64
+	TagName    string
+	Class      string
+	Source     string
+	CreatedAt  time.Time
+}
+
 type OrphanedFile struct {
 	ID              int64
 	DocumentKey     string

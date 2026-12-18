@@ -692,6 +692,41 @@ func (q *Queries) GetTrashDocument(ctx context.Context, documentID string) (GetT
 	return i, err
 }
 
+const listCoverageDocumentsByIDs = `-- name: ListCoverageDocumentsByIDs :many
+SELECT d.id AS document_id, d.document_id AS document_uuid, d.title AS document_title
+FROM document d
+WHERE d.id = ANY($1::bigint[])
+`
+
+type ListCoverageDocumentsByIDsRow struct {
+	DocumentID    int64
+	DocumentUuid  string
+	DocumentTitle string
+}
+
+func (q *Queries) ListCoverageDocumentsByIDs(ctx context.Context, dollar_1 []int64) ([]ListCoverageDocumentsByIDsRow, error) {
+	rows, err := q.db.QueryContext(ctx, listCoverageDocumentsByIDs, pq.Array(dollar_1))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListCoverageDocumentsByIDsRow
+	for rows.Next() {
+		var i ListCoverageDocumentsByIDsRow
+		if err := rows.Scan(&i.DocumentID, &i.DocumentUuid, &i.DocumentTitle); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listDocuments = `-- name: ListDocuments :many
 SELECT id, document_id, title, md5_checksum, sha512_checksum, original_type, file_size, page_count, word_count,
        char_count, language, created_at, modified_at, document_type_id, original_path, storage_path, has_thumbnail

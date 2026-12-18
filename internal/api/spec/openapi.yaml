@@ -3917,10 +3917,23 @@ paths:
                     type: string
   /api/v1/tags/audit/flags:
     get:
-      summary: ListAuditFlags serves the paged open coverage flags, filtered by tag name through the optional q.
+      summary: ListAuditFlags serves one page of flagged documents, newest matching flag first, each card carrying the document's current tags and its open coverage flags.
+      description: |-
+        The optional q narrows to tag names containing
+        the text; class and source narrow to those exact values; pagination pages documents.
       operationId: getApiV1TagsAuditFlags
       parameters:
         - name: q
+          in: query
+          schema:
+            type: string
+            default: ""
+        - name: class
+          in: query
+          schema:
+            type: string
+            default: ""
+        - name: source
           in: query
           schema:
             type: string
@@ -3941,7 +3954,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/CoverageFlagListResponse'
+                $ref: '#/components/schemas/CoverageCardListResponse'
         "400":
           description: Bad Request
           content:
@@ -3951,6 +3964,9 @@ paths:
                 properties:
                   error:
                     type: string
+            text/plain; charset=utf-8:
+              schema:
+                type: string
         "404":
           description: Not Found
         "409":
@@ -6436,6 +6452,60 @@ components:
         - llm
         - doc_type_refinement
         - pause_on_credit_error
+    CoverageCardListResponse:
+      type: object
+      description: |-
+        CoverageCardListResponse is one page of flagged documents: results carries the cards, total the flagged-
+        document count across all pages, and total_flags the open-flag count under the same filters.
+      properties:
+        results:
+          anyOf:
+            - type: array
+              items:
+                $ref: '#/components/schemas/CoverageCardResponse'
+            - type: "null"
+        total:
+          type: integer
+        total_flags:
+          type: integer
+      required:
+        - results
+        - total
+        - total_flags
+    CoverageCardResponse:
+      type: object
+      description: |-
+        CoverageCardResponse is one flagged document as the API shows it: its identity, the newest matching
+        flag's time, the tags the document already carries, and its open coverage flags.
+      properties:
+        current_tags:
+          anyOf:
+            - type: array
+              items:
+                type: string
+            - type: "null"
+        document_id:
+          type: integer
+        document_title:
+          type: string
+        document_uuid:
+          type: string
+        flagged_at:
+          type: string
+          format: date-time
+        flags:
+          anyOf:
+            - type: array
+              items:
+                $ref: '#/components/schemas/CoverageFlagResponse'
+            - type: "null"
+      required:
+        - document_id
+        - document_uuid
+        - document_title
+        - flagged_at
+        - current_tags
+        - flags
     CoverageFlagActionRequest:
       type: object
       description: CoverageFlagActionRequest is the body of the coverage flag apply and dismiss actions.
@@ -6447,53 +6517,28 @@ components:
       required:
         - document_id
         - tag_name
-    CoverageFlagListResponse:
-      type: object
-      description: CoverageFlagListResponse is one page of open coverage flags.
-      properties:
-        results:
-          anyOf:
-            - type: array
-              items:
-                $ref: '#/components/schemas/CoverageFlagResponse'
-            - type: "null"
-        total:
-          type: integer
-      required:
-        - results
-        - total
     CoverageFlagResponse:
       type: object
-      description: CoverageFlagResponse is one open coverage flag as the API shows it.
+      description: |-
+        CoverageFlagResponse is one open coverage flag as the API shows it: the proposed tag with its coverage
+        class, source and flag time.
       properties:
         class:
           type: string
         created_at:
           type: string
           format: date-time
-        document_id:
-          type: integer
-        document_title:
-          type: string
-        document_uuid:
-          type: string
         id:
           type: integer
-        provisional:
-          type: boolean
         source:
           type: string
         tag_name:
           type: string
       required:
         - id
-        - document_id
-        - document_uuid
-        - document_title
         - tag_name
         - class
         - source
-        - provisional
         - created_at
     CreateAPIKeyResponse:
       type: object

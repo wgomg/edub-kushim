@@ -3,6 +3,13 @@ SELECT t.* FROM tag t
 JOIN document_tag dt ON t.id = dt.tag_id
 WHERE dt.document_id = $1;
 
+-- name: ListDocumentTagNamesForDocuments :many
+SELECT dt.document_id, t.name AS tag_name
+FROM document_tag dt
+JOIN tag t ON t.id = dt.tag_id
+WHERE dt.document_id = ANY(@document_ids::bigint[])
+ORDER BY dt.document_id, t.name;
+
 -- name: GetTagDocuments :many
 SELECT d.id, d.title, d.md5_checksum, d.sha512_checksum, d.original_type, d.file_size,
        d.created_at, d.modified_at, d.document_type_id, d.original_path, d.storage_path

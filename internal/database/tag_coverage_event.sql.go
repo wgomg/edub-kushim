@@ -14,22 +14,30 @@ import (
 	"github.com/lib/pq"
 )
 
-const countOpenTagCoverageFlags = `-- name: CountOpenTagCoverageFlags :one
-SELECT COUNT(*)
-FROM tag_coverage_event e
-WHERE e.action IN ('flag', 'proposal') AND e.review_outcome IS NULL
-  AND ($1::text = '' OR e.tag_name ILIKE $1::text)
-  AND NOT EXISTS (
-      SELECT 1 FROM tag_coverage_event newer
-      WHERE newer.document_id = e.document_id AND newer.tag_name = e.tag_name AND newer.id > e.id
-  )
+const countOpenCoverageTotals = `-- name: CountOpenCoverageTotals :one
+SELECT COUNT(*) AS flag_count, COUNT(DISTINCT document_id) AS document_count
+FROM open_coverage_flag
+WHERE ($1::text = '' OR tag_name ILIKE $1::text)
+  AND ($2::text = '' OR class = $2::text)
+  AND ($3::text = '' OR source = $3::text)
 `
 
-func (q *Queries) CountOpenTagCoverageFlags(ctx context.Context, namePattern string) (int64, error) {
-	row := q.db.QueryRowContext(ctx, countOpenTagCoverageFlags, namePattern)
-	var count int64
-	err := row.Scan(&count)
-	return count, err
+type CountOpenCoverageTotalsParams struct {
+	NamePattern  string
+	ClassFilter  string
+	SourceFilter string
+}
+
+type CountOpenCoverageTotalsRow struct {
+	FlagCount     int64
+	DocumentCount int64
+}
+
+func (q *Queries) CountOpenCoverageTotals(ctx context.Context, arg CountOpenCoverageTotalsParams) (CountOpenCoverageTotalsRow, error) {
+	row := q.db.QueryRowContext(ctx, countOpenCoverageTotals, arg.NamePattern, arg.ClassFilter, arg.SourceFilter)
+	var i CountOpenCoverageTotalsRow
+	err := row.Scan(&i.FlagCount, &i.DocumentCount)
+	return i, err
 }
 
 const insertTagCoverageAction = `-- name: InsertTagCoverageAction :exec
@@ -260,74 +268,101 @@ func (q *Queries) LatestTagCoverageVerdict(ctx context.Context, arg LatestTagCov
 	return i, err
 }
 
-const listOpenTagCoverageFlags = `-- name: ListOpenTagCoverageFlags :many
-SELECT e.id, e.document_id, e.tag_name, e.class, e.source, e.verdict, e.verdict_model,
-       e.text_hash, e.criteria_version, e.action, e.review_outcome, e.provisional,
-       e.rule_set_version, e.created_at, d.title AS document_title,
-       d.document_id AS document_uuid
-FROM tag_coverage_event e
-JOIN document d ON d.id = e.document_id
-WHERE e.action IN ('flag', 'proposal') AND e.review_outcome IS NULL
-  AND ($1::text = '' OR e.tag_name ILIKE $1::text)
-  AND NOT EXISTS (
-      SELECT 1 FROM tag_coverage_event newer
-      WHERE newer.document_id = e.document_id AND newer.tag_name = e.tag_name AND newer.id > e.id
-  )
-ORDER BY e.created_at DESC
-LIMIT $3 OFFSET $2
+const listOpenCoverageFlagOrder = `-- name: ListOpenCoverageFlagOrder :many
+SELECT id, document_id, created_at
+FROM open_coverage_flag
+WHERE ($1::text = '' OR tag_name ILIKE $1::text)
+  AND ($2::text = '' OR class = $2::text)
+  AND ($3::text = '' OR source = $3::text)
+  AND ($4::timestamptz IS NULL
+       OR (created_at, id) < ($4::timestamptz, $5::bigint))
+ORDER BY created_at DESC, id DESC
+LIMIT $6
 `
 
-type ListOpenTagCoverageFlagsParams struct {
-	NamePattern string
-	PageOffset  int32
-	PageLimit   int32
+type ListOpenCoverageFlagOrderParams struct {
+	NamePattern   string
+	ClassFilter   string
+	SourceFilter  string
+	LastCreatedAt sql.NullTime
+	LastID        sql.NullInt64
+	RowLimit      int32
 }
 
-type ListOpenTagCoverageFlagsRow struct {
-	ID              int64
-	DocumentID      int64
-	TagName         string
-	Class           string
-	Source          string
-	Verdict         json.RawMessage
-	VerdictModel    sql.NullString
-	TextHash        string
-	CriteriaVersion string
-	Action          string
-	ReviewOutcome   sql.NullString
-	Provisional     bool
-	RuleSetVersion  string
-	CreatedAt       time.Time
-	DocumentTitle   string
-	DocumentUuid    string
+type ListOpenCoverageFlagOrderRow struct {
+	ID         int64
+	DocumentID int64
+	CreatedAt  time.Time
 }
 
-func (q *Queries) ListOpenTagCoverageFlags(ctx context.Context, arg ListOpenTagCoverageFlagsParams) ([]ListOpenTagCoverageFlagsRow, error) {
-	rows, err := q.db.QueryContext(ctx, listOpenTagCoverageFlags, arg.NamePattern, arg.PageOffset, arg.PageLimit)
+func (q *Queries) ListOpenCoverageFlagOrder(ctx context.Context, arg ListOpenCoverageFlagOrderParams) ([]ListOpenCoverageFlagOrderRow, error) {
+	rows, err := q.db.QueryContext(ctx, listOpenCoverageFlagOrder,
+		arg.NamePattern,
+		arg.ClassFilter,
+		arg.SourceFilter,
+		arg.LastCreatedAt,
+		arg.LastID,
+		arg.RowLimit,
+	)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var items []ListOpenTagCoverageFlagsRow
+	var items []ListOpenCoverageFlagOrderRow
 	for rows.Next() {
-		var i ListOpenTagCoverageFlagsRow
+		var i ListOpenCoverageFlagOrderRow
+		if err := rows.Scan(&i.ID, &i.DocumentID, &i.CreatedAt); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listOpenTagCoverageFlagsForDocuments = `-- name: ListOpenTagCoverageFlagsForDocuments :many
+SELECT id, document_id, tag_name, class, source, created_at
+FROM open_coverage_flag
+WHERE document_id = ANY($1::bigint[])
+  AND ($2::text = '' OR tag_name ILIKE $2::text)
+  AND ($3::text = '' OR class = $3::text)
+  AND ($4::text = '' OR source = $4::text)
+ORDER BY created_at DESC, id DESC
+`
+
+type ListOpenTagCoverageFlagsForDocumentsParams struct {
+	DocumentIds  []int64
+	NamePattern  string
+	ClassFilter  string
+	SourceFilter string
+}
+
+func (q *Queries) ListOpenTagCoverageFlagsForDocuments(ctx context.Context, arg ListOpenTagCoverageFlagsForDocumentsParams) ([]OpenCoverageFlag, error) {
+	rows, err := q.db.QueryContext(ctx, listOpenTagCoverageFlagsForDocuments,
+		pq.Array(arg.DocumentIds),
+		arg.NamePattern,
+		arg.ClassFilter,
+		arg.SourceFilter,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []OpenCoverageFlag
+	for rows.Next() {
+		var i OpenCoverageFlag
 		if err := rows.Scan(
 			&i.ID,
 			&i.DocumentID,
 			&i.TagName,
 			&i.Class,
 			&i.Source,
-			&i.Verdict,
-			&i.VerdictModel,
-			&i.TextHash,
-			&i.CriteriaVersion,
-			&i.Action,
-			&i.ReviewOutcome,
-			&i.Provisional,
-			&i.RuleSetVersion,
 			&i.CreatedAt,
-			&i.DocumentTitle,
-			&i.DocumentUuid,
 		); err != nil {
 			return nil, err
 		}
