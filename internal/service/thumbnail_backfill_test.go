@@ -135,6 +135,70 @@ func TestThumbnailBackfill_BackfillDocument_SurfacesPendingConflict(t *testing.T
 	testutil.AssertEqual(t, errs.KindOf(err), errs.KindConflict, "dedup conflict surfaces instead of being swallowed")
 }
 
+// Regeneration enqueues even where BackfillDocument refuses: a document that already has a thumbnail.
+func TestThumbnailBackfill_RegenerateDocument_Success(t *testing.T) {
+	svc, client := newThumbnailBackfill(t)
+	ctx := context.Background()
+
+	_, docUUID := database.CreateTestDocument(t, client.Queries, "regen.pdf")
+	if err := client.Queries.SetDocumentHasThumbnail(ctx, docUUID); err != nil {
+		t.Fatalf("set has_thumbnail: %v", err)
+	}
+
+	batchID, err := svc.RegenerateDocument(ctx, testBatchSpec(t, types.Batch.Origin.API), docUUID)
+	testutil.AssertNoError(t, err, "regenerate document")
+	if batchID == "" {
+		t.Fatal("expected non-empty batch ID")
+	}
+
+	batch, err := client.Queries.GetBatch(ctx, batchID)
+	testutil.AssertNoError(t, err, "get batch")
+	testutil.AssertEqual(t, string(batch.Origin), "api", "batch origin")
+
+	tasks, err := client.Queries.ListTasksByBatch(ctx, database.ListTasksByBatchParams{
+		BatchID: sql.NullString{String: batchID, Valid: true},
+		Limit:   100,
+	})
+	testutil.AssertNoError(t, err, "list tasks")
+	testutil.AssertEqual(t, len(tasks), 1, "one task")
+	testutil.AssertEqual(t, string(tasks[0].TaskType), "thumbbackfill", "task type")
+	testutil.AssertEqual(t, string(tasks[0].Status), "pending", "task status")
+	testutil.AssertEqual(t, tasks[0].DedupKey.String, "thumbnail:doc:"+docUUID, "dedup key format")
+
+	var payload map[string]any
+	json.Unmarshal(*tasks[0].Payload, &payload)
+	testutil.AssertEqual(t, payload["document_id"], docUUID, "document_id in payload")
+}
+
+func TestThumbnailBackfill_RegenerateDocument_NotFound(t *testing.T) {
+	svc, _ := newThumbnailBackfill(t)
+	ctx := context.Background()
+
+	_, err := svc.RegenerateDocument(ctx, testBatchSpec(t, types.Batch.Origin.API), "nonexistent-uuid")
+	testutil.AssertError(t, err, "regenerate document")
+	testutil.AssertEqual(t, errs.KindOf(err), errs.KindNotFound, "error kind")
+}
+
+func TestThumbnailBackfill_RegenerateDocument_SurfacesPendingConflict(t *testing.T) {
+	svc, client := newThumbnailBackfill(t)
+	ctx := context.Background()
+
+	_, docUUID := database.CreateTestDocument(t, client.Queries, "queued-regen.pdf")
+	payload, _ := json.Marshal(map[string]any{"document_id": docUUID})
+	_, err := client.Queries.CreateTask(ctx, database.CreateTaskParams{
+		TaskID:   "pre-existing-regen-thumb",
+		TaskType: types.Task.Type.ThumbBackfill,
+		Status:   types.Task.Status.Pending,
+		Payload:  (*json.RawMessage)(&payload),
+		DedupKey: sql.NullString{String: "thumbnail:doc:" + docUUID, Valid: true},
+	})
+	testutil.AssertNoError(t, err, "seed pending thumbnail task")
+
+	_, err = svc.RegenerateDocument(ctx, testBatchSpec(t, types.Batch.Origin.API), docUUID)
+	testutil.AssertError(t, err, "regenerate document")
+	testutil.AssertEqual(t, errs.KindOf(err), errs.KindConflict, "error kind")
+}
+
 func TestThumbnailBackfill_BackfillBatch_Success(t *testing.T) {
 	svc, client := newThumbnailBackfill(t)
 	ctx := context.Background()

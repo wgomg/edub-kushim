@@ -35,9 +35,8 @@ func sanitizeSnippetHTML(raw string) string {
 	return escaped
 }
 
-// DocumentHandler is the document API: listing, search, file and
-// thumbnail downloads, updates, tagging, people attachment, batch
-// operations, trash endpoints, and re-enrichment.
+// DocumentHandler is the document API: listing, search, file and thumbnail downloads, updates, tagging,
+// people attachment, batch operations, trash endpoints, re-enrichment, and thumbnail regeneration.
 type DocumentHandler struct {
 	client    *database.Client
 	logger    *log.Logger
@@ -711,6 +710,41 @@ func (h *DocumentHandler) ReEnrich(w http.ResponseWriter, r *http.Request) {
 	})
 
 	h.logger.Info(reqID, "re-enrich queued for document %s (batch %s)", documentID, batchID)
+}
+
+// RegenerateThumbnail enqueues one document's thumbnail generation, overwriting any existing file when
+// the task runs. It answers 202 with the new batch, 404 for an unknown document and 409 when a live
+// task already holds the document's thumbnail dedup key.
+func (h *DocumentHandler) RegenerateThumbnail(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	reqID := log.ReqIDFrom(ctx)
+
+	documentID := r.PathValue("id")
+	if documentID == "" {
+		http.Error(w, "Document ID is required", http.StatusBadRequest)
+		return
+	}
+
+	spec, err := task.NewBatchSpec(types.Batch.Origin.API, "")
+	if err != nil {
+		http.Error(w, "Internal server error", http.StatusInternalServerError)
+		return
+	}
+
+	batchID, err := h.services.ThumbnailBackfill.RegenerateDocument(ctx, spec, documentID)
+	if err != nil {
+		writeServiceError(w, h.logger, reqID, "regenerate thumbnail", err)
+		return
+	}
+
+	writeJSON(w, http.StatusAccepted, map[string]any{
+		"batch_id": batchID,
+		"_links": map[string]string{
+			"tasks": "/api/v1/tasks?batch=" + batchID,
+		},
+	})
+
+	h.logger.Info(reqID, "thumbnail regeneration queued for document %s (batch %s)", documentID, batchID)
 }
 
 // DeleteDocument soft-deletes one document into the trash.

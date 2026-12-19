@@ -28,6 +28,7 @@
 	let savingMeta = $state(false);
 	let deleting = $state(false);
 	let reenriching = $state(false);
+	let regenerating = $state(false);
 
 	let tagQuery = $state('');
 
@@ -120,6 +121,20 @@
 			toastStore.success('Re-enrichment queued');
 		} else {
 			toastStore.error('Failed to queue re-enrichment');
+		}
+	}
+
+	async function handleRegenerateThumbnail() {
+		if (regenerating) return;
+		regenerating = true;
+		const result = await api.documents.regenerateThumbnail(params.id);
+		regenerating = false;
+		if (result.ok) {
+			toastStore.success('Thumbnail regeneration queued');
+		} else if (result.status === 409) {
+			toastStore.error('A thumbnail task is already queued for this document');
+		} else {
+			toastStore.error('Failed to queue thumbnail regeneration');
 		}
 	}
 
@@ -231,6 +246,16 @@
 								class="rounded-md p-1.5 text-parchment-300 hover:bg-clay-800 hover:text-parchment-100 focus-visible:ring-2 focus-visible:ring-gold-500 focus-visible:outline-none disabled:opacity-40"
 							>
 								<Icon name="retry" />
+							</button>
+							<button
+								type="button"
+								onclick={handleRegenerateThumbnail}
+								disabled={regenerating}
+								aria-label="Regenerate thumbnail"
+								title="Regenerate thumbnail"
+								class="rounded-md p-1.5 text-parchment-300 hover:bg-clay-800 hover:text-parchment-100 focus-visible:ring-2 focus-visible:ring-gold-500 focus-visible:outline-none disabled:opacity-40"
+							>
+								<Icon name="file-image" />
 							</button>
 							<button
 								type="button"

@@ -223,6 +223,9 @@ POST /api/v1/documents/search
   (`sort_by`: `title`, `file_size`, `created_at`). Single document: `GET /api/v1/documents/{id}`
   (adds `tags` and `people` to the base shape). File bytes: `GET /api/v1/documents/{id}/file`
   (`?download=true` forces an attachment), thumbnail: `GET /api/v1/documents/{id}/thumbnail`.
+- **Regenerate thumbnail**: `POST /api/v1/documents/{id}/thumbnail` enqueues a task that
+  regenerates and overwrites the stored image; response and conflict semantics as in
+  [Re-enrichment](#re-enrichment), with `409` when a thumbnail task is already queued.
 - **Edit metadata**: `PUT /api/v1/documents/{id}` with `title`, `document_type_id`, `language`
   (and optionally `text_content`) → `204`; `404` when the document or type does not exist.
 - **Tag in bulk**: `POST /api/v1/documents/batch-tags` with

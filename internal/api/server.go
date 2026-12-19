@@ -129,6 +129,7 @@ func (s *Server) rebuild(client *database.Client) {
 	services.Trash.StartBackgroundPurge()
 
 	services.ReEnrich = service.NewReEnrich(client.Queries, enqueuer)
+	services.ThumbnailBackfill = service.NewThumbnailBackfill(client.Queries, enqueuer)
 	s.tagIdentity = curation.NewTagIdentity(client.Queries, enqueuer)
 	s.tagAudit = curation.NewTagAudit(client.Queries, enqueuer)
 	s.tagRejudge = curation.NewTagRejudge(enqueuer)
@@ -243,6 +244,7 @@ func registerRoutes(
 	mux.Handle("GET /api/v1/documents/{id}", RequireRole(viewer...)(http.HandlerFunc(docHandler.GetDocument)))
 	mux.Handle("GET /api/v1/documents/{id}/file", RequireRole(viewer...)(http.HandlerFunc(docHandler.GetDocumentFile)))
 	mux.Handle("GET /api/v1/documents/{id}/thumbnail", RequireRole(viewer...)(http.HandlerFunc(docHandler.GetDocumentThumbnail)))
+	mux.Handle("POST /api/v1/documents/{id}/thumbnail", RequireRole(editor...)(http.HandlerFunc(docHandler.RegenerateThumbnail)))
 	mux.Handle("GET /api/v1/documents/search", RequireRole(viewer...)(http.HandlerFunc(docHandler.SearchDocuments)))
 	mux.Handle("POST /api/v1/documents/search", RequireRole(viewer...)(http.HandlerFunc(docHandler.SearchDocumentsStructured)))
 	mux.Handle("PUT /api/v1/documents/{id}", RequireRole(editor...)(http.HandlerFunc(docHandler.UpdateDocument)))

@@ -140,4 +140,13 @@ describe('api', () => {
 		await api.batches.list();
 		expect(fetchMock.mock.calls[1][0]).toBe('/api/v1/batches?limit=20&offset=0');
 	});
+
+	it('documents.regenerateThumbnail posts to the thumbnail endpoint', async () => {
+		fetchMock.mockResolvedValue(jsonResponse({ body: { batch_id: 'b-1' } }));
+
+		const result = await api.documents.regenerateThumbnail('d-1');
+		expect(fetchMock.mock.calls[0][0]).toBe('/api/v1/documents/d-1/thumbnail');
+		expect(fetchMock.mock.calls[0][1].method).toBe('POST');
+		expect(result).toEqual({ ok: true, status: 200, data: { batch_id: 'b-1' } });
+	});
 });

@@ -42,6 +42,35 @@ func ThumbnailDedupKey(payload json.RawMessage) string {
 	return "thumbnail:doc:" + p.DocumentID
 }
 
+// thumbnailPayload marshals the document-scoped payload every thumbnail task carries: the document id
+// and the storage path the task handler reads back.
+func thumbnailPayload(documentID, storagePath string) (json.RawMessage, error) {
+	return json.Marshal(map[string]string{
+		"document_id":  documentID,
+		"storage_path": storagePath,
+	})
+}
+
+// enqueueThumbnail enqueues one document's thumbbackfill task in the batch spec and returns the new
+// batch id; a live task already holding the document's dedup key is a conflict error labeled with op.
+func (s *ThumbnailBackfill) enqueueThumbnail(ctx context.Context, spec task.BatchSpec, documentUUID, storagePath, op string) (batchID string, err error) {
+	payload, err := thumbnailPayload(documentUUID, storagePath)
+	if err != nil {
+		return "", fmt.Errorf("marshal thumbnail payload: %w", err)
+	}
+	result, err := s.enqueuer.EnqueueTask(ctx, spec, task.TaskSpec{
+		Type:    types.Task.Type.ThumbBackfill,
+		Payload: payload,
+	})
+	if err != nil {
+		return "", fmt.Errorf("enqueue thumbnail task: %w", err)
+	}
+	if result.BatchID == "" {
+		return "", errs.EConflict(op, fmt.Errorf("thumbnail task for document %s is already queued", documentUUID))
+	}
+	return result.BatchID, nil
+}
+
 // ThumbnailBackfillSpecs returns one thumbnail-backfill task per document that lacks a thumbnail, scanning
 // the table in id order; the enqueuer settles documents whose task is already live.
 func ThumbnailBackfillSpecs(ctx context.Context, queries *database.Queries) ([]task.TaskSpec, error) {
@@ -60,10 +89,7 @@ func ThumbnailBackfillSpecs(ctx context.Context, queries *database.Queries) ([]t
 		}
 		for _, row := range rows {
 			lastID = row.ID
-			payload, err := json.Marshal(map[string]string{
-				"document_id":  row.DocumentID,
-				"storage_path": row.StoragePath,
-			})
+			payload, err := thumbnailPayload(row.DocumentID, row.StoragePath)
 			if err != nil {
 				return nil, fmt.Errorf("marshal thumbnail payload: %w", err)
 			}
@@ -81,10 +107,10 @@ func (s *ThumbnailBackfill) BackfillBatch(ctx context.Context, spec task.BatchSp
 
 	tasks := make([]task.TaskSpec, 0, len(rows))
 	for _, row := range rows {
-		payload, _ := json.Marshal(map[string]any{
-			"document_id":  row.DocumentID,
-			"storage_path": row.StoragePath,
-		})
+		payload, err := thumbnailPayload(row.DocumentID, row.StoragePath)
+		if err != nil {
+			return "", 0, 0, fmt.Errorf("marshal thumbnail payload: %w", err)
+		}
 		tasks = append(tasks, task.TaskSpec{Type: types.Task.Type.ThumbBackfill, Payload: payload})
 	}
 
@@ -111,19 +137,17 @@ func (s *ThumbnailBackfill) BackfillDocument(ctx context.Context, spec task.Batc
 		return "", errs.FromDB(err, "get document without thumbnail")
 	}
 
-	payload, _ := json.Marshal(map[string]any{
-		"document_id":  row.DocumentID,
-		"storage_path": row.StoragePath,
-	})
-	result, err := s.enqueuer.EnqueueTask(ctx, spec, task.TaskSpec{
-		Type:    types.Task.Type.ThumbBackfill,
-		Payload: payload,
-	})
+	return s.enqueueThumbnail(ctx, spec, row.DocumentID, row.StoragePath, "backfill thumbnail")
+}
+
+// RegenerateDocument enqueues one document's thumbnail task whether or not it already has a thumbnail;
+// the executed task overwrites any stored file. It conflicts only when a live task already holds the
+// document's thumbnail dedup key.
+func (s *ThumbnailBackfill) RegenerateDocument(ctx context.Context, spec task.BatchSpec, documentUUID string) (batchID string, err error) {
+	doc, err := s.queries.GetDocument(ctx, documentUUID)
 	if err != nil {
-		return "", fmt.Errorf("enqueue thumbnail task: %w", err)
+		return "", errs.FromDB(err, "get document")
 	}
-	if result.BatchID == "" {
-		return "", errs.EConflict("backfill thumbnail", fmt.Errorf("document %s already has a thumbnail or a task is already queued", documentUUID))
-	}
-	return result.BatchID, nil
+
+	return s.enqueueThumbnail(ctx, spec, doc.DocumentID, doc.StoragePath, "regenerate thumbnail")
 }

@@ -154,6 +154,9 @@ export const api = {
 
 		reenrich: (id) => request(`/api/v1/documents/${id}/reenrich`, { method: 'POST' }),
 
+		regenerateThumbnail: (id) =>
+			requestRaw(`/api/v1/documents/${id}/thumbnail`, { method: 'POST' }),
+
 		tags: {
 			add: (id, tagId) =>
 				request(`/api/v1/documents/${id}/tags`, {

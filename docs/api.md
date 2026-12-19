@@ -335,6 +335,24 @@ GetDocumentThumbnail serves the document's thumbnail, 404 when there is none.
 | 409 | object |
 | 500 | string |
 
+#### `POST /api/v1/documents/{id}/thumbnail`
+
+RegenerateThumbnail enqueues one document's thumbnail generation, overwriting any existing file when the task runs.
+
+It answers 202 with the new batch, 404 for an unknown document and 409 when a live task already holds the document's thumbnail dedup key.
+
+| Parameter | In | Type | Required | Default |
+|---|---|---|---|---|
+| `id` | path | string | yes | — |
+
+| Status | Body |
+|---|---|
+| 202 | object |
+| 400 | object |
+| 404 | no body |
+| 409 | object |
+| 500 | string |
+
 #### `GET /api/v1/filter-languages`
 
 FilterLanguages serves the distinct stored languages.

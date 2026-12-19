@@ -90,6 +90,7 @@ func newHandlerTestEnv(t *testing.T) *handlerTestEnv {
 	batchSvc := service.NewBatch(client, 3)
 	enqueuer := newHandlerTestEnqueuer(client)
 	reenrichSvc := service.NewReEnrich(client.Queries, enqueuer)
+	thumbnailBackfillSvc := service.NewThumbnailBackfill(client.Queries, enqueuer)
 
 	trashCfg := config.DefaultConfig("/tmp/test")
 	orphanedSvc := service.NewOrphaned(client.Queries, trashCfg, logger, enqueuer)
@@ -100,13 +101,14 @@ func newHandlerTestEnv(t *testing.T) *handlerTestEnv {
 	tagRejudge := curation.NewTagRejudge(enqueuer)
 
 	services := &service.CrudServices{
-		Batch:        batchSvc,
-		People:       peopleSvc,
-		PeopleType:   peopleTypeSvc,
-		DocumentType: docTypeSvc,
-		User:         userSvc,
-		ReEnrich:     reenrichSvc,
-		Trash:        trashSvc,
+		Batch:             batchSvc,
+		People:            peopleSvc,
+		PeopleType:        peopleTypeSvc,
+		DocumentType:      docTypeSvc,
+		User:              userSvc,
+		ReEnrich:          reenrichSvc,
+		ThumbnailBackfill: thumbnailBackfillSvc,
+		Trash:             trashSvc,
 	}
 
 	registry := task.NewRegistry()
@@ -181,6 +183,7 @@ func newHandlerTestEnqueuer(client *database.Client) *task.Enqueuer {
 		itypes.Task.Type.Consume:        {Type: itypes.Task.Type.Consume, DedupKey: md5Key},
 		itypes.Task.Type.Enrich:         {Type: itypes.Task.Type.Enrich, DedupKey: enrichKey},
 		itypes.Task.Type.Thumbnail:      {Type: itypes.Task.Type.Thumbnail, DedupKey: thumbnailKey},
+		itypes.Task.Type.ThumbBackfill:  {Type: itypes.Task.Type.ThumbBackfill, DedupKey: thumbnailKey},
 		itypes.Task.Type.MigrateDB:      {Type: itypes.Task.Type.MigrateDB, DedupKey: constant(configtask.DedupKeyMigrateDB)},
 		itypes.Task.Type.MigrateStorage: {Type: itypes.Task.Type.MigrateStorage, DedupKey: constant(configtask.DedupKeyMigrateStorage)},
 		itypes.Task.Type.TagIdentity:    {Type: itypes.Task.Type.TagIdentity, DedupKey: constant(curation.TagIdentityDedupKey)},
@@ -2443,6 +2446,67 @@ func TestDocumentReEnrich(t *testing.T) {
 		r.SetPathValue("id", "no-such-id")
 		h.ReEnrich(w, r)
 		testutil.AssertEqual(t, w.Code, http.StatusNotFound, "not found")
+	})
+}
+
+func TestDocumentRegenerateThumbnail(t *testing.T) {
+	env := newHandlerTestEnv(t)
+	h := newDocHandler(env)
+
+	dID := docUUID(t, env.client.Queries, "regen-thumbnail-test.pdf")
+
+	t.Run("success", func(t *testing.T) {
+		w := rec()
+		r := req(t, "POST", "/api/v1/documents/"+dID+"/thumbnail", nil)
+		r.SetPathValue("id", dID)
+		h.RegenerateThumbnail(w, r)
+		testutil.AssertEqual(t, w.Code, http.StatusAccepted, "status")
+
+		var resp map[string]any
+		json.NewDecoder(w.Body).Decode(&resp)
+		if resp["batch_id"] == nil || resp["batch_id"] == "" {
+			t.Fatal("expected non-empty batch_id")
+		}
+		links, ok := resp["_links"].(map[string]any)
+		if !ok {
+			t.Fatal("expected _links object")
+		}
+		tasksLink := links["tasks"]
+		link, ok := tasksLink.(string)
+		if tasksLink == nil || !ok || !strings.HasPrefix(link, "/api/v1/tasks?batch=") {
+			t.Fatalf("expected tasks link prefix, got %v", tasksLink)
+		}
+	})
+
+	t.Run("not found", func(t *testing.T) {
+		w := rec()
+		r := req(t, "POST", "/api/v1/documents/no-such-id/thumbnail", nil)
+		r.SetPathValue("id", "no-such-id")
+		h.RegenerateThumbnail(w, r)
+		testutil.AssertEqual(t, w.Code, http.StatusNotFound, "not found")
+	})
+
+	t.Run("conflict when a thumbnail task is already queued", func(t *testing.T) {
+		dConflict := createDocWith(t, env, "regen-conflict", "regen-thumbnail-conflict.pdf")
+		payload, _ := json.Marshal(map[string]any{"document_id": dConflict})
+		_, err := env.client.Queries.CreateTask(context.Background(), database.CreateTaskParams{
+			TaskID:   "pre-existing-regen-thumb",
+			TaskType: itypes.Task.Type.ThumbBackfill,
+			Status:   itypes.Task.Status.Pending,
+			Payload:  (*json.RawMessage)(&payload),
+			DedupKey: sql.NullString{String: "thumbnail:doc:" + dConflict, Valid: true},
+		})
+		testutil.AssertNoError(t, err, "seed pending thumbnail task")
+
+		w := rec()
+		r := req(t, "POST", "/api/v1/documents/"+dConflict+"/thumbnail", nil)
+		r.SetPathValue("id", dConflict)
+		h.RegenerateThumbnail(w, r)
+		testutil.AssertEqual(t, w.Code, http.StatusConflict, "status")
+
+		var resp map[string]string
+		json.NewDecoder(w.Body).Decode(&resp)
+		testutil.AssertEqual(t, resp["error"], "conflict", "conflict body")
 	})
 }
 

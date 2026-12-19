@@ -1145,6 +1145,61 @@ paths:
             text/plain; charset=utf-8:
               schema:
                 type: string
+    post:
+      summary: RegenerateThumbnail enqueues one document's thumbnail generation, overwriting any existing file when the task runs.
+      description: |-
+        It answers 202 with the new batch, 404 for an unknown document and 409 when a live
+        task already holds the document's thumbnail dedup key.
+      operationId: postApiV1DocumentsByIdThumbnail
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "202":
+          description: Accepted
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  _links:
+                    type: object
+                    additionalProperties:
+                      type: string
+                  batch_id:
+                    type: string
+        "400":
+          description: Bad Request
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: string
+            text/plain; charset=utf-8:
+              schema:
+                type: string
+        "404":
+          description: Not Found
+        "409":
+          description: Conflict
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: string
+        "500":
+          description: Internal Server Error
+          content:
+            text/plain; charset=utf-8:
+              schema:
+                type: string
   /api/v1/documents/batch-delete:
     post:
       summary: BatchDeleteDocuments soft-deletes many documents at once, reporting per-document failures.
