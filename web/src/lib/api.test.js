@@ -149,4 +149,49 @@ describe('api', () => {
 		expect(fetchMock.mock.calls[0][1].method).toBe('POST');
 		expect(result).toEqual({ ok: true, status: 200, data: { batch_id: 'b-1' } });
 	});
+
+	it('duplicates.list shapes the envelope with the scan block and threshold', async () => {
+		fetchMock.mockResolvedValue(
+			jsonResponse({
+				body: {
+					results: [{ id: 1 }],
+					total: 7,
+					scan: { state: 'idle', batch_id: '', last_completed_at: null },
+					threshold: 0.5
+				}
+			})
+		);
+
+		const data = await api.duplicates.list({
+			q: 'report',
+			min_score: 0.7,
+			exact_only: 1,
+			limit: 25,
+			offset: 0
+		});
+
+		const params = new URLSearchParams(fetchMock.mock.calls[0][0].split('?')[1]);
+		expect(params.get('q')).toBe('report');
+		expect(params.get('min_score')).toBe('0.7');
+		expect(params.get('exact_only')).toBe('1');
+		expect(params.get('limit')).toBe('25');
+		expect(params.get('offset')).toBe('0');
+		expect(data.results).toHaveLength(1);
+		expect(data.total).toBe(7);
+		expect(data.scan.state).toBe('idle');
+		expect(data.threshold).toBe(0.5);
+	});
+
+	it('duplicates.list drops empty filters and returns null on failure', async () => {
+		fetchMock.mockResolvedValue(jsonResponse({ body: { results: [], total: 0 } }));
+		const data = await api.duplicates.list({ q: '', min_score: undefined, limit: 50 });
+		const params = new URLSearchParams(fetchMock.mock.calls[0][0].split('?')[1]);
+		expect(params.get('q')).toBeNull();
+		expect(params.get('min_score')).toBeNull();
+		expect(params.get('limit')).toBe('50');
+		expect(data).toEqual({ results: [], total: 0, scan: null, threshold: null });
+
+		fetchMock.mockResolvedValue(jsonResponse({ status: 500, ok: false, body: null }));
+		expect(await api.duplicates.list()).toBeNull();
+	});
 });

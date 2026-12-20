@@ -58,8 +58,14 @@ WHERE o.doc_a_id = @doc_a_id AND o.doc_b_id = @doc_b_id;
 
 -- name: ListOpenDocumentDuplicatePairs :many
 SELECT o.id, o.doc_a_id, o.doc_b_id,
-       da.document_id AS doc_a_uuid, da.title AS doc_a_title, da.char_count AS doc_a_char_count,
-       db.document_id AS doc_b_uuid, db.title AS doc_b_title, db.char_count AS doc_b_char_count,
+       da.document_id AS doc_a_uuid, da.title AS doc_a_title,
+       da.original_type AS doc_a_original_type, da.file_size AS doc_a_file_size,
+       da.page_count AS doc_a_page_count, da.created_at AS doc_a_created_at,
+       da.has_thumbnail AS doc_a_has_thumbnail,
+       db.document_id AS doc_b_uuid, db.title AS doc_b_title,
+       db.original_type AS doc_b_original_type, db.file_size AS doc_b_file_size,
+       db.page_count AS doc_b_page_count, db.created_at AS doc_b_created_at,
+       db.has_thumbnail AS doc_b_has_thumbnail,
        o.jaccard, o.containment, o.title_jaccard, o.author_jaccard,
        o.same_md5, o.same_sha512, o.same_text_hash, o.detector_fingerprint,
        o.first_seen_at, o.last_seen_at
@@ -68,8 +74,19 @@ JOIN document da ON da.id = o.doc_a_id
 JOIN document db ON db.id = o.doc_b_id
 WHERE (@title_pattern::text = '' OR da.title ILIKE @title_pattern::text OR db.title ILIKE @title_pattern::text)
   AND o.jaccard >= @min_jaccard::double precision
+  AND (NOT @exact_only::boolean OR o.same_md5 OR o.same_sha512 OR o.same_text_hash)
 ORDER BY o.jaccard DESC, o.id ASC
 LIMIT @limit_count OFFSET @offset_count;
+
+-- name: ListOpenDocumentDuplicatePairIDs :many
+SELECT o.doc_a_id, o.doc_b_id
+FROM open_document_duplicate_pair o
+JOIN document da ON da.id = o.doc_a_id
+JOIN document db ON db.id = o.doc_b_id
+WHERE (@title_pattern::text = '' OR da.title ILIKE @title_pattern::text OR db.title ILIKE @title_pattern::text)
+  AND o.jaccard >= @min_jaccard::double precision
+  AND (NOT @exact_only::boolean OR o.same_md5 OR o.same_sha512 OR o.same_text_hash)
+ORDER BY o.jaccard DESC, o.id ASC;
 
 -- name: CountOpenDocumentDuplicatePairs :one
 SELECT COUNT(*)::bigint AS total
@@ -77,4 +94,5 @@ FROM open_document_duplicate_pair o
 JOIN document da ON da.id = o.doc_a_id
 JOIN document db ON db.id = o.doc_b_id
 WHERE (@title_pattern::text = '' OR da.title ILIKE @title_pattern::text OR db.title ILIKE @title_pattern::text)
-  AND o.jaccard >= @min_jaccard::double precision;
+  AND o.jaccard >= @min_jaccard::double precision
+  AND (NOT @exact_only::boolean OR o.same_md5 OR o.same_sha512 OR o.same_text_hash);

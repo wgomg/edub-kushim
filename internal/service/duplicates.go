@@ -11,6 +11,7 @@ import (
 	"github.com/wgomg/edub-kushim/internal/documents/dupscan"
 	"github.com/wgomg/edub-kushim/internal/errs"
 	"github.com/wgomg/edub-kushim/internal/task"
+	"github.com/wgomg/edub-kushim/internal/types"
 )
 
 // Duplicate review actions the API accepts: keeping one side moves the other document into the trash, and
@@ -30,19 +31,47 @@ const (
 	DuplicateOutcomeNotDuplicate = "not_duplicate"
 )
 
-// DuplicatePair is one open candidate duplicate pair on the review surface, with the review cluster it
-// belongs to in the returned page and both documents' identifying fields.
+// Duplicate scan states reported by ScanStatus: idle when no sweep is live, queued for a pending or
+// waiting task and running for a task being processed.
+const (
+	DuplicateScanStateIdle    = "idle"
+	DuplicateScanStateQueued  = "queued"
+	DuplicateScanStateRunning = "running"
+)
+
+// DuplicateScanStatus is the on-demand sweep status: the state of the latest dupscan task, the batch id
+// while one is live, and the completion time of the latest completed sweep, null when none completed yet.
+type DuplicateScanStatus struct {
+	State           string
+	BatchID         string
+	LastCompletedAt sql.NullTime
+}
+
+// DuplicatePair is one open candidate duplicate pair on the review surface, with the review group it
+// belongs to across the whole filtered open queue and both documents' identifying fields. GroupDocs and
+// GroupPairs count the group's documents and pairs across every page; GroupID numbers groups by first
+// appearance in the exact-Jaccard descending order.
 type DuplicatePair struct {
 	ID                  int64
-	Cluster             int32
+	GroupID             int32
+	GroupDocs           int32
+	GroupPairs          int32
 	DocAID              int64
 	DocAUUID            string
 	DocATitle           string
-	DocACharCount       int32
+	DocAOriginalType    string
+	DocAFileSize        int64
+	DocAPageCount       int32
+	DocACreatedAt       sql.NullTime
+	DocAHasThumbnail    bool
 	DocBID              int64
 	DocBUUID            string
 	DocBTitle           string
-	DocBCharCount       int32
+	DocBOriginalType    string
+	DocBFileSize        int64
+	DocBPageCount       int32
+	DocBCreatedAt       sql.NullTime
+	DocBHasThumbnail    bool
 	Jaccard             float64
 	Containment         float64
 	TitleJaccard        float64
@@ -55,9 +84,9 @@ type DuplicatePair struct {
 	LastSeenAt          time.Time
 }
 
-// Duplicates is the duplicate-review service: it lists open candidate pairs grouped into read-time clusters,
-// records review decisions — trashing the losing document through the trash service for keep actions
-// — and enqueues on-demand duplicate scans.
+// Duplicates is the duplicate-review service: it lists open candidate pairs grouped into read-time review
+// groups, records review decisions — trashing the losing document through the trash service for keep
+// actions — reports the sweep status and enqueues on-demand duplicate scans.
 type Duplicates struct {
 	client   *database.Client
 	enqueuer *task.Enqueuer
@@ -72,13 +101,15 @@ func NewDuplicates(client *database.Client, enqueuer *task.Enqueuer, trash *Tras
 }
 
 // List returns one page of open candidate pairs ordered by exact Jaccard descending, each carrying the
-// cluster of the page's edge graph it belongs to, plus the total open count under the same filters. The
-// title pattern is a LIKE pattern matched against either document's title; minJaccard drops pairs below
-// that score; a non-positive limit returns no pairs but still reports the total.
-func (s *Duplicates) List(ctx context.Context, titlePattern string, minJaccard float64, limit, offset int32) ([]DuplicatePair, int64, error) {
+// review group it belongs to in the full filtered open queue, plus the total open count under the same
+// filters. The title pattern is a LIKE pattern matched against either document's title; minJaccard drops
+// pairs below that score; exactOnly keeps pairs whose checksums or extracted text match; a non-positive
+// limit returns no pairs but still reports the total.
+func (s *Duplicates) List(ctx context.Context, titlePattern string, minJaccard float64, exactOnly bool, limit, offset int32) ([]DuplicatePair, int64, error) {
 	total, err := s.client.Queries.CountOpenDocumentDuplicatePairs(ctx, database.CountOpenDocumentDuplicatePairsParams{
 		TitlePattern: titlePattern,
 		MinJaccard:   minJaccard,
+		ExactOnly:    exactOnly,
 	})
 	if err != nil {
 		return nil, 0, errs.FromDB(err, "count open duplicate pairs")
@@ -89,6 +120,7 @@ func (s *Duplicates) List(ctx context.Context, titlePattern string, minJaccard f
 	rows, err := s.client.Queries.ListOpenDocumentDuplicatePairs(ctx, database.ListOpenDocumentDuplicatePairsParams{
 		TitlePattern: titlePattern,
 		MinJaccard:   minJaccard,
+		ExactOnly:    exactOnly,
 		LimitCount:   limit,
 		OffsetCount:  offset,
 	})
@@ -102,11 +134,19 @@ func (s *Duplicates) List(ctx context.Context, titlePattern string, minJaccard f
 			DocAID:              row.DocAID,
 			DocAUUID:            row.DocAUuid,
 			DocATitle:           row.DocATitle,
-			DocACharCount:       row.DocACharCount,
+			DocAOriginalType:    row.DocAOriginalType,
+			DocAFileSize:        row.DocAFileSize,
+			DocAPageCount:       row.DocAPageCount,
+			DocACreatedAt:       row.DocACreatedAt,
+			DocAHasThumbnail:    row.DocAHasThumbnail,
 			DocBID:              row.DocBID,
 			DocBUUID:            row.DocBUuid,
 			DocBTitle:           row.DocBTitle,
-			DocBCharCount:       row.DocBCharCount,
+			DocBOriginalType:    row.DocBOriginalType,
+			DocBFileSize:        row.DocBFileSize,
+			DocBPageCount:       row.DocBPageCount,
+			DocBCreatedAt:       row.DocBCreatedAt,
+			DocBHasThumbnail:    row.DocBHasThumbnail,
 			Jaccard:             row.Jaccard,
 			Containment:         row.Containment,
 			TitleJaccard:        row.TitleJaccard,
@@ -119,8 +159,47 @@ func (s *Duplicates) List(ctx context.Context, titlePattern string, minJaccard f
 			LastSeenAt:          row.LastSeenAt,
 		}
 	}
-	assignDuplicateClusters(pairs)
+	edges, err := s.client.Queries.ListOpenDocumentDuplicatePairIDs(ctx, database.ListOpenDocumentDuplicatePairIDsParams{
+		TitlePattern: titlePattern,
+		MinJaccard:   minJaccard,
+		ExactOnly:    exactOnly,
+	})
+	if err != nil {
+		return nil, 0, errs.FromDB(err, "list open duplicate pair ids")
+	}
+	assignDuplicateGroups(pairs, edges)
 	return pairs, total, nil
+}
+
+// ScanStatus reports the on-demand sweep state from the latest dupscan task: queued for a pending or
+// waiting task, running for a processing task, idle otherwise. A live task carries its batch id; the
+// completion time of the latest completed sweep is resolved independently, so a queued, running, failed
+// or cancelled latest task never blanks out the last successful scan.
+func (s *Duplicates) ScanStatus(ctx context.Context) (DuplicateScanStatus, error) {
+	status := DuplicateScanStatus{State: DuplicateScanStateIdle}
+	lastCompleted, err := s.client.Queries.GetLastCompletedDuplicateScanTask(ctx)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return DuplicateScanStatus{}, errs.FromDB(err, "load last completed duplicate scan task")
+	}
+	if err == nil {
+		status.LastCompletedAt = lastCompleted
+	}
+	row, err := s.client.Queries.GetLatestDuplicateScanTask(ctx)
+	if errors.Is(err, sql.ErrNoRows) {
+		return status, nil
+	}
+	if err != nil {
+		return DuplicateScanStatus{}, errs.FromDB(err, "load latest duplicate scan task")
+	}
+	switch row.Status {
+	case types.Task.Status.Pending, types.Task.Status.Waiting:
+		status.State = DuplicateScanStateQueued
+		status.BatchID = row.BatchID.String
+	case types.Task.Status.Processing:
+		status.State = DuplicateScanStateRunning
+		status.BatchID = row.BatchID.String
+	}
+	return status, nil
 }
 
 // Decide records the operator's outcome for one open candidate pair. keep_a and keep_b refer to the sides
@@ -272,11 +351,14 @@ func flipDuplicateOutcome(outcome string) string {
 	}
 }
 
-// assignDuplicateClusters labels each returned pair with the connected component of the page's candidate
-// graph it belongs to, numbering clusters by first appearance. Clustering is derived at read time, never
-// stored, so a page's pairs group by shared documents without a cluster table to maintain.
-func assignDuplicateClusters(pairs []DuplicatePair) {
-	parent := make(map[int64]int64, len(pairs)*2)
+// assignDuplicateGroups labels each returned pair with the connected component of the full filtered open
+// queue it belongs to: group ids are numbered by first appearance in the exact-Jaccard descending edge
+// order, and the doc and pair counts cover the whole component, so a group that spans pages reports its
+// real size on every page. Grouping is derived at read time, never stored. A page pair the edge stream no
+// longer carries (the pair set changed between the two reads) keeps the group its documents still belong
+// to, or forms its own group when neither document appears in the edges, instead of failing the page.
+func assignDuplicateGroups(pairs []DuplicatePair, edges []database.ListOpenDocumentDuplicatePairIDsRow) {
+	parent := make(map[int64]int64, len(edges)*2+len(pairs)*2)
 	var find func(int64) int64
 	find = func(x int64) int64 {
 		p, ok := parent[x]
@@ -291,22 +373,57 @@ func assignDuplicateClusters(pairs []DuplicatePair) {
 		}
 		return x
 	}
-	for i := range pairs {
-		ra, rb := find(pairs[i].DocAID), find(pairs[i].DocBID)
+	union := func(a, b int64) {
+		ra, rb := find(a), find(b)
 		if ra != rb {
 			parent[ra] = rb
 		}
 	}
-	labels := make(map[int64]int32)
+	for _, edge := range edges {
+		union(edge.DocAID, edge.DocBID)
+	}
+	for i := range pairs {
+		union(pairs[i].DocAID, pairs[i].DocBID)
+	}
+
+	type groupInfo struct {
+		id    int32
+		docs  int32
+		pairs int32
+	}
+	groups := make(map[int64]*groupInfo)
+	docSets := make(map[int64]map[int64]struct{})
 	var next int32
+	for _, edge := range edges {
+		root := find(edge.DocAID)
+		info := groups[root]
+		if info == nil {
+			next++
+			info = &groupInfo{id: next}
+			groups[root] = info
+		}
+		info.pairs++
+		set := docSets[root]
+		if set == nil {
+			set = make(map[int64]struct{})
+			docSets[root] = set
+		}
+		set[edge.DocAID] = struct{}{}
+		set[edge.DocBID] = struct{}{}
+	}
+	for root, info := range groups {
+		info.docs = int32(len(docSets[root]))
+	}
 	for i := range pairs {
 		root := find(pairs[i].DocAID)
-		label, ok := labels[root]
-		if !ok {
+		info := groups[root]
+		if info == nil {
 			next++
-			label = next
-			labels[root] = label
+			info = &groupInfo{id: next, docs: 2, pairs: 1}
+			groups[root] = info
 		}
-		pairs[i].Cluster = label
+		pairs[i].GroupID = info.id
+		pairs[i].GroupDocs = info.docs
+		pairs[i].GroupPairs = info.pairs
 	}
 }

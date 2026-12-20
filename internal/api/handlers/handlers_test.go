@@ -23,6 +23,7 @@ import (
 	"github.com/wgomg/edub-kushim/internal/auth"
 	"github.com/wgomg/edub-kushim/internal/config"
 	"github.com/wgomg/edub-kushim/internal/database"
+	"github.com/wgomg/edub-kushim/internal/documents/dupscan"
 	"github.com/wgomg/edub-kushim/internal/documents/storage"
 	"github.com/wgomg/edub-kushim/internal/llm/analyzer"
 	"github.com/wgomg/edub-kushim/internal/log"
@@ -190,6 +191,7 @@ func newHandlerTestEnqueuer(client *database.Client) *task.Enqueuer {
 		itypes.Task.Type.TagAudit:       {Type: itypes.Task.Type.TagAudit, DedupKey: constant(curation.TagAuditDedupKey)},
 		itypes.Task.Type.TagRejudge:     {Type: itypes.Task.Type.TagRejudge, DedupKey: curation.TagRejudgeDedupKey},
 		itypes.Task.Type.TagMeasure:     {Type: itypes.Task.Type.TagMeasure, DedupKey: tags.MeasureDedupKey},
+		itypes.Task.Type.DupScan:        {Type: itypes.Task.Type.DupScan, DedupKey: task.ConstantDedupKey(dupscan.DupScanDedupKey)},
 	}}
 	return task.NewEnqueuer(client, catalog)
 }

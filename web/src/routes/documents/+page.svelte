@@ -12,6 +12,7 @@
 	import Suggest from '#lib/components/Suggest.svelte';
 	import { createListQuery, toggleSortState } from '#lib/list/listQuery.svelte.js';
 	import { formatDate, formatSize } from '#lib/utils/html.js';
+	import { docIcon, typeLabel } from '#lib/utils/mime.js';
 	import { confirmStore } from '#lib/stores/confirmStore.svelte.js';
 	import { toastStore } from '#lib/stores/toastStore.svelte.js';
 	import * as authStore from '#lib/stores/authStore.svelte.js';
@@ -146,16 +147,6 @@
 			shown: names.slice(0, 3),
 			extra: Math.max(0, names.length - 3)
 		}));
-	}
-
-	function typeLabel(mimeType) {
-		if (!mimeType) return 'FILE';
-		if (mimeType === 'application/pdf') return 'PDF';
-		if (mimeType.startsWith('image/')) return 'IMAGE';
-		if (mimeType === 'application/vnd.openxmlformats-officedocument.wordprocessingml.document')
-			return 'DOCX';
-		if (mimeType === 'application/vnd.oasis.opendocument.text') return 'ODT';
-		return 'FILE';
 	}
 
 	function openDocument(event, row) {
@@ -381,6 +372,7 @@
 {/snippet}
 
 {#snippet card(row)}
+	{@const icon = docIcon(row.original_type)}
 	<a
 		href={resolve(`documents/${row.id}`)}
 		class="flex flex-1 flex-col focus-visible:ring-2 focus-visible:ring-gold-500 focus-visible:outline-none focus-visible:ring-inset"
@@ -399,15 +391,7 @@
 				/>
 			{:else}
 				<div class="flex h-full w-full flex-col items-center justify-center gap-2">
-					{#if row.original_type === 'application/pdf'}
-						<Icon name="file-pdf" size={40} strokeWidth={1.5} class="text-terracotta-500" />
-					{:else if row.original_type?.startsWith('image/')}
-						<Icon name="file-image" size={40} strokeWidth={1.5} class="text-sage-500" />
-					{:else if row.original_type === 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' || row.original_type === 'application/vnd.oasis.opendocument.text'}
-						<Icon name="file-text" size={40} strokeWidth={1.5} class="text-lapis-400" />
-					{:else}
-						<Icon name="file" size={40} strokeWidth={1.5} class="text-parchment-500" />
-					{/if}
+					<Icon name={icon.name} size={40} strokeWidth={1.5} class={icon.colorClass} />
 					<span
 						class="rounded-full bg-clay-800 px-2 py-0.5 text-[10px] font-medium tracking-wide text-parchment-400"
 					>

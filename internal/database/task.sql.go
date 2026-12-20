@@ -402,6 +402,20 @@ func (q *Queries) GetConfigTaskByDedupKey(ctx context.Context, arg GetConfigTask
 	return i, err
 }
 
+const getLastCompletedDuplicateScanTask = `-- name: GetLastCompletedDuplicateScanTask :one
+SELECT completed_at FROM task
+WHERE task_type = 'dupscan' AND status = 'completed'
+ORDER BY completed_at DESC
+LIMIT 1
+`
+
+func (q *Queries) GetLastCompletedDuplicateScanTask(ctx context.Context) (sql.NullTime, error) {
+	row := q.db.QueryRowContext(ctx, getLastCompletedDuplicateScanTask)
+	var completed_at sql.NullTime
+	err := row.Scan(&completed_at)
+	return completed_at, err
+}
+
 const getLastCompletedTagReconcileTask = `-- name: GetLastCompletedTagReconcileTask :one
 SELECT completed_at FROM task
 WHERE task_type = 'tagreconcile' AND status = 'completed'
@@ -433,6 +447,25 @@ func (q *Queries) GetLastCompletedTagReconcileTaskWithResult(ctx context.Context
 	row := q.db.QueryRowContext(ctx, getLastCompletedTagReconcileTaskWithResult)
 	var i GetLastCompletedTagReconcileTaskWithResultRow
 	err := row.Scan(&i.TaskID, &i.CompletedAt, &i.Result)
+	return i, err
+}
+
+const getLatestDuplicateScanTask = `-- name: GetLatestDuplicateScanTask :one
+SELECT batch_id, status FROM task
+WHERE task_type = 'dupscan'
+ORDER BY created_at DESC
+LIMIT 1
+`
+
+type GetLatestDuplicateScanTaskRow struct {
+	BatchID sql.NullString
+	Status  types.TaskStatus
+}
+
+func (q *Queries) GetLatestDuplicateScanTask(ctx context.Context) (GetLatestDuplicateScanTaskRow, error) {
+	row := q.db.QueryRowContext(ctx, getLatestDuplicateScanTask)
+	var i GetLatestDuplicateScanTaskRow
+	err := row.Scan(&i.BatchID, &i.Status)
 	return i, err
 }
 

@@ -273,7 +273,7 @@ func registerRoutes(
 	mux.Handle("POST /api/v1/orphaned/delete-all", RequireRole(editor...)(http.HandlerFunc(orphanedHandler.DeleteAllOrphaned)))
 	mux.Handle("POST /api/v1/orphaned/move-to-inbox-all", RequireRole(editor...)(http.HandlerFunc(orphanedHandler.MoveAllToInbox)))
 
-	duplicatesHandler := handlers.NewDuplicatesHandler(services.Duplicates, logger)
+	duplicatesHandler := handlers.NewDuplicatesHandler(services.Duplicates, logger, getConfig)
 	mux.Handle("GET /api/v1/duplicates", RequireRole(viewer...)(http.HandlerFunc(duplicatesHandler.List)))
 	mux.Handle("POST /api/v1/duplicates/scan", RequireRole(editor...)(http.HandlerFunc(duplicatesHandler.Scan)))
 	mux.Handle("POST /api/v1/duplicates/decision", RequireRole(editor...)(http.HandlerFunc(duplicatesHandler.Decide)))

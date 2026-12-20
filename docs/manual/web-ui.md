@@ -137,6 +137,30 @@ document row, in two tabs (`?tab=orphaned` / `?tab=errored`):
 The same seven actions exist on the CLI — see
 [`kushim storage orphans`](cli.md#kushim-storage-orphans-action).
 
+### Duplicates
+
+`/documents/duplicates` — editor-only — reviews document pairs whose extracted text looks alike. No
+document is removed without an explicit keep decision.
+
+- **Pair cards** — each pair shows a content-similarity percentage, *Identical file* / *Identical text*
+  badges when checksums or extracted text match, and supporting title and author signals. Each of the two
+  document panels carries a thumbnail when available, type, page count, size, added date and a link to the
+  document detail page.
+- **Related copies** — pairs sharing documents appear under one heading with the group's document and pair
+  counts, computed over the whole filtered queue; a group spanning pages keeps those counts on every page.
+- **Filters** — title substring, a content-similarity minimum starting at the configured threshold, and an
+  *Exact Matches Only* chip. Filters, page and page size are mirrored into the URL, so a review view can be
+  bookmarked and shared.
+- **Decisions** — *Keep This Copy* confirms which document survives and names the copy moved to Trash
+  (restorable from the Trash page); *Not a Duplicate* keeps both and hides the pair until either document's
+  text changes. A help slide-over explains the scores and badges.
+- **Scan strip** — the last completed scan and the configured review threshold, plus *Run Scan* to queue a
+  full-corpus pass; while a sweep is queued or running the strip links to its task on the Tasks page.
+
+The scan schedule and threshold are configured under
+[Settings → Duplicates](configuration.md#duplicates); the REST contract is in the
+[generated API reference](../api.md).
+
 ### Trash
 
 Editor-only. Lists soft-deleted documents (newest deletions first) with **Restore** per row

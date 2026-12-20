@@ -2025,14 +2025,15 @@ The bytes are generated, not authored: never edit them by hand.
 
 #### `GET /api/v1/duplicates`
 
-List serves one page of open candidate duplicate pairs ordered by exact Jaccard descending.
+List serves one page of open candidate duplicate pairs ordered by exact Jaccard descending, together with the sweep status block and the configured fuzzy-match threshold.
 
-The optional q narrows to pairs where either document's title contains the text, min_score drops pairs below that exact Jaccard, and limit/offset page the result: limit defaults to 50, and limit or offset values outside 1..100 and 0..1000000 fall back to their defaults.
+The optional q narrows to pairs where either document's title contains the text, min_score drops pairs below that exact Jaccard, exact_only keeps pairs whose checksums or extracted text match, and limit/offset page the result: limit defaults to 50, and limit or offset values outside 1..100 and 0..1000000 fall back to their defaults.
 
 | Parameter | In | Type | Required | Default |
 |---|---|---|---|---|
 | `min_score` | query | string | no | "" |
 | `q` | query | string | no | "" |
+| `exact_only` | query | boolean | no | — |
 | `limit` | query | integer | no | `50` |
 | `offset` | query | integer | no | `0` |
 
@@ -2691,32 +2692,44 @@ DuplicateDecisionRequest is the body of a review decision: the pair's internal d
 
 ### DuplicatePairListResponse
 
-DuplicatePairListResponse is one page of open candidate pairs: results carries the pairs ordered by exact Jaccard descending and total the open-pair count across all pages under the same filters.
+DuplicatePairListResponse is one page of open candidate pairs: results carries the pairs ordered by exact Jaccard descending, total the open-pair count across all pages under the same filters, scan the latest sweep status and threshold the configured fuzzy-match minimum.
 
 | Field | Type | Required |
 |---|---|---|
 | `results` | array of [DuplicatePairResponse](#duplicatepairresponse) (nullable) | yes |
+| `scan` | [DuplicateScanStatusResponse](#duplicatescanstatusresponse) | yes |
+| `threshold` | number | yes |
 | `total` | integer | yes |
 
 ### DuplicatePairResponse
 
-DuplicatePairResponse is one open candidate duplicate pair as the API shows it: both documents' identity and size, the per-signal scores, the exact-identity tier flags, and the review cluster the pair belongs to within the returned page. AuthorJaccard is null when either document carries no author data.
+DuplicatePairResponse is one open candidate duplicate pair as the API shows it: both documents' identity and metadata, the per-signal scores, the exact-identity tier flags, and the review group the pair belongs to across the whole filtered open queue. AuthorJaccard is null when either document carries no author data; CreatedAt is null when the document row carries no creation time.
 
 | Field | Type | Required |
 |---|---|---|
 | `author_jaccard` | number (nullable) | yes |
-| `cluster` | integer | yes |
 | `containment` | number | yes |
 | `detector_fingerprint` | string | yes |
-| `doc_a_char_count` | integer | yes |
+| `doc_a_created_at` | string (date-time) (nullable) | yes |
+| `doc_a_file_size` | integer | yes |
+| `doc_a_has_thumbnail` | boolean | yes |
 | `doc_a_id` | integer | yes |
+| `doc_a_original_type` | string | yes |
+| `doc_a_page_count` | integer | yes |
 | `doc_a_title` | string | yes |
 | `doc_a_uuid` | string | yes |
-| `doc_b_char_count` | integer | yes |
+| `doc_b_created_at` | string (date-time) (nullable) | yes |
+| `doc_b_file_size` | integer | yes |
+| `doc_b_has_thumbnail` | boolean | yes |
 | `doc_b_id` | integer | yes |
+| `doc_b_original_type` | string | yes |
+| `doc_b_page_count` | integer | yes |
 | `doc_b_title` | string | yes |
 | `doc_b_uuid` | string | yes |
 | `first_seen_at` | string (date-time) | yes |
+| `group_docs` | integer | yes |
+| `group_id` | integer | yes |
+| `group_pairs` | integer | yes |
 | `id` | integer | yes |
 | `jaccard` | number | yes |
 | `last_seen_at` | string (date-time) | yes |
@@ -2724,6 +2737,16 @@ DuplicatePairResponse is one open candidate duplicate pair as the API shows it: 
 | `same_sha512` | boolean | yes |
 | `same_text_hash` | boolean | yes |
 | `title_jaccard` | number | yes |
+
+### DuplicateScanStatusResponse
+
+DuplicateScanStatusResponse is the sweep status block of the pair list: idle when no sweep is live, queued or running otherwise, with the live batch id (empty when idle) and the completion time of the latest completed sweep (null when none completed yet).
+
+| Field | Type | Required |
+|---|---|---|
+| `batch_id` | string | yes |
+| `last_completed_at` | string (date-time) (nullable) | yes |
+| `state` | string | yes |
 
 ### DuplicatesConfigResponse
 

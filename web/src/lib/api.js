@@ -623,15 +623,21 @@ export const api = {
 	},
 
 	duplicates: {
-		list: (params = {}) => {
+		list: (params = {}, signal) => {
 			const query = new URLSearchParams();
 			for (const [key, value] of Object.entries(params)) {
 				if (value !== undefined && value !== null && value !== '') query.set(key, value);
 			}
-			return request(`/api/v1/duplicates?${query}`).then((data) => ({
-				results: data?.results ?? [],
-				total: data?.total ?? 0
-			}));
+			return request(`/api/v1/duplicates?${query}`, { signal }).then((data) =>
+				data
+					? {
+							results: data.results ?? [],
+							total: data.total ?? 0,
+							scan: data.scan ?? null,
+							threshold: data.threshold ?? null
+						}
+					: null
+			);
 		},
 
 		scan: () => requestRaw('/api/v1/duplicates/scan', { method: 'POST' }),

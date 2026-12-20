@@ -1462,12 +1462,12 @@ paths:
                 type: string
   /api/v1/duplicates:
     get:
-      summary: List serves one page of open candidate duplicate pairs ordered by exact Jaccard descending.
+      summary: List serves one page of open candidate duplicate pairs ordered by exact Jaccard descending, together with the sweep status block and the configured fuzzy-match threshold.
       description: |-
-        The optional
-        q narrows to pairs where either document's title contains the text, min_score drops pairs below that
-        exact Jaccard, and limit/offset page the result: limit defaults to 50, and limit or offset values
-        outside 1..100 and 0..1000000 fall back to their defaults.
+        The optional q narrows to pairs where
+        either document's title contains the text, min_score drops pairs below that exact Jaccard, exact_only
+        keeps pairs whose checksums or extracted text match, and limit/offset page the result: limit defaults to
+        50, and limit or offset values outside 1..100 and 0..1000000 fall back to their defaults.
       operationId: getApiV1Duplicates
       parameters:
         - name: min_score
@@ -1480,6 +1480,10 @@ paths:
           schema:
             type: string
             default: ""
+        - name: exact_only
+          in: query
+          schema:
+            type: boolean
         - name: limit
           in: query
           schema:
@@ -7245,7 +7249,8 @@ components:
       type: object
       description: |-
         DuplicatePairListResponse is one page of open candidate pairs: results carries the pairs ordered by
-        exact Jaccard descending and total the open-pair count across all pages under the same filters.
+        exact Jaccard descending, total the open-pair count across all pages under the same filters, scan the
+        latest sweep status and threshold the configured fuzzy-match minimum.
       properties:
         results:
           anyOf:
@@ -7253,39 +7258,66 @@ components:
               items:
                 $ref: '#/components/schemas/DuplicatePairResponse'
             - type: "null"
+        scan:
+          $ref: '#/components/schemas/DuplicateScanStatusResponse'
+        threshold:
+          type: number
         total:
           type: integer
       required:
         - results
         - total
+        - scan
+        - threshold
     DuplicatePairResponse:
       type: object
       description: |-
         DuplicatePairResponse is one open candidate duplicate pair as the API shows it: both documents' identity
-        and size, the per-signal scores, the exact-identity tier flags, and the review cluster the pair belongs
-        to within the returned page. AuthorJaccard is null when either document carries no author data.
+        and metadata, the per-signal scores, the exact-identity tier flags, and the review group the pair belongs
+        to across the whole filtered open queue. AuthorJaccard is null when either document carries no author
+        data; CreatedAt is null when the document row carries no creation time.
       properties:
         author_jaccard:
           anyOf:
             - type: number
             - type: "null"
-        cluster:
-          type: integer
         containment:
           type: number
         detector_fingerprint:
           type: string
-        doc_a_char_count:
+        doc_a_created_at:
+          anyOf:
+            - type: string
+              format: date-time
+            - type: "null"
+        doc_a_file_size:
           type: integer
+        doc_a_has_thumbnail:
+          type: boolean
         doc_a_id:
+          type: integer
+        doc_a_original_type:
+          type: string
+        doc_a_page_count:
           type: integer
         doc_a_title:
           type: string
         doc_a_uuid:
           type: string
-        doc_b_char_count:
+        doc_b_created_at:
+          anyOf:
+            - type: string
+              format: date-time
+            - type: "null"
+        doc_b_file_size:
           type: integer
+        doc_b_has_thumbnail:
+          type: boolean
         doc_b_id:
+          type: integer
+        doc_b_original_type:
+          type: string
+        doc_b_page_count:
           type: integer
         doc_b_title:
           type: string
@@ -7294,6 +7326,12 @@ components:
         first_seen_at:
           type: string
           format: date-time
+        group_docs:
+          type: integer
+        group_id:
+          type: integer
+        group_pairs:
+          type: integer
         id:
           type: integer
         jaccard:
@@ -7311,15 +7349,25 @@ components:
           type: number
       required:
         - id
-        - cluster
+        - group_id
+        - group_docs
+        - group_pairs
         - doc_a_id
         - doc_a_uuid
         - doc_a_title
-        - doc_a_char_count
+        - doc_a_original_type
+        - doc_a_file_size
+        - doc_a_page_count
+        - doc_a_created_at
+        - doc_a_has_thumbnail
         - doc_b_id
         - doc_b_uuid
         - doc_b_title
-        - doc_b_char_count
+        - doc_b_original_type
+        - doc_b_file_size
+        - doc_b_page_count
+        - doc_b_created_at
+        - doc_b_has_thumbnail
         - jaccard
         - containment
         - title_jaccard
@@ -7330,6 +7378,26 @@ components:
         - detector_fingerprint
         - first_seen_at
         - last_seen_at
+    DuplicateScanStatusResponse:
+      type: object
+      description: |-
+        DuplicateScanStatusResponse is the sweep status block of the pair list: idle when no sweep is live,
+        queued or running otherwise, with the live batch id (empty when idle) and the completion time of the
+        latest completed sweep (null when none completed yet).
+      properties:
+        batch_id:
+          type: string
+        last_completed_at:
+          anyOf:
+            - type: string
+              format: date-time
+            - type: "null"
+        state:
+          type: string
+      required:
+        - state
+        - batch_id
+        - last_completed_at
     DuplicatesConfigResponse:
       type: object
       description: DuplicatesConfigResponse is the duplicates section's API view.

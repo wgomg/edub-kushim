@@ -20,15 +20,17 @@ JOIN document da ON da.id = o.doc_a_id
 JOIN document db ON db.id = o.doc_b_id
 WHERE ($1::text = '' OR da.title ILIKE $1::text OR db.title ILIKE $1::text)
   AND o.jaccard >= $2::double precision
+  AND (NOT $3::boolean OR o.same_md5 OR o.same_sha512 OR o.same_text_hash)
 `
 
 type CountOpenDocumentDuplicatePairsParams struct {
 	TitlePattern string
 	MinJaccard   float64
+	ExactOnly    bool
 }
 
 func (q *Queries) CountOpenDocumentDuplicatePairs(ctx context.Context, arg CountOpenDocumentDuplicatePairsParams) (int64, error) {
-	row := q.db.QueryRowContext(ctx, countOpenDocumentDuplicatePairs, arg.TitlePattern, arg.MinJaccard)
+	row := q.db.QueryRowContext(ctx, countOpenDocumentDuplicatePairs, arg.TitlePattern, arg.MinJaccard, arg.ExactOnly)
 	var total int64
 	err := row.Scan(&total)
 	return total, err
@@ -292,10 +294,61 @@ func (q *Queries) ListLiveDocumentsForDuplicateScan(ctx context.Context, arg Lis
 	return items, nil
 }
 
+const listOpenDocumentDuplicatePairIDs = `-- name: ListOpenDocumentDuplicatePairIDs :many
+SELECT o.doc_a_id, o.doc_b_id
+FROM open_document_duplicate_pair o
+JOIN document da ON da.id = o.doc_a_id
+JOIN document db ON db.id = o.doc_b_id
+WHERE ($1::text = '' OR da.title ILIKE $1::text OR db.title ILIKE $1::text)
+  AND o.jaccard >= $2::double precision
+  AND (NOT $3::boolean OR o.same_md5 OR o.same_sha512 OR o.same_text_hash)
+ORDER BY o.jaccard DESC, o.id ASC
+`
+
+type ListOpenDocumentDuplicatePairIDsParams struct {
+	TitlePattern string
+	MinJaccard   float64
+	ExactOnly    bool
+}
+
+type ListOpenDocumentDuplicatePairIDsRow struct {
+	DocAID int64
+	DocBID int64
+}
+
+func (q *Queries) ListOpenDocumentDuplicatePairIDs(ctx context.Context, arg ListOpenDocumentDuplicatePairIDsParams) ([]ListOpenDocumentDuplicatePairIDsRow, error) {
+	rows, err := q.db.QueryContext(ctx, listOpenDocumentDuplicatePairIDs, arg.TitlePattern, arg.MinJaccard, arg.ExactOnly)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListOpenDocumentDuplicatePairIDsRow
+	for rows.Next() {
+		var i ListOpenDocumentDuplicatePairIDsRow
+		if err := rows.Scan(&i.DocAID, &i.DocBID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listOpenDocumentDuplicatePairs = `-- name: ListOpenDocumentDuplicatePairs :many
 SELECT o.id, o.doc_a_id, o.doc_b_id,
-       da.document_id AS doc_a_uuid, da.title AS doc_a_title, da.char_count AS doc_a_char_count,
-       db.document_id AS doc_b_uuid, db.title AS doc_b_title, db.char_count AS doc_b_char_count,
+       da.document_id AS doc_a_uuid, da.title AS doc_a_title,
+       da.original_type AS doc_a_original_type, da.file_size AS doc_a_file_size,
+       da.page_count AS doc_a_page_count, da.created_at AS doc_a_created_at,
+       da.has_thumbnail AS doc_a_has_thumbnail,
+       db.document_id AS doc_b_uuid, db.title AS doc_b_title,
+       db.original_type AS doc_b_original_type, db.file_size AS doc_b_file_size,
+       db.page_count AS doc_b_page_count, db.created_at AS doc_b_created_at,
+       db.has_thumbnail AS doc_b_has_thumbnail,
        o.jaccard, o.containment, o.title_jaccard, o.author_jaccard,
        o.same_md5, o.same_sha512, o.same_text_hash, o.detector_fingerprint,
        o.first_seen_at, o.last_seen_at
@@ -304,13 +357,15 @@ JOIN document da ON da.id = o.doc_a_id
 JOIN document db ON db.id = o.doc_b_id
 WHERE ($1::text = '' OR da.title ILIKE $1::text OR db.title ILIKE $1::text)
   AND o.jaccard >= $2::double precision
+  AND (NOT $3::boolean OR o.same_md5 OR o.same_sha512 OR o.same_text_hash)
 ORDER BY o.jaccard DESC, o.id ASC
-LIMIT $4 OFFSET $3
+LIMIT $5 OFFSET $4
 `
 
 type ListOpenDocumentDuplicatePairsParams struct {
 	TitlePattern string
 	MinJaccard   float64
+	ExactOnly    bool
 	OffsetCount  int32
 	LimitCount   int32
 }
@@ -321,10 +376,18 @@ type ListOpenDocumentDuplicatePairsRow struct {
 	DocBID              int64
 	DocAUuid            string
 	DocATitle           string
-	DocACharCount       int32
+	DocAOriginalType    string
+	DocAFileSize        int64
+	DocAPageCount       int32
+	DocACreatedAt       sql.NullTime
+	DocAHasThumbnail    bool
 	DocBUuid            string
 	DocBTitle           string
-	DocBCharCount       int32
+	DocBOriginalType    string
+	DocBFileSize        int64
+	DocBPageCount       int32
+	DocBCreatedAt       sql.NullTime
+	DocBHasThumbnail    bool
 	Jaccard             float64
 	Containment         float64
 	TitleJaccard        float64
@@ -341,6 +404,7 @@ func (q *Queries) ListOpenDocumentDuplicatePairs(ctx context.Context, arg ListOp
 	rows, err := q.db.QueryContext(ctx, listOpenDocumentDuplicatePairs,
 		arg.TitlePattern,
 		arg.MinJaccard,
+		arg.ExactOnly,
 		arg.OffsetCount,
 		arg.LimitCount,
 	)
@@ -357,10 +421,18 @@ func (q *Queries) ListOpenDocumentDuplicatePairs(ctx context.Context, arg ListOp
 			&i.DocBID,
 			&i.DocAUuid,
 			&i.DocATitle,
-			&i.DocACharCount,
+			&i.DocAOriginalType,
+			&i.DocAFileSize,
+			&i.DocAPageCount,
+			&i.DocACreatedAt,
+			&i.DocAHasThumbnail,
 			&i.DocBUuid,
 			&i.DocBTitle,
-			&i.DocBCharCount,
+			&i.DocBOriginalType,
+			&i.DocBFileSize,
+			&i.DocBPageCount,
+			&i.DocBCreatedAt,
+			&i.DocBHasThumbnail,
 			&i.Jaccard,
 			&i.Containment,
 			&i.TitleJaccard,
