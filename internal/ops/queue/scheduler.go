@@ -13,6 +13,7 @@ import (
 	"github.com/wgomg/edub-kushim/internal/config"
 	"github.com/wgomg/edub-kushim/internal/database"
 	"github.com/wgomg/edub-kushim/internal/documents/consumption"
+	"github.com/wgomg/edub-kushim/internal/documents/dupscan"
 	"github.com/wgomg/edub-kushim/internal/log"
 	"github.com/wgomg/edub-kushim/internal/service"
 	"github.com/wgomg/edub-kushim/internal/tags/curation"
@@ -21,9 +22,9 @@ import (
 )
 
 // The schedule names scheduled batches carry in batch.schedule. Mirror, thumbnail backfill, the tag
-// passes and the tag maintenance routine keep the interim names batches already carry, so their due-ness
-// continues from the last terminal run; backup names are per mode, so each configured mode keeps its own
-// cadence.
+// passes, the tag maintenance routine and the duplicate sweep keep the interim names batches already
+// carry, so their due-ness continues from the last terminal run; backup names are per mode, so each
+// configured mode keeps its own cadence.
 const (
 	scheduleMirror            = "mirror"
 	scheduleThumbnailBackfill = "thumbnail-backfill"
@@ -32,6 +33,7 @@ const (
 	scheduleTagSplitReask     = "tagsplitreask"
 	scheduleTagAudit          = "tagaudit"
 	scheduleTagMaintenance    = "tagmaintenance"
+	scheduleDupScan           = "dupscan"
 
 	backupSchedulePrefix = "backup:"
 )
@@ -60,9 +62,9 @@ func (e schedulerEntry) label() string {
 }
 
 // entriesFor returns the entry table of the current configuration: one backup entry per configured mode
-// plus the fixed mirror, thumbnail-backfill and tag-pass entries, then the unnamed inbox-polling entry.
-// It runs on every evaluation, so enabled predicates, timings and producers read the freshly reloaded
-// configuration instead of values captured at daemon start.
+// plus the fixed mirror, thumbnail-backfill, tag-pass and duplicate-sweep entries, then the unnamed
+// inbox-polling entry. It runs on every evaluation, so enabled predicates, timings and producers read the
+// freshly reloaded configuration instead of values captured at daemon start.
 func entriesFor(cfg *config.Config) []schedulerEntry {
 	entries := make([]schedulerEntry, 0, len(cfg.Backup.Schedules)+8)
 	if cfg.Backup.Enabled {
@@ -169,6 +171,19 @@ func entriesFor(cfg *config.Config) []schedulerEntry {
 			},
 			produce: func(context.Context, *config.Config, *database.Client, *log.Logger) ([]task.TaskSpec, error) {
 				return curation.MaintenanceSpecs(), nil
+			},
+		},
+		schedulerEntry{
+			name:   scheduleDupScan,
+			origin: types.Batch.Origin.Schedule,
+			enabled: func(cfg *config.Config) bool {
+				return cfg.Duplicates.Enabled
+			},
+			timing: func(cfg *config.Config) backup.ScheduleTiming {
+				return backup.ScheduleTiming{Interval: cfg.Duplicates.Interval, Time: cfg.Duplicates.Time}
+			},
+			produce: func(context.Context, *config.Config, *database.Client, *log.Logger) ([]task.TaskSpec, error) {
+				return []task.TaskSpec{dupscan.SweepSpec()}, nil
 			},
 		},
 	)

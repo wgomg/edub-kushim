@@ -273,6 +273,7 @@ TEST_PKGS := \
 	./internal/documents/storage/ \
 	./internal/documents/converter/ \
 	./internal/documents/pdfoptimizer/ \
+	./internal/documents/dupscan/ \
 	./internal/auth/ \
 	./internal/api/ \
 	./internal/api/wizard/ \
@@ -328,6 +329,7 @@ TEST_DB_PKGS := \
 	./internal/api/handlers/ \
 	./internal/ops/dispatch/ \
 	./internal/documents/consumption/ \
+	./internal/documents/dupscan/ \
 	./internal/ops/configtask/
 
 test-db:

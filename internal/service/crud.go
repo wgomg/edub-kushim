@@ -15,6 +15,7 @@ type CrudServices struct {
 	ReEnrich          *ReEnrich
 	ThumbnailBackfill *ThumbnailBackfill
 	Trash             *Trash
+	Duplicates        *Duplicates
 }
 
 // Close releases every member service that owns resources and returns the

@@ -622,6 +622,28 @@ export const api = {
 		moveAllToInbox: () => requestRaw('/api/v1/orphaned/move-to-inbox-all', { method: 'POST' })
 	},
 
+	duplicates: {
+		list: (params = {}) => {
+			const query = new URLSearchParams();
+			for (const [key, value] of Object.entries(params)) {
+				if (value !== undefined && value !== null && value !== '') query.set(key, value);
+			}
+			return request(`/api/v1/duplicates?${query}`).then((data) => ({
+				results: data?.results ?? [],
+				total: data?.total ?? 0
+			}));
+		},
+
+		scan: () => requestRaw('/api/v1/duplicates/scan', { method: 'POST' }),
+
+		decide: (docAId, docBId, action) =>
+			requestRaw('/api/v1/duplicates/decision', {
+				method: 'POST',
+				headers: { 'Content-Type': 'application/json' },
+				body: JSON.stringify({ doc_a_id: docAId, doc_b_id: docBId, action })
+			})
+	},
+
 	trash: {
 		list: (limit = 50, offset = 0, signal) =>
 			request(`/api/v1/trash?limit=${limit}&offset=${offset}`, { signal }).then((data) => ({

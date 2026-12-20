@@ -216,6 +216,7 @@ const (
 	TaskTypeMigrateStorage TaskType = "migrate-storage"
 	TaskTypeTagrejudge     TaskType = "tagrejudge"
 	TaskTypeTagsplitreask  TaskType = "tagsplitreask"
+	TaskTypeDupscan        TaskType = "dupscan"
 )
 
 func (e *TaskType) Scan(src interface{}) error {
@@ -271,6 +272,11 @@ type BatchOwner struct {
 	DispatcherID  uuid.NullUUID
 }
 
+type DecidedDocumentDuplicatePair struct {
+	DocAID int64
+	DocBID int64
+}
+
 type DeletedTag struct {
 	Name      string
 	Kind      string
@@ -300,6 +306,41 @@ type Document struct {
 	HasThumbnail     bool
 	ProcessedSize    int64
 	TextHash         sql.NullString
+}
+
+type DocumentDuplicateLatestReview struct {
+	DocAID    int64
+	DocBID    int64
+	Outcome   string
+	TextHashA string
+	TextHashB string
+	CreatedAt time.Time
+}
+
+type DocumentDuplicatePair struct {
+	ID                  int64
+	DocAID              int64
+	DocBID              int64
+	Jaccard             float64
+	Containment         float64
+	TitleJaccard        float64
+	AuthorJaccard       sql.NullFloat64
+	SameMd5             bool
+	SameSha512          bool
+	SameTextHash        bool
+	DetectorFingerprint string
+	FirstSeenAt         time.Time
+	LastSeenAt          time.Time
+}
+
+type DocumentDuplicateReview struct {
+	ID        int64
+	DocAID    int64
+	DocBID    int64
+	Outcome   string
+	TextHashA string
+	TextHashB string
+	CreatedAt time.Time
 }
 
 type DocumentPeople struct {
@@ -373,6 +414,22 @@ type OpenCoverageFlag struct {
 	Class      string
 	Source     string
 	CreatedAt  time.Time
+}
+
+type OpenDocumentDuplicatePair struct {
+	ID                  int64
+	DocAID              int64
+	DocBID              int64
+	Jaccard             float64
+	Containment         float64
+	TitleJaccard        float64
+	AuthorJaccard       sql.NullFloat64
+	SameMd5             bool
+	SameSha512          bool
+	SameTextHash        bool
+	DetectorFingerprint string
+	FirstSeenAt         time.Time
+	LastSeenAt          time.Time
 }
 
 type OrphanedFile struct {

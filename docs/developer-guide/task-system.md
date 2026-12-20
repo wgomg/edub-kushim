@@ -18,7 +18,7 @@ runs in forked CLI commands).
 | `internal/ops/dispatch` | The dispatcher and launcher. One queue claimant per daemon; forks one executor per batch. |
 | `internal/ops/queue` | The `kushim queue` daemon: notify loop, declarative scheduler, reclamation. |
 | `internal/ops/consume` | The ingest batch executor (`RunClaimedBatch`), the shared batch-mode entry, and the consume CLI. |
-| `internal/ops/cli` | The batch-mode CLIs: enrich, thumbnails, backup, mirror, migrate, the five tag passes, and `tagrejudge`. |
+| `internal/ops/cli` | The batch-mode CLIs: enrich, thumbnails, backup, mirror, migrate, the five tag passes, `tagrejudge` and `dupscan`. |
 | `internal/types` | The closed vocabulary: task types, statuses, lock names, per-type declarations, the batch enum. |
 
 Two processes matter: the **launcher** claims a batch, inserts its lease, acquires its
@@ -574,6 +574,7 @@ Key formats in use:
 | backup | `backup:<mode>:<UTC date>` (mode defaults to `full`) |
 | mirror | `mirror:<UTC date>` |
 | tag passes | fixed per type: `tagreconcile`, `tagidentity`, `tagaudit`, `tagsplitreask` |
+| dupscan | fixed: `dupscan` (one live full-corpus sweep) |
 | tagmeasure | payload-derived: `tagmeasure` scope-less, `tagmeasure:<scope>` inside a composite batch (one live sweep per family) |
 | tagrejudge | payload-derived: `tagrejudge:<tag_id>:<scope>` (one live re-judge per tag and scope) |
 | maintenance routine | both measurement sweeps under `tagmeasure:tagmaintenance`; each chained pass under its routine-scoped `tagmaintenance:<pass>` key at activation |
@@ -740,8 +741,8 @@ holder refreshes through 5-minute heartbeats. The two-level rule:
   batch-held locks promptly; the window is the manual holder's only mechanism).
 - `task.RunBatch` owns the lock-holding lifecycle: it starts the heartbeat and the drain
   for a batch whose types declare holds (§6) and dispatches pure handlers from its
-  worker sets. The backup handler and the tag task handlers — the five passes and
-  `tagrejudge` — are work functions under it; the `migrate-db` and `migrate-storage`
+  worker sets. The backup handler, the tag task handlers — the five passes and `tagrejudge` — and the
+  duplicate-scan handler are work functions under it; the `migrate-db` and `migrate-storage`
   handlers drain nothing themselves (the run has drained), and the work happens after
   claim and before settle.
 
@@ -783,7 +784,7 @@ configuration the daemon runs (watcher-applied, §5). Entries are type-blind: a 
 returns any task set, chained waiting children included, exactly like the ingest
 producers, and the enqueue validates it; the entry itself carries no task type. The table
 carries one entry per configured backup mode (names `backup:<mode>`, after the dedup-key
-vocabulary) plus mirror, thumbnail-backfill and the five tag passes (their earlier
+vocabulary) plus mirror, thumbnail-backfill, the five tag passes and the duplicate sweep (their earlier
 schedule names, so scheduled batches already in the table keep anchoring their cadence),
 and one unnamed entry for the inbox poll: origin `polling`, no schedule name, enabled by
 `consumer.polling` (flag plus active windows), due on a plain interval —

@@ -148,6 +148,11 @@ var commandSets = map[string]map[string]Command{
 			Description: "Re-ask the split gate's cached abstentions so a stale deferral stops withholding a compound",
 			Handler:     tagSplitReaskHandler,
 		},
+		"dupscan": {
+			Name:        "dupscan",
+			Description: "Scan live documents for content-similar duplicate pairs",
+			Handler:     dupScanHandler,
+		},
 		"tagmaintenance": {
 			Name:        "tagmaintenance",
 			Description: "Run the tag maintenance routine: split re-ask, reconcile, identity, audit and measure",

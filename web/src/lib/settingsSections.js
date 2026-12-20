@@ -40,6 +40,17 @@ export const SETTINGS_SECTIONS = [
 		keywords: 'files database postgres trash retention migration'
 	},
 	{
+		id: 'duplicates',
+		path: '/settings/duplicates',
+		title: 'Duplicates',
+		group: 'Pipeline',
+		number: '5',
+		short: 'Near-duplicate detection',
+		description: 'Content-similarity duplicate scan: schedule and review threshold.',
+		keywords:
+			'duplicate duplicates dedup similarity near-duplicate scan minhash jaccard threshold review'
+	},
+	{
 		id: 'models',
 		path: '/settings/models',
 		title: 'AI providers & models',

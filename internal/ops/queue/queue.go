@@ -20,6 +20,7 @@ import (
 	"github.com/wgomg/edub-kushim/internal/config"
 	"github.com/wgomg/edub-kushim/internal/database"
 	"github.com/wgomg/edub-kushim/internal/documents/consumption"
+	"github.com/wgomg/edub-kushim/internal/documents/dupscan"
 	"github.com/wgomg/edub-kushim/internal/ops/container"
 	"github.com/wgomg/edub-kushim/internal/ops/dispatch"
 	"github.com/wgomg/edub-kushim/internal/ops/flags"
@@ -145,6 +146,7 @@ func Run(c *container.Container, args []string) error {
 		types.Task.Type.TagAudit:      {DedupKey: task.ConstantDedupKey(curation.TagAuditDedupKey)},
 		types.Task.Type.TagSplitReask: {DedupKey: task.ConstantDedupKey(curation.TagSplitReaskDedupKey)},
 		types.Task.Type.TagRejudge:    {DedupKey: curation.TagRejudgeDedupKey},
+		types.Task.Type.DupScan:       {DedupKey: task.ConstantDedupKey(dupscan.DupScanDedupKey)},
 	})
 	if err != nil {
 		return fmt.Errorf("task catalog: %w", err)

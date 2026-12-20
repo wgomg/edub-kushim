@@ -59,6 +59,7 @@ var lockDeclarations = map[TaskType]LockDeclaration{
 	Task.Type.TagAudit:       {Holds: []LockName{LockMaintenance}},
 	Task.Type.TagRejudge:     {Holds: []LockName{LockMaintenance}},
 	Task.Type.TagSplitReask:  {Holds: []LockName{LockMaintenance}},
+	Task.Type.DupScan:        {Holds: []LockName{LockMaintenance}},
 	Task.Type.MigrateDB:      {Holds: []LockName{LockMaintenance}},
 	Task.Type.MigrateStorage: {Holds: []LockName{LockMaintenance}, WaitsFor: []LockName{LockStorage}},
 }
@@ -152,6 +153,7 @@ var Task = struct {
 		TagAudit       TaskType
 		TagRejudge     TaskType
 		TagSplitReask  TaskType
+		DupScan        TaskType
 	}
 	Status struct {
 		Pending    TaskStatus
@@ -178,6 +180,7 @@ var Task = struct {
 		TagAudit       TaskType
 		TagRejudge     TaskType
 		TagSplitReask  TaskType
+		DupScan        TaskType
 	}{
 		Consume:        "consume",
 		Enrich:         "enrich",
@@ -193,6 +196,7 @@ var Task = struct {
 		TagAudit:       "tagaudit",
 		TagRejudge:     "tagrejudge",
 		TagSplitReask:  "tagsplitreask",
+		DupScan:        "dupscan",
 	},
 	Status: struct {
 		Pending    TaskStatus
@@ -479,6 +483,7 @@ var allTaskTypes = []TaskType{
 	Task.Type.TagAudit,
 	Task.Type.TagRejudge,
 	Task.Type.TagSplitReask,
+	Task.Type.DupScan,
 }
 
 var allTaskStatuses = []TaskStatus{

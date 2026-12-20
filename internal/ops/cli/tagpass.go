@@ -20,10 +20,10 @@ type tagPassStep struct {
 	handler task.Handler
 }
 
-// resolveTagPassSelection validates the batch selector and the execution token's shape before anything
+// resolveBatchSelection validates the batch selector and the execution token's shape before anything
 // touches the database. A batch-mode invocation must carry the token; a tokenless selector refuses and
 // points at batch run.
-func resolveTagPassSelection(batchID, execToken string) (string, string, error) {
+func resolveBatchSelection(batchID, execToken string) (string, string, error) {
 	if batchID == "" && execToken == "" {
 		return "", "", nil
 	}
@@ -36,9 +36,10 @@ func resolveTagPassSelection(batchID, execToken string) (string, string, error) 
 	return batchID, execToken, nil
 }
 
-// runTagPassBatch executes one claimed tag batch in this child: the dispatcher claim acquired the maintenance
-// lock, the handler runs in the registered single-type registry, and its report lands on the task row.
-func runTagPassBatch(c *container.Container, batchID, execTokenParam string, taskType types.TaskType, handler task.Handler) error {
+// runSingleTypeBatch executes one claimed single-type batch in this child: the dispatcher claim acquired
+// the maintenance lock, the handler runs in the registered single-type registry, and its report lands on
+// the task row.
+func runSingleTypeBatch(c *container.Container, batchID, execTokenParam string, taskType types.TaskType, handler task.Handler) error {
 	client, err := c.GetClient()
 	if err != nil {
 		return fmt.Errorf("database: %w", err)

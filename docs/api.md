@@ -2021,6 +2021,57 @@ The bytes are generated, not authored: never edit them by hand.
 | 200 | [HealthResponse](#healthresponse) |
 | 500 | string |
 
+### Other
+
+#### `GET /api/v1/duplicates`
+
+List serves one page of open candidate duplicate pairs ordered by exact Jaccard descending.
+
+The optional q narrows to pairs where either document's title contains the text, min_score drops pairs below that exact Jaccard, and limit/offset page the result: limit defaults to 50, and limit or offset values outside 1..100 and 0..1000000 fall back to their defaults.
+
+| Parameter | In | Type | Required | Default |
+|---|---|---|---|---|
+| `min_score` | query | string | no | "" |
+| `q` | query | string | no | "" |
+| `limit` | query | integer | no | `50` |
+| `offset` | query | integer | no | `0` |
+
+| Status | Body |
+|---|---|
+| 200 | [DuplicatePairListResponse](#duplicatepairlistresponse) |
+| 400 | object |
+| 404 | no body |
+| 409 | object |
+| 500 | string |
+
+#### `POST /api/v1/duplicates/decision`
+
+Decide records the operator's review outcome for one open candidate pair and answers 204.
+
+Unknown actions and malformed bodies answer 400, a pair that is not an open candidate 404, and a pair already decided against unchanged text 409.
+
+Request body (required) (`application/json`): [DuplicateDecisionRequest](#duplicatedecisionrequest)
+
+| Status | Body |
+|---|---|
+| 204 | no body |
+| 400 | object |
+| 404 | no body |
+| 409 | object |
+| 500 | string |
+
+#### `POST /api/v1/duplicates/scan`
+
+Scan queues one on-demand duplicate sweep and answers 202 with its batch id; a sweep already queued or running holds the constant dedup key and answers 409.
+
+| Status | Body |
+|---|---|
+| 202 | object |
+| 400 | object |
+| 404 | no body |
+| 409 | object |
+| 500 | string |
+
 ## Schemas
 
 ### APIKeyStatusResponse
@@ -2276,6 +2327,7 @@ ConfigResponse is the full configuration as the API shows it: every section view
 | `backup` | [BackupConfigResponse](#backupconfigresponse) | yes |
 | `consumer` | [ConsumerConfigResponse](#consumerconfigresponse) | yes |
 | `database` | [DatabaseConfigResponse](#databaseconfigresponse) | yes |
+| `duplicates` | [DuplicatesConfigResponse](#duplicatesconfigresponse) | yes |
 | `enricher` | [EnricherConfigResponse](#enricherconfigresponse) | yes |
 | `knowledgebase` | [KnowledgeBaseConfigResponse](#knowledgebaseconfigresponse) | yes |
 | `mirror` | [MirrorConfigResponse](#mirrorconfigresponse) | yes |
@@ -2626,6 +2678,63 @@ DocxOdtConverterResponse is the converter section's API view.
 | `binary` | string | yes |
 | `enabled` | boolean | yes |
 | `timeout` | integer | yes |
+
+### DuplicateDecisionRequest
+
+DuplicateDecisionRequest is the body of a review decision: the pair's internal document ids in either order and the action, keep_a, keep_b or not_duplicate.
+
+| Field | Type | Required |
+|---|---|---|
+| `action` | string | yes |
+| `doc_a_id` | integer | yes |
+| `doc_b_id` | integer | yes |
+
+### DuplicatePairListResponse
+
+DuplicatePairListResponse is one page of open candidate pairs: results carries the pairs ordered by exact Jaccard descending and total the open-pair count across all pages under the same filters.
+
+| Field | Type | Required |
+|---|---|---|
+| `results` | array of [DuplicatePairResponse](#duplicatepairresponse) (nullable) | yes |
+| `total` | integer | yes |
+
+### DuplicatePairResponse
+
+DuplicatePairResponse is one open candidate duplicate pair as the API shows it: both documents' identity and size, the per-signal scores, the exact-identity tier flags, and the review cluster the pair belongs to within the returned page. AuthorJaccard is null when either document carries no author data.
+
+| Field | Type | Required |
+|---|---|---|
+| `author_jaccard` | number (nullable) | yes |
+| `cluster` | integer | yes |
+| `containment` | number | yes |
+| `detector_fingerprint` | string | yes |
+| `doc_a_char_count` | integer | yes |
+| `doc_a_id` | integer | yes |
+| `doc_a_title` | string | yes |
+| `doc_a_uuid` | string | yes |
+| `doc_b_char_count` | integer | yes |
+| `doc_b_id` | integer | yes |
+| `doc_b_title` | string | yes |
+| `doc_b_uuid` | string | yes |
+| `first_seen_at` | string (date-time) | yes |
+| `id` | integer | yes |
+| `jaccard` | number | yes |
+| `last_seen_at` | string (date-time) | yes |
+| `same_md5` | boolean | yes |
+| `same_sha512` | boolean | yes |
+| `same_text_hash` | boolean | yes |
+| `title_jaccard` | number | yes |
+
+### DuplicatesConfigResponse
+
+DuplicatesConfigResponse is the duplicates section's API view.
+
+| Field | Type | Required |
+|---|---|---|
+| `enabled` | boolean | yes |
+| `interval` | number | yes |
+| `threshold` | number | yes |
+| `time` | string | yes |
 
 ### EndpointStatus
 

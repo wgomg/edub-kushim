@@ -48,6 +48,9 @@
 	let storageSummary = $derived(
 		`${cfg.storage.migration_mode} · trash ${cfg.storage.trash.retention_days}d`
 	);
+	let duplicatesSummary = $derived(
+		`scan ${cfg.duplicates.enabled ? `every ${cfg.duplicates.interval}d` : 'off'} · J ≥ ${Number(cfg.duplicates.threshold).toFixed(2)}`
+	);
 	let enrichmentModel = $derived(
 		`${cfg.enricher.contentanalyzer.llm.provider || 'no provider'} / ${cfg.enricher.contentanalyzer.llm.model || 'no model'}`
 	);
@@ -84,6 +87,12 @@
 				tone: 'ok',
 				status: 'healthy',
 				summary: storageSummary
+			},
+			{
+				...SETTINGS_SECTION_BY_ID.duplicates,
+				tone: cfg.duplicates.enabled ? 'ok' : 'off',
+				status: cfg.duplicates.enabled ? 'scheduled' : 'off',
+				summary: duplicatesSummary
 			}
 		];
 	});

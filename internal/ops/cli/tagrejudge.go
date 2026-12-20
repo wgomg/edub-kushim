@@ -39,7 +39,7 @@ func tagRejudgeHandler(c *container.Container, args []string) error {
 		return fmt.Errorf("unknown flag(s): %v", rest)
 	}
 
-	batchID, execTokenParam, err := resolveTagPassSelection(batchID, execTokenParam)
+	batchID, execTokenParam, err := resolveBatchSelection(batchID, execTokenParam)
 	if err != nil {
 		return err
 	}
@@ -55,7 +55,7 @@ func tagRejudgeHandler(c *container.Container, args []string) error {
 	if err != nil {
 		return err
 	}
-	return runTagPassBatch(c, batchID, execTokenParam, types.Task.Type.TagRejudge, handler)
+	return runSingleTypeBatch(c, batchID, execTokenParam, types.Task.Type.TagRejudge, handler)
 }
 
 // newRejudgeHandler constructs the re-judge handler over the command's reconciler.

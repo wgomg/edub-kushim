@@ -35,7 +35,7 @@ The concurrent loops are:
 **Notification-driven consumption.** When any batch transitions to `status='queued'`, a Postgres trigger (`notify_batch_queued`) sends a `pg_notify` to the `batch_queued` channel; a dedicated `LISTEN` goroutine forwards the signal over a buffered channel, the daemon picks the batch up immediately (milliseconds): the dispatcher claims it — batch status, lease and resource holds in one guarded transaction — and forks the batch's owning task CLI:
 
 ```text
-kushim --executor consume|enrich|thumbnails|backup|mirror|tagreconcile|tagmeasure|tagidentity|tagaudit|tagrejudge|tagmaintenance|migrate --from-batch <id> --exec-token <token>
+kushim --executor consume|enrich|thumbnails|backup|mirror|tagreconcile|tagmeasure|tagidentity|tagaudit|tagrejudge|tagmaintenance|dupscan|migrate --from-batch <id> --exec-token <token>
 ```
 
 A mixed ingest batch resolves to `consume` by fixed precedence, and a batch made only of tag types chained by waiting successors — the maintenance routine — resolves to `tagmaintenance`. The child adopts the claim's lease.
@@ -78,7 +78,11 @@ contributes one entry per configured feature:
   `tagmaintenance` executor, which serves both the routine and those embedded chains.
 - **Manual triggers.** `POST /api/v1/tags/identity/reevaluate` enqueues an identity pass,
   `POST /api/v1/tags/audit/reevaluate` an audit, and `POST /api/v1/tags/{id}/rejudge` a single-tag
-  re-judge (the review queue's re-judge action).
+  re-judge (the review queue's re-judge action). `POST /api/v1/duplicates/scan` enqueues one
+  duplicate sweep, as does `kushim batch create dupscan`.
+- **Duplicate sweep.** With `duplicates.enabled`, a weekly pass streams the live documents'
+  extracted text, records scored candidate pairs and leaves the keep/trash/dismiss decision to the
+  operator; its schedule and threshold are in [configuration](manual/configuration.md#duplicates).
 
 Every entry's producer builds an ordinary task set — any task types, chained waiting children
 included, exactly like the ingest producers — and the enqueue validates it; the entries themselves
@@ -121,7 +125,7 @@ This process requires CGo (Tesseract/Hugot libraries) and should be started befo
 
 Pure Go binary (`CGO_ENABLED=0`) that handles HTTP requests. It:
 
-- Enqueues consume/enrich/thumbnail tasks when `POST /api/v1/consume` is called, creating batches with `status='queued'` (plus tag-identity/tag-audit runs from the review surfaces and `migrate-db`/`migrate-storage` batches from the config handler)
+- Enqueues consume/enrich/thumbnail tasks when `POST /api/v1/consume` is called, creating batches with `status='queued'` (plus tag-identity/tag-audit runs from the review surfaces, duplicate sweeps from `POST /api/v1/duplicates/scan`, and `migrate-db`/`migrate-storage` batches from the config handler)
 - The `kushim queue` daemon picks up queued batches and forks the batch's owning task CLI (`kushim --executor consume --from-batch <id>` for ingest batches, `kushim --executor migrate --from-batch` for migrations) for processing; `edub` never claims a batch
 - Watches `config.yaml` (5s poll): when the database connection settings changed on disk — after a `migrate-db` task persists them — it reconnects the whole server (services, task catalog/enqueuer, route handlers) to the new database; on connect failure it keeps the previous configuration. Storage directory changes (persisted by a `migrate-storage` task) are picked up the same way — the inbox scan and storage layout then use the new paths. Asset downloads (tessdata, Hugot model, knowledge base artifacts) are direct config updates started on the config save, not tasks.
 - Probes the matcher socket on startup (logs a warning if unreachable); tag CRUD is not blocked — embedding-store sync errors are logged and swallowed
@@ -576,9 +580,10 @@ environments or CI.
 
 The main web UI (`web/`) includes a **Settings** hub at `/settings` backed by the same
 `/wizard/config` API endpoints. The hub shows a health summary, a pipeline map (Intake →
-Processing → Enrichment → Storage) and destination rows grouped into Pipeline, Catalog and
+Processing → Enrichment → Storage → Duplicates) and destination rows grouped into Pipeline, Catalog and
 Operations; each destination is a focused page (`/settings/intake`, `/settings/processing`,
-`/settings/enrichment`, `/settings/models`, `/settings/storage`, `/settings/safety`,
+`/settings/enrichment`, `/settings/models`, `/settings/storage`, `/settings/duplicates`,
+`/settings/safety`,
 `/settings/access`, `/settings/system`) that renders one section component from
 `web/src/lib/components/settings/`. A settings-scoped layout owns the admin guard, a sticky
 header with the breadcrumb, an Essentials/Advanced detail level, a command palette (`/` or

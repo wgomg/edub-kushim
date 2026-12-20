@@ -40,6 +40,7 @@ The left sidebar lists, in order, with their role condition:
 | Dashboard | `/` | everyone |
 | Documents | `/documents` | everyone |
 | Orphaned & Errored | `/documents/orphaned` | editor+ |
+| Duplicates | `/documents/duplicates` | editor+ |
 | Trash | `/trash` | editor+ |
 | Tasks | `/tasks` | everyone |
 | Tags | `/tags` | everyone |
@@ -239,6 +240,7 @@ as a **hub** plus one focused page per area:
 | Enrichment | `/settings/enrichment` | content analyzer, tag matcher, knowledge base, adjudicator, lexical gate, quality, reconciliation, measurement, workers |
 | AI providers & models | `/settings/models` | the provider/model catalog (master–detail editor with form autofill) |
 | Storage | `/settings/storage` | directories, trash retention, database connection |
+| Duplicates | `/settings/duplicates` | duplicate-scan schedule and review threshold |
 | Safety | `/settings/safety` | backups (per-mode schedules), mirror |
 | Access | `/settings/access` | sign-in toggle, user management |
 | System | `/settings/system` | logging and rotation |
@@ -252,7 +254,7 @@ Legacy links still land correctly: old section hashes (`#intake` … `#system`) 
 
 `/settings` opens with a health summary, the toolchain overview (every external tool the
 pipeline calls, with availability badges, install hints, and an *N of M* counter), and the
-pipeline map — *How a Document Moves*: Intake → Processing → Enrichment → Storage, each with
+pipeline map — *How a Document Moves*: Intake → Processing → Enrichment → Storage → Duplicates, each with
 a status and click-through. Destination rows are grouped into **The pipeline**, **Catalog**
 (providers · models) and **Operations** (safety and system), and each area shows a pending
 badge while it has staged changes.

@@ -1,7 +1,7 @@
 // Package api is the REST server of edub: routing, auth middleware and role gates, the config watcher
 // driving hot rebuilds of the live handler set, the matcher client and the embedded SPA. edub never claims
-// or executes a batch: it enqueues migrations and tag tasks, and the queue daemon and the setup wizard are
-// the dispatchers.
+// or executes a batch: it enqueues migrations, tag and duplicate-scan tasks, and the queue daemon and the
+// setup wizard are the dispatchers.
 package api
 
 import (
@@ -21,6 +21,7 @@ import (
 	"github.com/wgomg/edub-kushim/internal/config"
 	"github.com/wgomg/edub-kushim/internal/database"
 	"github.com/wgomg/edub-kushim/internal/documents/consumption"
+	"github.com/wgomg/edub-kushim/internal/documents/dupscan"
 	"github.com/wgomg/edub-kushim/internal/enrichment"
 	"github.com/wgomg/edub-kushim/internal/llm"
 	"github.com/wgomg/edub-kushim/internal/llm/autofill"
@@ -116,6 +117,7 @@ func (s *Server) rebuild(client *database.Client) {
 		types.Task.Type.TagAudit:       {DedupKey: task.ConstantDedupKey(curation.TagAuditDedupKey)},
 		types.Task.Type.TagRejudge:     {DedupKey: curation.TagRejudgeDedupKey},
 		types.Task.Type.TagMeasure:     {DedupKey: tags.MeasureDedupKey},
+		types.Task.Type.DupScan:        {DedupKey: task.ConstantDedupKey(dupscan.DupScanDedupKey)},
 	})
 	if err != nil {
 		s.logger.Fatal("build task catalog: ", err)
@@ -127,6 +129,7 @@ func (s *Server) rebuild(client *database.Client) {
 
 	services.Trash = service.NewTrash(client, cfg, s.logger, services.Orphaned)
 	services.Trash.StartBackgroundPurge()
+	services.Duplicates = service.NewDuplicates(client, enqueuer, services.Trash)
 
 	services.ReEnrich = service.NewReEnrich(client.Queries, enqueuer)
 	services.ThumbnailBackfill = service.NewThumbnailBackfill(client.Queries, enqueuer)
@@ -269,6 +272,11 @@ func registerRoutes(
 	mux.Handle("POST /api/v1/orphaned/{id}/move-to-inbox", RequireRole(editor...)(http.HandlerFunc(orphanedHandler.MoveToInbox)))
 	mux.Handle("POST /api/v1/orphaned/delete-all", RequireRole(editor...)(http.HandlerFunc(orphanedHandler.DeleteAllOrphaned)))
 	mux.Handle("POST /api/v1/orphaned/move-to-inbox-all", RequireRole(editor...)(http.HandlerFunc(orphanedHandler.MoveAllToInbox)))
+
+	duplicatesHandler := handlers.NewDuplicatesHandler(services.Duplicates, logger)
+	mux.Handle("GET /api/v1/duplicates", RequireRole(viewer...)(http.HandlerFunc(duplicatesHandler.List)))
+	mux.Handle("POST /api/v1/duplicates/scan", RequireRole(editor...)(http.HandlerFunc(duplicatesHandler.Scan)))
+	mux.Handle("POST /api/v1/duplicates/decision", RequireRole(editor...)(http.HandlerFunc(duplicatesHandler.Decide)))
 
 	trashHandler := handlers.NewTrashHandler(logger, services.Trash, getConfig)
 	mux.Handle("GET /api/v1/trash", RequireRole(viewer...)(http.HandlerFunc(trashHandler.ListTrash)))

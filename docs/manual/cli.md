@@ -36,6 +36,7 @@ The task and batch status vocabulary used throughout is defined in
 | `kushim tagrejudge` | Re-run one judge over one stored tag (queued by the review queue) |
 | `kushim tagsplitreask` | Re-ask the split gate's cached abstentions |
 | `kushim tagmaintenance` | The full routine: measure → split re-ask → reconcile → identity → audit → measure |
+| `kushim dupscan` | Scan enriched documents for content-similar duplicates (batch mode only) |
 | `kushim config` | View and edit `config.yaml` values (git-style get/set) |
 | `kushim llm` | View and edit the provider and model catalogs |
 | `kushim user create` | Create a user with a role |
@@ -350,6 +351,7 @@ Supported tasks:
 | `enrich` | one or more document ids, or `--all` / `--limit N` (same oldest-first selection as the direct command) |
 | `thumbnails` | none (all missing); `--from-batch <id>` or `--document <id>` for a subset |
 | `tagreconcile`, `tagmeasure`, `tagidentity`, `tagaudit`, `tagsplitreask` | none |
+| `dupscan` | none — one full-corpus duplicate scan |
 | `tagmaintenance` | none — one batch chaining measure → split re-ask → reconcile → identity → audit → measure as waiting successors |
 | `migrate-db` | `--host <h> --port <p> --user <u> --password <p> --database <db> [--sslmode <mode>]` |
 | `migrate-storage` | `--storage-dir <dir>`, `--consumption-dir <dir>` (at least one) |

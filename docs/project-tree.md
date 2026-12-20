@@ -45,6 +45,7 @@ edub-kushim/
 │   ├── documents  # document domain: ingestion, storage, MIME, processing adapters
 │   │   ├── consumption  # processing engine and its task handlers
 │   │   ├── converter  # document-to-PDF conversion: LibreOffice DOCX/ODT, MuPDF EPUB
+│   │   ├── dupscan  # content-similarity duplicate detection task
 │   │   ├── mime  # MIME predicates, extension mapping, supported types
 │   │   ├── ocr  # OCR engines: gosseract, ocrmypdf, standalone pipeline
 │   │   ├── pdfoptimizer  # PDF optimization adapters
@@ -110,6 +111,7 @@ edub-kushim/
 │   │       ├── document-types  # document type management
 │   │       ├── documents  # document list: search, filters, saved searches
 │   │       │   ├── [id]  # document detail: PDF viewer and metadata editor
+│   │       │   ├── duplicates  # duplicate review: scored candidate pairs and decisions
 │   │       │   └── orphaned  # orphaned and errored file management
 │   │       ├── login  # login page
 │   │       ├── logs  # log viewer with per-daemon tabs
@@ -117,6 +119,7 @@ edub-kushim/
 │   │       ├── profile  # self-service profile and API keys
 │   │       ├── settings  # settings hub
 │   │       │   ├── access  # settings page: access and authentication
+│   │       │   ├── duplicates  # settings page: duplicate scan schedule and threshold
 │   │       │   ├── enrichment  # settings page: enrichment
 │   │       │   ├── intake  # settings page: intake and polling
 │   │       │   ├── models  # settings page: AI providers and models

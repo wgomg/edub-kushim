@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/wgomg/edub-kushim/internal/database"
+	"github.com/wgomg/edub-kushim/internal/documents/dupscan"
 	"github.com/wgomg/edub-kushim/internal/task"
 	"github.com/wgomg/edub-kushim/internal/testutil"
 	"github.com/wgomg/edub-kushim/internal/types"
@@ -89,6 +90,7 @@ func newServiceEnqueuer(_ *testing.T, client *database.Client) *task.Enqueuer {
 		types.Task.Type.Thumbnail:     {Type: types.Task.Type.Thumbnail, DedupKey: thumbnailKey},
 		types.Task.Type.ThumbBackfill: {Type: types.Task.Type.ThumbBackfill, DedupKey: thumbnailKey},
 		types.Task.Type.TagMeasure:    {Type: types.Task.Type.TagMeasure, DedupKey: task.ConstantDedupKey("tagmeasure")},
+		types.Task.Type.DupScan:       {Type: types.Task.Type.DupScan, DedupKey: task.ConstantDedupKey(dupscan.DupScanDedupKey)},
 	}}
 	return task.NewEnqueuer(client, catalog)
 }

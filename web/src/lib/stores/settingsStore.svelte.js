@@ -44,6 +44,7 @@ function ensureAll() {
 	ensureTagMeasureBlock();
 	ensureTagAuditBlock();
 	ensureTagMaintenanceBlock();
+	ensureDuplicatesBlock();
 	ensureTagAdjudicatorBlock();
 	ensureTagLexicalGateBlock();
 	ensureTagQualityBlock();
@@ -162,6 +163,12 @@ function ensureTagMaintenanceBlock() {
 	if (!cfg.enricher) cfg.enricher = {};
 	if (cfg.enricher.tag_maintenance) return;
 	cfg.enricher.tag_maintenance = { enabled: false, interval: 7, time: '02:00' };
+}
+
+function ensureDuplicatesBlock() {
+	if (!cfg) return;
+	if (cfg.duplicates) return;
+	cfg.duplicates = { enabled: true, interval: 7, time: '03:00', threshold: 0.5 };
 }
 
 function ensureTagAdjudicatorBlock() {
@@ -361,6 +368,10 @@ function bodyFromConfig() {
 		'enricher.tag_maintenance.enabled': cfg.enricher.tag_maintenance.enabled,
 		'enricher.tag_maintenance.interval': Number(cfg.enricher.tag_maintenance.interval),
 		'enricher.tag_maintenance.time': cfg.enricher.tag_maintenance.time,
+		'duplicates.enabled': cfg.duplicates.enabled,
+		'duplicates.interval': Number(cfg.duplicates.interval),
+		'duplicates.time': cfg.duplicates.time,
+		'duplicates.threshold': Number(cfg.duplicates.threshold),
 		'storage.consumption_dir': cfg.storage.consumption_dir,
 		'storage.storage_dir': cfg.storage.storage_dir,
 		'storage.migration_mode': cfg.storage.migration_mode,
@@ -401,6 +412,7 @@ function groupOfKey(key) {
 	if (key === 'server.auth_enabled') return 'access';
 	if (key.startsWith('enricher.') || key.startsWith('knowledgebase.')) return 'enrichment';
 	if (key.startsWith('storage.') || key.startsWith('database.')) return 'storage';
+	if (key.startsWith('duplicates.')) return 'duplicates';
 	if (key.startsWith('backup.') || key.startsWith('mirror.')) return 'safety';
 	if (key.startsWith('app.')) return 'system';
 	if (PROCESSING_PREFIXES.some((prefix) => key.startsWith(prefix))) return 'processing';

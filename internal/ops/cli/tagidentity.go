@@ -42,7 +42,7 @@ func tagIdentityHandler(c *container.Container, args []string) error {
 		return fmt.Errorf("unknown flag(s): %v", rest)
 	}
 
-	batchID, execTokenParam, err := resolveTagPassSelection(batchID, execTokenParam)
+	batchID, execTokenParam, err := resolveBatchSelection(batchID, execTokenParam)
 	if err != nil {
 		return err
 	}
@@ -60,7 +60,7 @@ func tagIdentityHandler(c *container.Container, args []string) error {
 		if noWait {
 			return fmt.Errorf("--no-wait applies to the direct run only")
 		}
-		return runTagPassBatch(c, batchID, execTokenParam, types.Task.Type.TagIdentity, handler)
+		return runSingleTypeBatch(c, batchID, execTokenParam, types.Task.Type.TagIdentity, handler)
 	}
 	return runTagPassDirect(c, types.Task.Type.TagIdentity, noWait, []tagPassStep{
 		{label: "identity", handler: handler},

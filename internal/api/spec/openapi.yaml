@@ -1460,6 +1460,158 @@ paths:
             text/plain; charset=utf-8:
               schema:
                 type: string
+  /api/v1/duplicates:
+    get:
+      summary: List serves one page of open candidate duplicate pairs ordered by exact Jaccard descending.
+      description: |-
+        The optional
+        q narrows to pairs where either document's title contains the text, min_score drops pairs below that
+        exact Jaccard, and limit/offset page the result: limit defaults to 50, and limit or offset values
+        outside 1..100 and 0..1000000 fall back to their defaults.
+      operationId: getApiV1Duplicates
+      parameters:
+        - name: min_score
+          in: query
+          schema:
+            type: string
+            default: ""
+        - name: q
+          in: query
+          schema:
+            type: string
+            default: ""
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            default: "50"
+        - name: offset
+          in: query
+          schema:
+            type: integer
+            default: "0"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DuplicatePairListResponse'
+        "400":
+          description: Bad Request
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: string
+            text/plain; charset=utf-8:
+              schema:
+                type: string
+        "404":
+          description: Not Found
+        "409":
+          description: Conflict
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: string
+        "500":
+          description: Internal Server Error
+          content:
+            text/plain; charset=utf-8:
+              schema:
+                type: string
+  /api/v1/duplicates/decision:
+    post:
+      summary: Decide records the operator's review outcome for one open candidate pair and answers 204.
+      description: |-
+        Unknown
+        actions and malformed bodies answer 400, a pair that is not an open candidate 404, and a pair already
+        decided against unchanged text 409.
+      operationId: postApiV1DuplicatesDecision
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DuplicateDecisionRequest'
+        required: true
+      responses:
+        "204":
+          description: No Content
+        "400":
+          description: Bad Request
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: string
+            text/plain; charset=utf-8:
+              schema:
+                type: string
+        "404":
+          description: Not Found
+        "409":
+          description: Conflict
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: string
+        "500":
+          description: Internal Server Error
+          content:
+            text/plain; charset=utf-8:
+              schema:
+                type: string
+  /api/v1/duplicates/scan:
+    post:
+      summary: Scan queues one on-demand duplicate sweep and answers 202 with its batch id; a sweep already queued or running holds the constant dedup key and answers 409.
+      operationId: postApiV1DuplicatesScan
+      responses:
+        "202":
+          description: Accepted
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  batch_id:
+                    type: string
+        "400":
+          description: Bad Request
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: string
+        "404":
+          description: Not Found
+        "409":
+          description: Conflict
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: string
+        "500":
+          description: Internal Server Error
+          content:
+            text/plain; charset=utf-8:
+              schema:
+                type: string
   /api/v1/errored:
     get:
       summary: ListErrored serves the errors-directory listing.
@@ -6378,6 +6530,8 @@ components:
           $ref: '#/components/schemas/ConsumerConfigResponse'
         database:
           $ref: '#/components/schemas/DatabaseConfigResponse'
+        duplicates:
+          $ref: '#/components/schemas/DuplicatesConfigResponse'
         enricher:
           $ref: '#/components/schemas/EnricherConfigResponse'
         knowledgebase:
@@ -6398,6 +6552,7 @@ components:
         - enricher
         - backup
         - mirror
+        - duplicates
         - available_engines
         - available_file_types
     ConfigStatusResponse:
@@ -7070,6 +7225,128 @@ components:
         - enabled
         - binary
         - timeout
+    DuplicateDecisionRequest:
+      type: object
+      description: |-
+        DuplicateDecisionRequest is the body of a review decision: the pair's internal document ids in either
+        order and the action, keep_a, keep_b or not_duplicate.
+      properties:
+        action:
+          type: string
+        doc_a_id:
+          type: integer
+        doc_b_id:
+          type: integer
+      required:
+        - doc_a_id
+        - doc_b_id
+        - action
+    DuplicatePairListResponse:
+      type: object
+      description: |-
+        DuplicatePairListResponse is one page of open candidate pairs: results carries the pairs ordered by
+        exact Jaccard descending and total the open-pair count across all pages under the same filters.
+      properties:
+        results:
+          anyOf:
+            - type: array
+              items:
+                $ref: '#/components/schemas/DuplicatePairResponse'
+            - type: "null"
+        total:
+          type: integer
+      required:
+        - results
+        - total
+    DuplicatePairResponse:
+      type: object
+      description: |-
+        DuplicatePairResponse is one open candidate duplicate pair as the API shows it: both documents' identity
+        and size, the per-signal scores, the exact-identity tier flags, and the review cluster the pair belongs
+        to within the returned page. AuthorJaccard is null when either document carries no author data.
+      properties:
+        author_jaccard:
+          anyOf:
+            - type: number
+            - type: "null"
+        cluster:
+          type: integer
+        containment:
+          type: number
+        detector_fingerprint:
+          type: string
+        doc_a_char_count:
+          type: integer
+        doc_a_id:
+          type: integer
+        doc_a_title:
+          type: string
+        doc_a_uuid:
+          type: string
+        doc_b_char_count:
+          type: integer
+        doc_b_id:
+          type: integer
+        doc_b_title:
+          type: string
+        doc_b_uuid:
+          type: string
+        first_seen_at:
+          type: string
+          format: date-time
+        id:
+          type: integer
+        jaccard:
+          type: number
+        last_seen_at:
+          type: string
+          format: date-time
+        same_md5:
+          type: boolean
+        same_sha512:
+          type: boolean
+        same_text_hash:
+          type: boolean
+        title_jaccard:
+          type: number
+      required:
+        - id
+        - cluster
+        - doc_a_id
+        - doc_a_uuid
+        - doc_a_title
+        - doc_a_char_count
+        - doc_b_id
+        - doc_b_uuid
+        - doc_b_title
+        - doc_b_char_count
+        - jaccard
+        - containment
+        - title_jaccard
+        - author_jaccard
+        - same_md5
+        - same_sha512
+        - same_text_hash
+        - detector_fingerprint
+        - first_seen_at
+        - last_seen_at
+    DuplicatesConfigResponse:
+      type: object
+      description: DuplicatesConfigResponse is the duplicates section's API view.
+      properties:
+        enabled:
+          type: boolean
+        interval:
+          type: number
+        threshold:
+          type: number
+        time:
+          type: string
+      required:
+        - enabled
+        - interval
+        - time
+        - threshold
     EndpointStatus:
       type: object
       description: |-

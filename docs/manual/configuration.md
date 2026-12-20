@@ -263,10 +263,27 @@ Manual `kushim backup` runs never apply retention — only schedules prune
 `rsync -a --delete` — deletions propagate to the destination — and needs `rsync` on PATH
 (passwordless ssh for remote targets) ([cli.md](cli.md#kushim-mirror)).
 
+## `duplicates`
+
+```yaml
+duplicates:
+  enabled: true       # weekly full-corpus scan (default)
+  interval: 7         # days
+  time: "03:00"       # preferred HH:MM
+  threshold: 0.50     # minimum text Jaccard for a fuzzy candidate pair
+```
+
+The sweep compares each live document's extracted text against the corpus, records scored
+candidate pairs, and leaves every decision to the operator in the Duplicates review page
+([web-ui.md](web-ui.md#duplicates)). Exact-identity pairs (same checksum or identical text)
+are recorded regardless of the threshold; no document is deleted automatically. A non-positive
+interval, an empty time or a threshold outside `(0, 1)` falls back to the default above; an
+unparsable time is a configuration error.
+
 ## How schedules behave
 
-Every scheduled job — backups (per mode), mirror, thumbnail backfill, and the tag passes —
-anchors its cadence on the **most recent terminal batch of its schedule name** (completed,
+Every scheduled job — backups (per mode), mirror, thumbnail backfill, the tag passes and the
+duplicate sweep — anchors its cadence on the **most recent terminal batch of its schedule name** (completed,
 failed or cancelled). Changing an interval or preferred time therefore does not trigger a
 catch-up run: the new timing takes effect at the first occurrence after that anchor, with the
 previous interval already elapsed. Daemon restarts do not reset any schedule.

@@ -8,6 +8,7 @@ import (
 
 	"github.com/wgomg/edub-kushim/internal/backup"
 	"github.com/wgomg/edub-kushim/internal/documents/consumption"
+	"github.com/wgomg/edub-kushim/internal/documents/dupscan"
 	"github.com/wgomg/edub-kushim/internal/enrichment"
 	"github.com/wgomg/edub-kushim/internal/ops/configtask"
 	"github.com/wgomg/edub-kushim/internal/service"
@@ -31,6 +32,7 @@ func productionWiring() map[types.TaskType]task.TypeWiring {
 		types.Task.Type.TagMeasure:     {DedupKey: tags.MeasureDedupKey},
 		types.Task.Type.TagIdentity:    {DedupKey: task.ConstantDedupKey(curation.TagIdentityDedupKey)},
 		types.Task.Type.TagAudit:       {DedupKey: task.ConstantDedupKey(curation.TagAuditDedupKey)},
+		types.Task.Type.DupScan:        {DedupKey: task.ConstantDedupKey(dupscan.DupScanDedupKey)},
 		types.Task.Type.MigrateDB:      {DedupKey: task.ConstantDedupKey(configtask.DedupKeyMigrateDB)},
 		types.Task.Type.MigrateStorage: {DedupKey: task.ConstantDedupKey(configtask.DedupKeyMigrateStorage)},
 	}
@@ -69,6 +71,7 @@ func TestDedupKeys(t *testing.T) {
 		{"tag measure family scope", types.Task.Type.TagMeasure, `{"scope":"tagreconcile"}`, "tagmeasure:tagreconcile"},
 		{"tag identity", types.Task.Type.TagIdentity, `{}`, curation.TagIdentityDedupKey},
 		{"tag audit", types.Task.Type.TagAudit, `{}`, curation.TagAuditDedupKey},
+		{"dupscan", types.Task.Type.DupScan, `{}`, dupscan.DupScanDedupKey},
 		{"migrate-db", types.Task.Type.MigrateDB, `{}`, configtask.DedupKeyMigrateDB},
 		{"migrate-storage", types.Task.Type.MigrateStorage, `{}`, configtask.DedupKeyMigrateStorage},
 	}

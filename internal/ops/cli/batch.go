@@ -11,6 +11,7 @@ import (
 	"github.com/wgomg/edub-kushim/internal/backup"
 	"github.com/wgomg/edub-kushim/internal/database"
 	"github.com/wgomg/edub-kushim/internal/documents/consumption"
+	"github.com/wgomg/edub-kushim/internal/documents/dupscan"
 	"github.com/wgomg/edub-kushim/internal/enrichment"
 	"github.com/wgomg/edub-kushim/internal/errs"
 	"github.com/wgomg/edub-kushim/internal/ops/configtask"
@@ -42,6 +43,7 @@ const batchHelpText = "Usage: kushim batch <subcommand> [args]\n\n" +
 	"  thumbnails [--from-batch <id> | --document <id>]\n" +
 	"  tagreconcile | tagmeasure | tagidentity | tagaudit | tagmaintenance\n" +
 	"  tagsplitreask                                   Re-ask the split gate's cached abstentions\n" +
+	"  dupscan                                         Scan for content-similar duplicate documents\n" +
 	"  migrate-db --host <h> --port <p> --user <u> --password <p> --database <db> [--sslmode <mode>]\n" +
 	"  migrate-storage --storage-dir <dir> [--consumption-dir <dir>]\n\n" +
 	"  Direct commands (for example 'kushim backup') run immediately and create\n" +
@@ -55,6 +57,7 @@ const batchCreateHelpText = "Usage: kushim batch create <task> [args]\n\n" +
 	"  thumbnails [--from-batch <id> | --document <id>]\n" +
 	"  tagreconcile | tagmeasure | tagidentity | tagaudit | tagmaintenance\n" +
 	"  tagsplitreask\n" +
+	"  dupscan\n" +
 	"  migrate-db --host <h> --port <p> --user <u> --password <p> --database <db> [--sslmode <mode>]\n" +
 	"  migrate-storage --storage-dir <dir> [--consumption-dir <dir>]"
 
@@ -109,11 +112,11 @@ func batchCreateHandler(c *container.Container, args []string) error {
 
 	switch taskName {
 	case "consume", "backup", "mirror", "enrich", "thumbnails",
-		"tagreconcile", "tagmeasure", "tagidentity", "tagaudit", "tagmaintenance", "tagsplitreask",
+		"tagreconcile", "tagmeasure", "tagidentity", "tagaudit", "tagmaintenance", "tagsplitreask", "dupscan",
 		"migrate-db", "migrate-storage":
 	default:
 		return fmt.Errorf("unknown task %q; supported: consume, backup, mirror, enrich, thumbnails, "+
-			"tagreconcile, tagmeasure, tagidentity, tagaudit, tagmaintenance, tagsplitreask, migrate-db, migrate-storage", taskName)
+			"tagreconcile, tagmeasure, tagidentity, tagaudit, tagmaintenance, tagsplitreask, dupscan, migrate-db, migrate-storage", taskName)
 	}
 
 	selection, err := parseCreateSelection(taskName, args[1:])
@@ -141,6 +144,7 @@ func batchCreateHandler(c *container.Container, args []string) error {
 		types.Task.Type.TagIdentity:    {DedupKey: task.ConstantDedupKey(curation.TagIdentityDedupKey)},
 		types.Task.Type.TagAudit:       {DedupKey: task.ConstantDedupKey(curation.TagAuditDedupKey)},
 		types.Task.Type.TagSplitReask:  {DedupKey: task.ConstantDedupKey(curation.TagSplitReaskDedupKey)},
+		types.Task.Type.DupScan:        {DedupKey: task.ConstantDedupKey(dupscan.DupScanDedupKey)},
 		types.Task.Type.MigrateDB:      {DedupKey: task.ConstantDedupKey(configtask.DedupKeyMigrateDB)},
 		types.Task.Type.MigrateStorage: {DedupKey: task.ConstantDedupKey(configtask.DedupKeyMigrateStorage)},
 	})
@@ -260,6 +264,12 @@ func batchCreateHandler(c *container.Container, args []string) error {
 		case "tagmaintenance":
 			tasks = curation.MaintenanceSpecs()
 		}
+
+	case "dupscan":
+		if rest := flags.NewFlagParser(args[1:]).Rest(); len(rest) > 0 {
+			return fmt.Errorf("dupscan takes no arguments, got %s", rest[0])
+		}
+		tasks = []task.TaskSpec{dupscan.SweepSpec()}
 
 	case "migrate-db":
 		taskSpec, err := migrateDBCreateSpec(c, args[1:])

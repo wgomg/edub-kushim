@@ -533,6 +533,17 @@ type MirrorConfig struct {
 	Time     string  `mapstructure:"time" yaml:"time" json:"time"`
 }
 
+// DuplicatesConfig is the content-similarity duplicate scan section: sweep enablement, schedule (interval
+// in days, preferred HH:MM time) and the reporting threshold. The threshold is the minimum exact shingle
+// Jaccard a candidate pair must reach to be recorded; 0.50 is the value the live-corpus validation used.
+// Recorded pairs are probabilities for the operator to review, never automatic deletions.
+type DuplicatesConfig struct {
+	Enabled   bool    `mapstructure:"enabled" yaml:"enabled" json:"enabled"`
+	Interval  float64 `mapstructure:"interval" yaml:"interval" json:"interval"`
+	Time      string  `mapstructure:"time" yaml:"time" json:"time"`
+	Threshold float64 `mapstructure:"threshold" yaml:"threshold" json:"threshold"`
+}
+
 // Config is the whole application configuration: the YAML tree as loaded,
 // then finalized with defaults and validation.
 type Config struct {
@@ -545,6 +556,7 @@ type Config struct {
 	Enricher      EnricherConfig      `mapstructure:"enricher" yaml:"enricher" json:"enricher"`
 	Backup        BackupConfig        `mapstructure:"backup" yaml:"backup" json:"backup"`
 	Mirror        MirrorConfig        `mapstructure:"mirror" yaml:"mirror" json:"mirror"`
+	Duplicates    DuplicatesConfig    `mapstructure:"duplicates" yaml:"duplicates" json:"duplicates"`
 }
 
 // engine identifiers grouped by tool category.
@@ -732,6 +744,12 @@ func DefaultConfig(configDir string) *Config {
 		},
 		Backup: BackupConfig{
 			Enabled: false,
+		},
+		Duplicates: DuplicatesConfig{
+			Enabled:   true,
+			Interval:  7,
+			Time:      "03:00",
+			Threshold: 0.50,
 		},
 		Enricher: EnricherConfig{
 			Workers: 1,
@@ -1093,6 +1111,18 @@ func finalizeConfig(cfg *Config, configDir string) error {
 	}
 	if _, err := parseHHMM(cfg.Enricher.TagMaintenance.Time, false); err != nil {
 		return fmt.Errorf("enricher.tag_maintenance.time: %w", err)
+	}
+	if cfg.Duplicates.Interval <= 0 {
+		cfg.Duplicates.Interval = 7
+	}
+	if cfg.Duplicates.Time == "" {
+		cfg.Duplicates.Time = "03:00"
+	}
+	if _, err := parseHHMM(cfg.Duplicates.Time, false); err != nil {
+		return fmt.Errorf("duplicates.time: %w", err)
+	}
+	if cfg.Duplicates.Threshold <= 0 || cfg.Duplicates.Threshold >= 1 {
+		cfg.Duplicates.Threshold = 0.50
 	}
 	if cfg.Enricher.TagMaintenance.Enabled && !cfg.Enricher.TagAdjudicator.Enabled {
 		slog.Warn("enricher.tag_maintenance.enabled is set but enricher.tag_adjudicator.enabled is false — the routine's reconcile and identity steps stay snapshot-only")

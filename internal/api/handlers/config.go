@@ -1060,6 +1060,7 @@ type ConfigResponse struct {
 	Enricher           EnricherConfigResponse          `json:"enricher"`
 	Backup             BackupConfigResponse            `json:"backup"`
 	Mirror             MirrorConfigResponse            `json:"mirror"`
+	Duplicates         DuplicatesConfigResponse        `json:"duplicates"`
 	AvailableEngines   map[string][]config.EngineEntry `json:"available_engines"`
 	AvailableFileTypes []AvailableFileType             `json:"available_file_types"`
 }
@@ -1346,6 +1347,14 @@ type MirrorConfigResponse struct {
 	Time     string  `json:"time"`
 }
 
+// DuplicatesConfigResponse is the duplicates section's API view.
+type DuplicatesConfigResponse struct {
+	Enabled   bool    `json:"enabled"`
+	Interval  float64 `json:"interval"`
+	Time      string  `json:"time"`
+	Threshold float64 `json:"threshold"`
+}
+
 // LlmModelsResponse is the model catalog as the config UI shows it.
 type LlmModelsResponse struct {
 	Adapters  map[string][]string        `json:"adapters"`
@@ -1545,6 +1554,10 @@ func ConfigResponseFrom(cfg *config.Config) ConfigResponse {
 	resp.Mirror.Path = cfg.Mirror.Path
 	resp.Mirror.Interval = cfg.Mirror.Interval
 	resp.Mirror.Time = cfg.Mirror.Time
+	resp.Duplicates.Enabled = cfg.Duplicates.Enabled
+	resp.Duplicates.Interval = cfg.Duplicates.Interval
+	resp.Duplicates.Time = cfg.Duplicates.Time
+	resp.Duplicates.Threshold = cfg.Duplicates.Threshold
 	resp.AvailableEngines = config.AvailableEngines
 	resp.AvailableFileTypes = buildAvailableFileTypes()
 	return resp

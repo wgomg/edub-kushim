@@ -295,6 +295,8 @@ type ListOpenCoverageFlagOrderRow struct {
 	CreatedAt  time.Time
 }
 
+// the @last_created_at/@last_id cursor must be the previous batch's last row; batches must be read in
+// order, and a NULL cursor restarts from the newest flag.
 func (q *Queries) ListOpenCoverageFlagOrder(ctx context.Context, arg ListOpenCoverageFlagOrderParams) ([]ListOpenCoverageFlagOrderRow, error) {
 	rows, err := q.db.QueryContext(ctx, listOpenCoverageFlagOrder,
 		arg.NamePattern,
