@@ -462,6 +462,17 @@ type PeopleType struct {
 	CreatedAt   sql.NullTime
 }
 
+type ProvisionalTagQueue struct {
+	ID             int64
+	Name           string
+	CreatedAt      sql.NullTime
+	AcceptedAt     sql.NullTime
+	DemotedAt      sql.NullTime
+	DemotedReason  sql.NullString
+	KeptDemotedAt  sql.NullTime
+	StandingSource string
+}
+
 type SavedSearch struct {
 	ID         int64
 	Name       string

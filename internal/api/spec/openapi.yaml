@@ -409,7 +409,7 @@ paths:
                 type: string
   /api/v1/dashboard:
     get:
-      summary: 'GetDashboard serves the dashboard: recent batches, running tasks, analytics, processing health and storage usage.'
+      summary: 'GetDashboard serves the dashboard payload: recent batches, running tasks, review queues, processing health, admin-only matcher health, analytics and storage usage.'
       operationId: getApiV1Dashboard
       responses:
         "200":
@@ -6869,6 +6869,11 @@ components:
           type: integer
         inbox_files:
           type: integer
+        matcher_online:
+          type: boolean
+          description: |-
+            MatcherOnline reports the matcher daemon's reachability for admin requests; it is nil (omitted in
+            JSON) for other roles, where the probe is not run.
         original_type_breakdown:
           anyOf:
             - type: array
@@ -6891,6 +6896,8 @@ components:
               items:
                 $ref: '#/components/schemas/BatchItem'
             - type: "null"
+        review_queues:
+          $ref: '#/components/schemas/ReviewQueues'
         running_tasks:
           $ref: '#/components/schemas/RunningTasksResponse'
         storage_trend:
@@ -6899,8 +6906,6 @@ components:
               items:
                 $ref: '#/components/schemas/StorageTrendPoint'
             - type: "null"
-        total_batches:
-          type: integer
         total_files:
           type: integer
         total_pages:
@@ -6912,7 +6917,6 @@ components:
       required:
         - recent_batches
         - running_tasks
-        - total_batches
         - total_files
         - inbox_files
         - waiting
@@ -8237,11 +8241,9 @@ components:
     ProcessingHealth:
       type: object
       description: |-
-        ProcessingHealth is the dashboard's processing health: success rate,
-        last-week counts, average duration, and the batch and tool health.
+        ProcessingHealth is the dashboard's processing health: last-week counts, average duration, and the batch
+        and tool health.
       properties:
-        active_batches:
-          type: integer
         avg_duration_ms:
           type: integer
         completed_last_7d:
@@ -8252,14 +8254,10 @@ components:
           type: integer
         orphaned_batches:
           type: integer
-        success_rate:
-          type: number
       required:
-        - success_rate
         - completed_last_7d
         - failed_last_7d
         - avg_duration_ms
-        - active_batches
         - orphaned_batches
         - missing_tools
     ProviderCandidate:
@@ -8494,6 +8492,29 @@ components:
           type: integer
       required:
         - tag_id
+    ReviewQueues:
+      type: object
+      description: |-
+        ReviewQueues is the dashboard's review-queue counts: open duplicate pairs, provisional tags awaiting
+        review, quarantined orphaned and errored files, and soft-deleted documents in the trash. The editor-only
+        queues are zero for viewer requests.
+      properties:
+        duplicates_open_pairs:
+          type: integer
+        errored_files:
+          type: integer
+        orphaned_files:
+          type: integer
+        provisional_tags:
+          type: integer
+        trash:
+          type: integer
+      required:
+        - duplicates_open_pairs
+        - provisional_tags
+        - orphaned_files
+        - errored_files
+        - trash
     RunningTasksResponse:
       type: object
       description: RunningTasksResponse lists the currently processing tasks.

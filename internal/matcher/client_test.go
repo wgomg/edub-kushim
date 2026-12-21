@@ -218,3 +218,11 @@ func TestMatcherClient_Rank_ServesRankEndpoint(t *testing.T) {
 		t.Errorf("Rank result[1] = %+v, want no candidates", got[1])
 	}
 }
+
+func TestHealthyUnreachableSocket(t *testing.T) {
+	dir := t.TempDir()
+	c := NewMatcherClient(filepath.Join(dir, "missing.sock"), maxBodyBytes)
+	if c.Healthy(context.Background()) {
+		t.Fatal("expected an unreachable daemon to report unhealthy")
+	}
+}

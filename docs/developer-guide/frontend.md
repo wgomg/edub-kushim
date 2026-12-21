@@ -189,28 +189,22 @@ and reassign it.
 recursively, so `f.tags.push(t)` *does* trigger updates. `toastStore` exploits
 this with `_toasts.push(...)` directly (§7).
 
-**`$derived` forms**: plain expression (`let toasts = $derived(toastStore.toasts)`,
-`Toast.svelte:4`), function form called in the template (`topTypes()`,
-`StoragePanel.svelte:14,154`), and `$derived.by` for statement-heavy
-derivations — the 70-line column builder of the documents page
-(`documents/+page.svelte:27`). A `$derived` is read-only: compute from state,
-never assign to it.
+**`$derived` forms**: plain expression (`totalTypeBytes()`,
+`StoragePanel.svelte:39`), and `$derived.by` for statement-heavy derivations — the zero-filled
+trend points (`StoragePanel.svelte:60`) and the chart geometry (`StorageTrendChart.svelte:40`),
+alongside the documents page's 70-line column builder (`documents/+page.svelte:27`). A `$derived`
+is read-only: compute from state, never assign to it.
 
-**`$effect` cleanup** — the returned function runs on re-run and teardown;
-used for auto-refresh intervals (`+page.svelte:37-49`) and ResizeObserver
-wiring (`StoragePanel.svelte:40-47`):
+**`$effect` cleanup** — the returned function runs on re-run and teardown; used for the debounce
+timer in `queryDraft.svelte.js:47` and for stale-response invalidation in `listQuery.svelte.js:249`:
 
 ```js
-$effect(() => {
-	const el = chartEl;
-	if (!el) return;
-	const ro = new ResizeObserver(([entry]) => {
-		containerWidth = Math.round(entry.contentRect.width);
-	});
-	ro.observe(el);
-	return () => ro.disconnect();
-});
+$effect(() => () => clearTimeout(this.#timer));
 ```
+
+The dashboard's auto-refresh instead uses `setInterval` inside `onMount`, whose returned function
+clears the interval and removes the visibility listener when the page unmounts
+(`+page.svelte:158-161`).
 
 **`untrack`** breaks the dependency graph so the work an effect starts does not
 re-subscribe it to the state that work writes. The list controller keys its

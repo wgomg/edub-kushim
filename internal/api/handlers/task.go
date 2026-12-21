@@ -8,14 +8,17 @@ import (
 	"fmt"
 	"net/http"
 	"path/filepath"
+	"sync"
 	"time"
 
+	"github.com/wgomg/edub-kushim/internal/auth"
 	"github.com/wgomg/edub-kushim/internal/backup"
 	"github.com/wgomg/edub-kushim/internal/config"
 	"github.com/wgomg/edub-kushim/internal/database"
 	"github.com/wgomg/edub-kushim/internal/documents/storage"
 	"github.com/wgomg/edub-kushim/internal/log"
 	"github.com/wgomg/edub-kushim/internal/service"
+	"github.com/wgomg/edub-kushim/internal/tags/curation"
 	"github.com/wgomg/edub-kushim/internal/task"
 	itypes "github.com/wgomg/edub-kushim/internal/types"
 )
@@ -23,22 +26,26 @@ import (
 // TaskHandler is the task and batch API: task and batch listings, the batch summary, the dashboard analytics
 // and the two-phase batch cancel.
 type TaskHandler struct {
-	services  *service.CrudServices
-	client    *database.Client
-	queries   *database.Queries
-	logger    *log.Logger
-	getConfig func() *config.Config
+	services       *service.CrudServices
+	client         *database.Client
+	queries        *database.Queries
+	logger         *log.Logger
+	getConfig      func() *config.Config
+	tag            *curation.Tag
+	matcherHealthy func(context.Context) bool
 }
 
-// NewTaskHandler wires the task handler to the services, the database and
-// the dynamic config.
-func NewTaskHandler(services *service.CrudServices, client *database.Client, logger *log.Logger, getConfig func() *config.Config) *TaskHandler {
+// NewTaskHandler wires the task handler to the services, the database, the dynamic config, the tag store
+// and the matcher health probe.
+func NewTaskHandler(services *service.CrudServices, client *database.Client, logger *log.Logger, getConfig func() *config.Config, tag *curation.Tag, matcherHealthy func(context.Context) bool) *TaskHandler {
 	return &TaskHandler{
-		services:  services,
-		client:    client,
-		queries:   client.Queries,
-		logger:    logger,
-		getConfig: getConfig,
+		services:       services,
+		client:         client,
+		queries:        client.Queries,
+		logger:         logger,
+		getConfig:      getConfig,
+		tag:            tag,
+		matcherHealthy: matcherHealthy,
 	}
 }
 
@@ -233,8 +240,8 @@ func batchItemFromOverview(ov *service.BatchOverview) BatchItem {
 	}
 }
 
-// GetDashboard serves the dashboard: recent batches, running tasks,
-// analytics, processing health and storage usage.
+// GetDashboard serves the dashboard payload: recent batches, running tasks, review queues, processing
+// health, admin-only matcher health, analytics and storage usage.
 func (h *TaskHandler) GetDashboard(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	reqID := log.ReqIDFrom(ctx)
@@ -267,11 +274,6 @@ func (h *TaskHandler) GetDashboard(w http.ResponseWriter, r *http.Request) {
 		h.logger.Error(reqID, "processing health: %v", err)
 	} else {
 		processingHealth = ph
-	}
-
-	totalBatches, batchErr := h.services.Batch.CountBatches(ctx)
-	if batchErr != nil {
-		h.logger.Error(reqID, "count batches: %v", batchErr)
 	}
 
 	agg, aggErr := h.queries.DocumentAggregates(ctx)
@@ -336,20 +338,35 @@ func (h *TaskHandler) GetDashboard(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	var cumulative int64
+	role, _ := ctx.Value(auth.RoleKey).(string)
+	canEditor := role == string(auth.RoleEditor) || role == string(auth.RoleAdmin)
+	canAdmin := role == string(auth.RoleAdmin)
+
+	reviewQueues := h.buildReviewQueues(ctx, reqID, canEditor)
+
+	var matcherOnline *bool
+	var matcherWg sync.WaitGroup
+	if canAdmin {
+		matcherWg.Go(func() {
+			online := h.matcherHealthy != nil && h.matcherHealthy(ctx)
+			matcherOnline = &online
+		})
+	}
+
 	trendPoints := make([]StorageTrendPoint, 0)
 	if trendErr == nil {
 		trendPoints = make([]StorageTrendPoint, 0, len(trendRows))
 		for _, t := range trendRows {
-			cumulative += t.DailyBytes
 			trendPoints = append(trendPoints, StorageTrendPoint{
 				Date:            t.Day,
 				DailyCount:      t.Count,
 				DailyBytes:      t.DailyBytes,
-				CumulativeBytes: cumulative,
+				CumulativeBytes: t.CumulativeBytes,
 			})
 		}
 	}
+
+	matcherWg.Wait()
 
 	writeJSON(w, http.StatusOK, DashboardResponse{
 		RecentBatches: items,
@@ -359,7 +376,8 @@ func (h *TaskHandler) GetDashboard(w http.ResponseWriter, r *http.Request) {
 		},
 		Analytics:             analytics,
 		ProcessingHealth:      processingHealth,
-		TotalBatches:          totalBatches,
+		ReviewQueues:          reviewQueues,
+		MatcherOnline:         matcherOnline,
 		TotalFiles:            totalFiles,
 		InboxFiles:            inboxFiles,
 		Waiting:               perStatus["waiting"],
@@ -377,6 +395,58 @@ func (h *TaskHandler) GetDashboard(w http.ResponseWriter, r *http.Request) {
 		TotalPages:            totalPages,
 		TotalWords:            totalWords,
 	})
+}
+
+// buildReviewQueues counts the dashboard's review queues concurrently; each failing count logs and reports
+// zero so one unavailable source never blanks the dashboard. Editor-only queues are skipped for viewers.
+func (h *TaskHandler) buildReviewQueues(ctx context.Context, reqID string, canEditor bool) *ReviewQueues {
+	queues := &ReviewQueues{}
+	var wg sync.WaitGroup
+	var dupErr, provErr, orphanErr, erroredErr, trashErr error
+
+	wg.Go(func() {
+		queues.ProvisionalTags, provErr = h.tag.CountProvisionalTotal(ctx)
+	})
+
+	if canEditor {
+		wg.Add(4)
+		go func() {
+			defer wg.Done()
+			_, queues.DuplicatesOpenPairs, dupErr = h.services.Duplicates.List(ctx, "", 0, false, 0, 0)
+		}()
+		go func() {
+			defer wg.Done()
+			queues.OrphanedFiles, orphanErr = h.services.Orphaned.Count(ctx)
+		}()
+		go func() {
+			defer wg.Done()
+			queues.ErroredFiles, erroredErr = h.services.ErroredFiles.Count(ctx)
+		}()
+		go func() {
+			defer wg.Done()
+			queues.Trash, trashErr = h.services.Trash.CountTrash(ctx)
+		}()
+	}
+
+	wg.Wait()
+
+	if dupErr != nil {
+		h.logger.Error(reqID, "count duplicate pairs: %v", dupErr)
+	}
+	if provErr != nil {
+		h.logger.Error(reqID, "count provisional tags: %v", provErr)
+	}
+	if orphanErr != nil {
+		h.logger.Error(reqID, "count orphaned files: %v", orphanErr)
+	}
+	if erroredErr != nil {
+		h.logger.Error(reqID, "count errored files: %v", erroredErr)
+	}
+	if trashErr != nil {
+		h.logger.Error(reqID, "count trash documents: %v", trashErr)
+	}
+
+	return queues
 }
 
 func (h *TaskHandler) buildDocumentAnalytics(ctx context.Context, reqID string) *DocumentAnalytics {
@@ -425,25 +495,14 @@ func (h *TaskHandler) buildDocumentAnalytics(ctx context.Context, reqID string) 
 }
 
 func (h *TaskHandler) buildProcessingHealth(ctx context.Context) (*ProcessingHealth, error) {
-	successRow, err := h.queries.TaskSuccessRate(ctx)
-	if err != nil {
-		return nil, fmt.Errorf("task success rate: %w", err)
-	}
-
-	var successRate float64
-	total := successRow.Completed + successRow.Failed
-	if total > 0 {
-		successRate = float64(successRow.Completed) / float64(total)
-	}
-
 	durRow, err := h.queries.AvgTaskDurationMs(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("avg task duration: %w", err)
 	}
 
-	activeBatches, err := h.services.Batch.CountActiveBatches(ctx)
+	successRow, err := h.queries.TaskSuccessRate(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("count active batches: %w", err)
+		return nil, fmt.Errorf("task success rate: %w", err)
 	}
 
 	orphanedBatches, err := h.services.Batch.CountOrphaned(ctx)
@@ -458,11 +517,9 @@ func (h *TaskHandler) buildProcessingHealth(ctx context.Context) (*ProcessingHea
 	}
 
 	return &ProcessingHealth{
-		SuccessRate:     successRate,
 		CompletedLast7d: successRow.Completed,
 		FailedLast7d:    successRow.Failed,
 		AvgDurationMs:   durRow.AvgDurationMs,
-		ActiveBatches:   activeBatches,
 		OrphanedBatches: orphanedBatches,
 		MissingTools:    missingTools,
 	}, nil
@@ -810,16 +867,14 @@ type DocumentAnalytics struct {
 	MissingTagsCount         int64              `json:"missing_tags_count"`
 }
 
-// ProcessingHealth is the dashboard's processing health: success rate,
-// last-week counts, average duration, and the batch and tool health.
+// ProcessingHealth is the dashboard's processing health: last-week counts, average duration, and the batch
+// and tool health.
 type ProcessingHealth struct {
-	SuccessRate     float64 `json:"success_rate"`
-	CompletedLast7d int64   `json:"completed_last_7d"`
-	FailedLast7d    int64   `json:"failed_last_7d"`
-	AvgDurationMs   int64   `json:"avg_duration_ms"`
-	ActiveBatches   int64   `json:"active_batches"`
-	OrphanedBatches int64   `json:"orphaned_batches"`
-	MissingTools    int64   `json:"missing_tools"`
+	CompletedLast7d int64 `json:"completed_last_7d"`
+	FailedLast7d    int64 `json:"failed_last_7d"`
+	AvgDurationMs   int64 `json:"avg_duration_ms"`
+	OrphanedBatches int64 `json:"orphaned_batches"`
+	MissingTools    int64 `json:"missing_tools"`
 }
 
 // RunningTasksResponse lists the currently processing tasks.
@@ -828,27 +883,41 @@ type RunningTasksResponse struct {
 	Tasks []TaskResponse `json:"tasks"`
 }
 
+// ReviewQueues is the dashboard's review-queue counts: open duplicate pairs, provisional tags awaiting
+// review, quarantined orphaned and errored files, and soft-deleted documents in the trash. The editor-only
+// queues are zero for viewer requests.
+type ReviewQueues struct {
+	DuplicatesOpenPairs int64 `json:"duplicates_open_pairs"`
+	ProvisionalTags     int64 `json:"provisional_tags"`
+	OrphanedFiles       int64 `json:"orphaned_files"`
+	ErroredFiles        int64 `json:"errored_files"`
+	Trash               int64 `json:"trash"`
+}
+
 // DashboardResponse is everything the dashboard needs in one payload.
 type DashboardResponse struct {
-	RecentBatches         []BatchItem          `json:"recent_batches"`
-	RunningTasks          RunningTasksResponse `json:"running_tasks"`
-	Analytics             *DocumentAnalytics   `json:"analytics,omitempty"`
-	ProcessingHealth      *ProcessingHealth    `json:"processing_health,omitempty"`
-	TotalBatches          int64                `json:"total_batches"`
-	TotalFiles            int64                `json:"total_files"`
-	InboxFiles            int64                `json:"inbox_files"`
-	Waiting               int64                `json:"waiting"`
-	Pending               int64                `json:"pending"`
-	Processing            int64                `json:"processing"`
-	Completed             int64                `json:"completed"`
-	Failed                int64                `json:"failed"`
-	Cancelled             int64                `json:"cancelled"`
-	Discarded             int64                `json:"discarded"`
-	OriginalsSizeBytes    int64                `json:"originals_size_bytes"`
-	ProcessedSizeBytes    int64                `json:"processed_size_bytes"`
-	OriginalTypeBreakdown []OriginalTypeStat   `json:"original_type_breakdown"`
-	StorageTrend          []StorageTrendPoint  `json:"storage_trend"`
-	AvgFileSizeBytes      int64                `json:"avg_file_size_bytes"`
-	TotalPages            int64                `json:"total_pages"`
-	TotalWords            int64                `json:"total_words"`
+	RecentBatches    []BatchItem          `json:"recent_batches"`
+	RunningTasks     RunningTasksResponse `json:"running_tasks"`
+	Analytics        *DocumentAnalytics   `json:"analytics,omitempty"`
+	ProcessingHealth *ProcessingHealth    `json:"processing_health,omitempty"`
+	ReviewQueues     *ReviewQueues        `json:"review_queues,omitempty"`
+	// MatcherOnline reports the matcher daemon's reachability for admin requests; it is nil (omitted in
+	// JSON) for other roles, where the probe is not run.
+	MatcherOnline         *bool               `json:"matcher_online,omitempty"`
+	TotalFiles            int64               `json:"total_files"`
+	InboxFiles            int64               `json:"inbox_files"`
+	Waiting               int64               `json:"waiting"`
+	Pending               int64               `json:"pending"`
+	Processing            int64               `json:"processing"`
+	Completed             int64               `json:"completed"`
+	Failed                int64               `json:"failed"`
+	Cancelled             int64               `json:"cancelled"`
+	Discarded             int64               `json:"discarded"`
+	OriginalsSizeBytes    int64               `json:"originals_size_bytes"`
+	ProcessedSizeBytes    int64               `json:"processed_size_bytes"`
+	OriginalTypeBreakdown []OriginalTypeStat  `json:"original_type_breakdown"`
+	StorageTrend          []StorageTrendPoint `json:"storage_trend"`
+	AvgFileSizeBytes      int64               `json:"avg_file_size_bytes"`
+	TotalPages            int64               `json:"total_pages"`
+	TotalWords            int64               `json:"total_words"`
 }

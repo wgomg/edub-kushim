@@ -224,7 +224,7 @@ FROM (
                        flag.degraded_unversioned, flag.composition_blocks, flag.demoted,
                        t.kept_demoted_at IS NOT NULL AS kept_demoted,
                        lc.live_count
-                FROM tag t
+                FROM provisional_tag_queue t
                 LEFT JOIN LATERAL (
                     SELECT e.criteria, e.pass, e.outcome
                     FROM tag_quality_event e
@@ -305,9 +305,7 @@ FROM (
                     WHERE @needs_live_count::boolean
                       AND dt.tag_id = t.id AND d.deleted_at IS NULL
                 ) lc ON true
-                WHERE t.promoted_at IS NULL
-                  AND EXISTS (SELECT 1 FROM document_tag dt WHERE dt.tag_id = t.id)
-                  AND (@name_pattern::text = '' OR t.name ILIKE @name_pattern::text)
+                WHERE (@name_pattern::text = '' OR t.name ILIKE @name_pattern::text)
                   AND (@subject_matter_state::text = ''
                        OR coalesce(qe.criteria ->> 'subject_matter', 'absent') = @subject_matter_state::text)
                   AND (@dimension_state::text = ''
@@ -429,7 +427,7 @@ FROM (
            flag.degraded_unversioned, flag.composition_blocks, flag.demoted,
            t.kept_demoted_at IS NOT NULL AS kept_demoted,
            lc.live_count
-    FROM tag t
+    FROM provisional_tag_queue t
     LEFT JOIN LATERAL (
         SELECT e.criteria, e.pass, e.outcome
         FROM tag_quality_event e
@@ -500,9 +498,7 @@ FROM (
           AND t.demoted_at IS NOT NULL
           AND dt.tag_id = t.id AND d.deleted_at IS NULL
     ) lc ON true
-    WHERE t.promoted_at IS NULL
-      AND EXISTS (SELECT 1 FROM document_tag dt WHERE dt.tag_id = t.id)
-      AND (@name_pattern::text = '' OR t.name ILIKE @name_pattern::text)
+    WHERE (@name_pattern::text = '' OR t.name ILIKE @name_pattern::text)
       AND (@subject_matter_state::text = ''
            OR coalesce(qe.criteria ->> 'subject_matter', 'absent') = @subject_matter_state::text)
       AND (@dimension_state::text = ''
@@ -516,6 +512,12 @@ FROM (
       AND (@defer_state::text = ''
            OR coalesce(qe.criteria ->> 'defer', 'absent') = @defer_state::text)
 ) v;
+
+-- name: CountProvisionalTagsTotal :one
+-- the unfiltered provisional queue total for badges: reads the shared provisional_tag_queue base set without
+-- the facet aggregates or the per-tag quality-event probe
+SELECT COUNT(*)::bigint AS total
+FROM provisional_tag_queue;
 
 -- name: ListProvisionalTagsOlderThan :many
 -- Demoted rows skip the age gate: the grace lets newborn candidates accumulate recurrence evidence before

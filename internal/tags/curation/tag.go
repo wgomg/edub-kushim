@@ -240,6 +240,16 @@ func (s *Tag) CountProvisional(ctx context.Context, filter ProvisionalFilter, fl
 	return row.Total, stateFacetCounts(row), nil
 }
 
+// CountProvisionalTotal reports the size of the unfiltered provisional review queue without computing facets
+// or per-tag quality events; it is the badge count for surfaces that only need the queue size.
+func (s *Tag) CountProvisionalTotal(ctx context.Context) (int64, error) {
+	count, err := s.client.Queries.CountProvisionalTagsTotal(ctx)
+	if err != nil {
+		return 0, errs.FromDB(err, "count provisional tags total")
+	}
+	return count, nil
+}
+
 // stateFacetCounts reports the per-state counts from one count row, keyed by the canonical state value
 // list so a caller can never enumerate a value the filter rejects.
 func stateFacetCounts(row database.CountProvisionalTagsRow) map[string]int64 {

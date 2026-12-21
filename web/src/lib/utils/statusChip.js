@@ -35,6 +35,47 @@ export function statusChipClasses(status) {
 	return statusClasses[status] ?? 'bg-parchment-500/10 text-parchment-500';
 }
 
+const textClasses = {
+	waiting: 'text-amber-400',
+	pending: 'text-parchment-400',
+	processing: 'text-lapis-300',
+	completed: 'text-emerald-400',
+	failed: 'text-terracotta-400',
+	cancelled: 'text-parchment-500',
+	discarded: 'text-terracotta-400'
+};
+
+export function statusTextClasses(status) {
+	return textClasses[status] ?? 'text-parchment-500';
+}
+
+const batchStatusClasses = {
+	queued: 'bg-lapis-500/15 text-lapis-300',
+	processing: 'bg-lapis-600/25 text-lapis-300',
+	paused: 'bg-amber-500/15 text-amber-400',
+	completed: 'bg-emerald-600/20 text-emerald-400',
+	failed: 'bg-terracotta-600/25 text-terracotta-400',
+	cancelled: 'bg-parchment-500/10 text-parchment-500'
+};
+
+export function batchStatusChipClasses(status) {
+	return batchStatusClasses[status] ?? 'bg-parchment-500/10 text-parchment-500';
+}
+
+const barClasses = {
+	waiting: 'bg-amber-400',
+	pending: 'bg-parchment-500',
+	processing: 'bg-lapis-600',
+	completed: 'bg-emerald-500',
+	failed: 'bg-terracotta-500',
+	cancelled: 'bg-parchment-600',
+	discarded: 'bg-terracotta-700'
+};
+
+export function statusBarClasses(status) {
+	return barClasses[status] ?? 'bg-parchment-500';
+}
+
 export function originBadgeClasses(origin) {
 	return originClasses[origin] ?? 'bg-parchment-500/10 text-parchment-500';
 }

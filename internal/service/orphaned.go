@@ -48,6 +48,15 @@ func (s *Orphaned) List(ctx context.Context) ([]database.OrphanedFile, error) {
 	return files, nil
 }
 
+// Count reports how many quarantined files are still pending a decision.
+func (s *Orphaned) Count(ctx context.Context) (int64, error) {
+	count, err := s.queries.CountPendingOrphanedFiles(ctx)
+	if err != nil {
+		return 0, errs.FromDB(err, "count orphaned files")
+	}
+	return count, nil
+}
+
 // ScanAndQuarantine walks the storage layout, ignores files whose UUID
 // keys name known documents or live rows, and quarantines the rest;
 // dbid-named files are never quarantined. It returns how many were

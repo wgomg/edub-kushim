@@ -1154,7 +1154,7 @@ Request body (`multipart/form-data`): object
 
 #### `GET /api/v1/dashboard`
 
-GetDashboard serves the dashboard: recent batches, running tasks, analytics, processing health and storage usage.
+GetDashboard serves the dashboard payload: recent batches, running tasks, review queues, processing health, admin-only matcher health, analytics and storage usage.
 
 | Status | Body |
 |---|---|
@@ -2510,6 +2510,7 @@ DashboardResponse is everything the dashboard needs in one payload.
 | `discarded` | integer | yes |
 | `failed` | integer | yes |
 | `inbox_files` | integer | yes |
+| `matcher_online` | boolean | no |
 | `original_type_breakdown` | array of [OriginalTypeStat](#originaltypestat) (nullable) | yes |
 | `originals_size_bytes` | integer | yes |
 | `pending` | integer | yes |
@@ -2517,9 +2518,9 @@ DashboardResponse is everything the dashboard needs in one payload.
 | `processing` | integer | yes |
 | `processing_health` | [ProcessingHealth](#processinghealth) | no |
 | `recent_batches` | array of [BatchItem](#batchitem) (nullable) | yes |
+| `review_queues` | [ReviewQueues](#reviewqueues) | no |
 | `running_tasks` | [RunningTasksResponse](#runningtasksresponse) | yes |
 | `storage_trend` | array of [StorageTrendPoint](#storagetrendpoint) (nullable) | yes |
-| `total_batches` | integer | yes |
 | `total_files` | integer | yes |
 | `total_pages` | integer | yes |
 | `total_words` | integer | yes |
@@ -3198,17 +3199,15 @@ PollingWindowResponse is one polling window.
 
 ### ProcessingHealth
 
-ProcessingHealth is the dashboard's processing health: success rate, last-week counts, average duration, and the batch and tool health.
+ProcessingHealth is the dashboard's processing health: last-week counts, average duration, and the batch and tool health.
 
 | Field | Type | Required |
 |---|---|---|
-| `active_batches` | integer | yes |
 | `avg_duration_ms` | integer | yes |
 | `completed_last_7d` | integer | yes |
 | `failed_last_7d` | integer | yes |
 | `missing_tools` | integer | yes |
 | `orphaned_batches` | integer | yes |
-| `success_rate` | number | yes |
 
 ### ProviderCandidate
 
@@ -3334,6 +3333,18 @@ RemoveDocumentTagRequest removes one tag by id.
 | Field | Type | Required |
 |---|---|---|
 | `tag_id` | integer | yes |
+
+### ReviewQueues
+
+ReviewQueues is the dashboard's review-queue counts: open duplicate pairs, provisional tags awaiting review, quarantined orphaned and errored files, and soft-deleted documents in the trash. The editor-only queues are zero for viewer requests.
+
+| Field | Type | Required |
+|---|---|---|
+| `duplicates_open_pairs` | integer | yes |
+| `errored_files` | integer | yes |
+| `orphaned_files` | integer | yes |
+| `provisional_tags` | integer | yes |
+| `trash` | integer | yes |
 
 ### RunningTasksResponse
 

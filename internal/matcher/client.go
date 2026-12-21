@@ -215,6 +215,16 @@ func (c *MatcherClient) Health(ctx context.Context) error {
 	return c.do(ctx, "GET", "/health", nil, nil)
 }
 
+// HealthProbeTimeout bounds a health probe so a hung daemon cannot stall the caller.
+const HealthProbeTimeout = 2 * time.Second
+
+// Healthy reports whether the daemon answers its health check within HealthProbeTimeout.
+func (c *MatcherClient) Healthy(ctx context.Context) bool {
+	probeCtx, cancel := context.WithTimeout(ctx, HealthProbeTimeout)
+	defer cancel()
+	return c.Health(probeCtx) == nil
+}
+
 // AddToStore embeds the named tags and stores them on the daemon.
 func (c *MatcherClient) AddToStore(ctx context.Context, names []string) error {
 	req := struct {

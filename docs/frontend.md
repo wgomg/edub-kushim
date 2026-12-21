@@ -14,7 +14,7 @@ Every route below is a SvelteKit `+page.svelte` under `web/src/routes/`.
 
 | Route | Description |
 | ----- | ----------- |
-| `/` | Dashboard: task status, storage, batch overview, active tasks and document analytics, with auto-refresh. |
+| `/` | Dashboard: attention strip, live operations (active tasks, task status, recent batches), library overview, services, storage trend and library insights, with manual refresh and 10-second auto-refresh. |
 | `/documents` | Document list: structured search bar, filters, saved searches, sort and pagination, batch actions; mutations hidden for viewer. |
 | `/documents/[id]` | Document detail: self-hosted PDF viewer plus editable metadata (title, type, language, tags, people). |
 | `/settings` | Settings hub: health summary, pipeline map, destination rows, staged-changes tray and command palette, behind the admin guard. |
@@ -65,9 +65,11 @@ Every route below is a SvelteKit `+page.svelte` under `web/src/routes/`.
 - **`src/lib/components/PdfViewer.svelte`**, **`src/lib/components/PdfPage.svelte`** — self-hosted
   pdf.js viewer: continuous scroll with lazy dual-IntersectionObserver rendering, zoom, page jump
   and find-in-PDF, on a per-page canvas plus selectable text layer.
-- **`src/lib/components/StoragePanel.svelte`**, **`BatchOverviewPanel.svelte`**,
-  **`ActiveTasksStrip.svelte`**, **`DocumentAnalyticsPanel.svelte`**,
-  **`ProcessingHealthPanel.svelte`** — the dashboard panels.
+- **`src/lib/components/StoragePanel.svelte`**, **`StorageTrendChart.svelte`**,
+  **`BatchOverviewPanel.svelte`**, **`ActiveTasksStrip.svelte`**, **`TaskStatusPanel.svelte`**,
+  **`AttentionPanel.svelte`**, **`LibraryStatsPanel.svelte`**, **`RecentDocumentsPanel.svelte`**,
+  **`ServicesPanel.svelte`**, **`DocumentAnalyticsPanel.svelte`** — the dashboard panels;
+  **`CollapseToggle.svelte`** is shared by the two collapsible sections.
 - **`src/lib/components/Modal.svelte`**, **`ConfirmDialog.svelte`**, **`Toast.svelte`**,
   **`UploadModal.svelte`**, **`SlideOver.svelte`**, **`MenuPopover.svelte`**,
   **`Icon.svelte`** — shared UI primitives.

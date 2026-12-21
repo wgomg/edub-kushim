@@ -39,25 +39,33 @@ func NewErroredFiles(cfg *config.Config, logger *log.Logger) *ErroredFiles {
 	return &ErroredFiles{cfg: cfg, logger: logger}
 }
 
+type erroredDir struct {
+	path   string
+	subdir string
+}
+
+func (s *ErroredFiles) dirs() []erroredDir {
+	storageDir := s.cfg.Storage.StorageDir
+	return []erroredDir{
+		{path: filepath.Join(storageDir, storage.DirErrors), subdir: storage.DirErrors},
+		{
+			path:   filepath.Join(storageDir, storage.DirErrors, storage.DirErrorsDuplicates),
+			subdir: storage.DirErrorsDuplicates,
+		},
+	}
+}
+
 // List walks the errors directory tree and reports the files;
 // subdirectories are not recursed beyond their own entries.
 func (s *ErroredFiles) List(_ context.Context) ([]ErroredFileInfo, error) {
-	storageDir := s.cfg.Storage.StorageDir
-	subdirs := []string{storage.DirErrors, storage.DirErrorsDuplicates}
-
 	var files []ErroredFileInfo
-	for _, subdir := range subdirs {
-		dir := filepath.Join(storageDir, storage.DirErrors, subdir)
-		if subdir == storage.DirErrors {
-			dir = filepath.Join(storageDir, storage.DirErrors)
-		}
-
-		entries, err := os.ReadDir(dir)
+	for _, d := range s.dirs() {
+		entries, err := os.ReadDir(d.path)
 		if err != nil {
 			if os.IsNotExist(err) {
 				continue
 			}
-			return nil, fmt.Errorf("read dir %s: %w", dir, err)
+			return nil, fmt.Errorf("read dir %s: %w", d.path, err)
 		}
 
 		for _, entry := range entries {
@@ -77,7 +85,7 @@ func (s *ErroredFiles) List(_ context.Context) ([]ErroredFileInfo, error) {
 
 			files = append(files, ErroredFileInfo{
 				Name:         entry.Name(),
-				Subdir:       subdir,
+				Subdir:       d.subdir,
 				Size:         info.Size(),
 				OriginalType: mimeType,
 				ModifiedAt:   info.ModTime(),
@@ -86,6 +94,29 @@ func (s *ErroredFiles) List(_ context.Context) ([]ErroredFileInfo, error) {
 	}
 
 	return files, nil
+}
+
+// Count reports how many files are waiting in the errors directories without reading each file's metadata.
+func (s *ErroredFiles) Count(ctx context.Context) (int64, error) {
+	var count int64
+	for _, d := range s.dirs() {
+		if err := ctx.Err(); err != nil {
+			return 0, err
+		}
+		entries, err := os.ReadDir(d.path)
+		if err != nil {
+			if os.IsNotExist(err) {
+				continue
+			}
+			return 0, fmt.Errorf("read dir %s: %w", d.path, err)
+		}
+		for _, entry := range entries {
+			if !entry.IsDir() {
+				count++
+			}
+		}
+	}
+	return count, nil
 }
 
 // GetPath resolves a subdirectory and file name to a path inside the

@@ -13,11 +13,24 @@ type OriginalTypeBreakdownRow struct {
 	TotalBytes   int64
 }
 
-// StorageTrendDailyRow is one day's ingest: document count and bytes.
+// StorageTrendDailyRow is one day's ingest: document count, bytes and the cumulative byte total over
+// all history.
 type StorageTrendDailyRow struct {
-	Day        string
-	Count      int64
-	DailyBytes int64
+	Day             string
+	Count           int64
+	DailyBytes      int64
+	CumulativeBytes int64
+}
+
+// CountPendingOrphanedFiles counts the quarantined files still awaiting a decision.
+func (q *Queries) CountPendingOrphanedFiles(ctx context.Context) (int64, error) {
+	var count int64
+	if err := q.db.QueryRowContext(ctx,
+		`SELECT COUNT(*) FROM orphaned_file WHERE status = 'pending'`,
+	).Scan(&count); err != nil {
+		return 0, fmt.Errorf("count pending orphaned files: %w", err)
+	}
+	return count, nil
 }
 
 // OriginalTypeBreakdown returns the live documents grouped by file type
@@ -48,11 +61,23 @@ func (q *Queries) OriginalTypeBreakdown(ctx context.Context) ([]OriginalTypeBrea
 	return items, nil
 }
 
-// StorageTrendDaily returns the per-day ingest counts and byte totals.
+// StorageTrendDaily returns the last 365 days of ingest counts and byte totals, with the cumulative
+// byte total still computed over all history so the window stays bounded without losing the true total.
 func (q *Queries) StorageTrendDaily(ctx context.Context) ([]StorageTrendDailyRow, error) {
-	rows, err := q.db.QueryContext(ctx,
-		`SELECT date(created_at) as day, COUNT(*) as count, CAST(COALESCE(SUM(file_size), 0) AS BIGINT) AS daily_bytes FROM document WHERE deleted_at IS NULL GROUP BY day ORDER BY day`,
-	)
+	rows, err := q.db.QueryContext(ctx, `
+		SELECT day, count, daily_bytes, cumulative_bytes
+		FROM (
+			SELECT date(created_at) AS day,
+			       COUNT(*) AS count,
+			       CAST(COALESCE(SUM(file_size), 0) AS BIGINT) AS daily_bytes,
+			       CAST(SUM(COALESCE(SUM(file_size), 0)) OVER (ORDER BY date(created_at)) AS BIGINT) AS cumulative_bytes
+			FROM document
+			WHERE deleted_at IS NULL
+			GROUP BY date(created_at)
+			ORDER BY day DESC
+			LIMIT 365
+		) recent
+		ORDER BY day`)
 	if err != nil {
 		return nil, err
 	}
@@ -61,7 +86,7 @@ func (q *Queries) StorageTrendDaily(ctx context.Context) ([]StorageTrendDailyRow
 	var items []StorageTrendDailyRow
 	for rows.Next() {
 		var i StorageTrendDailyRow
-		if err := rows.Scan(&i.Day, &i.Count, &i.DailyBytes); err != nil {
+		if err := rows.Scan(&i.Day, &i.Count, &i.DailyBytes, &i.CumulativeBytes); err != nil {
 			return nil, fmt.Errorf("scan storage trend daily: %w", err)
 		}
 		items = append(items, i)

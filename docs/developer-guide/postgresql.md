@@ -603,7 +603,7 @@ Knowing what *isn't* here is as instructive as what is:
 | `gen_random_uuid()` | UUIDs are generated in Go (`google/uuid`) and passed in as TEXT PKs — keeps the DB layer free of pgcrypto and the IDs available before the insert. |
 | Enum types (`CREATE TYPE ... AS ENUM`) | Most statuses are TEXT + `CHECK (col IN (...))` — adding a value is a plain migration, not an `ALTER TYPE` (which is awkwardly transactional in older versions). Real enums exist where sqlc maps them to Go types with a registry: `batch_origin`/`batch_status`/`task_type`/`task_status` (00013; `batch_source` became `batch_origin` in 00047) and `tag_verdict` (`same`/`variant`/`related`, 00017, mapped to `types.TagVerdict`). |
 | `date_trunc` | Dashboard day-bucketing uses `date(created_at)` — enough for daily granularity. |
-| Window functions (`OVER (...)`) | The batch overview's per-group aggregates fit `LATERAL` + `GROUP BY`; no running-total/partition-rank need has appeared. |
+| Window functions (`OVER (...)`) | The dashboard storage trend uses `SUM(COALESCE(SUM(file_size), 0)) OVER (ORDER BY date(created_at))` for its running cumulative byte total (`internal/database/dashboard.go:73`); the batch overview's per-group aggregates still fit `LATERAL` + `GROUP BY`. |
 | Full-text search on `jsonb` | FTS targets `text_content` only; JSONB payloads are machine data. |
 | `SERIAL` | Identity columns everywhere (§2). |
 | `TIMESTAMP` (without time zone) | `TIMESTAMPTZ` everywhere — never store local-wall-clock. |
@@ -627,11 +627,11 @@ Knowing what *isn't* here is as instructive as what is:
 | `DISTINCT ON (...) ... IN (SELECT unnest(...), unnest(...))` | `sql/queries/tag_verdict_event.sql` (latest verdict per pair, batched) |
 | `DISTINCT ON (col) ... = ANY($1::text[])` (batched cache read) | `sql/queries/tag_quality_event.sql` (latest rubric verdict per tag name) |
 | LATERAL + conditional aggregation | `sql/queries/batch.sql:137-166` |
-| Scalar subqueries, `NOT EXISTS`, `UNION ALL` literals | `internal/database/dashboard.go:83-120,239-248` |
+| Scalar subqueries, `NOT EXISTS`, `UNION ALL` literals | `internal/database/dashboard.go:213` |
 | JSONB `->>` extraction | `internal/database/dashboard.go:98-100` |
 | FTS `@@`, `ts_rank`, `ts_headline`, dynamic WHERE building | `internal/database/structured_search.go` |
 | Dynamic intervals `($1::text || ' days')::INTERVAL` | `sql/queries/task.sql:233`, `document.sql:149` |
-| `EXTRACT(EPOCH ...)` duration | `internal/database/dashboard.go:271-284` |
+| `EXTRACT(EPOCH ...)` duration | `internal/database/dashboard.go:250` |
 | `pg_database` + `CREATE DATABASE` + quoting | `internal/database/connection.go:36-63` |
 | `DROP DATABASE ... WITH (FORCE)`, `RESTART WITH 1` | `internal/database/dbtest.go:76-85,177-179` |
 | goose annotations | `sql/schema/migrations/*.sql` (Up/Down, StatementBegin/End, NO TRANSACTION) |

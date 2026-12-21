@@ -2289,3 +2289,45 @@ func TestTag_Promote_StandingProvenance(t *testing.T) {
 	testutil.AssertNoError(t, err, "read the swept row")
 	testutil.AssertEqual(t, tag.StandingSource, tags.StandingAuto, "a sweep promotion stays re-judgeable")
 }
+
+func TestTag_CountProvisionalTotalMatchesQueue(t *testing.T) {
+	svc, client := newTestTag(t)
+	ctx := context.Background()
+	docID := database.CreateUniqueDocument(t, client.Queries, "badge total doc")
+
+	seed := func(name string) {
+		id := database.MustCreateTag(t, client.Queries, name)
+		database.MustAddDocumentTag(t, client.Queries, docID, id)
+	}
+	seed("rqbadge alpha")
+	seed("rqbadge beta")
+
+	// a promoted tag and an unattached tag both stay out of the queue the badge reports
+	promoted := database.MustCreateTag(t, client.Queries, "rqbadge promoted")
+	database.MustAddDocumentTag(t, client.Queries, docID, promoted)
+	if _, err := client.DB().ExecContext(ctx,
+		"UPDATE tag SET promoted_at = CURRENT_TIMESTAMP WHERE id = $1", promoted); err != nil {
+		t.Fatalf("promote the fixture tag: %v", err)
+	}
+	database.MustCreateTag(t, client.Queries, "rqbadge unattached")
+
+	rows, err := svc.ListProvisional(ctx, ProvisionalFilter{NameContains: "rqbadge "}, 0, 500, 0)
+	testutil.AssertNoError(t, err, "list scoped fixtures")
+	if len(rows) != 2 {
+		t.Fatalf("queue holds %d rqbadge rows, want exactly alpha and beta", len(rows))
+	}
+
+	badge, err := svc.CountProvisionalTotal(ctx)
+	testutil.AssertNoError(t, err, "badge total")
+	if badge < 2 {
+		t.Fatalf("badge = %d, must include the two seeded queue tags", badge)
+	}
+
+	queueTotal, _, err := svc.CountProvisional(ctx, ProvisionalFilter{}, 0, false)
+	testutil.AssertNoError(t, err, "unfiltered queue total")
+	testutil.AssertEqual(t, badge, queueTotal, "the badge must equal the unfiltered queue total")
+
+	narrowed, _, err := svc.CountProvisional(ctx, ProvisionalFilter{NameContains: "rqbadge alpha"}, 0, false)
+	testutil.AssertNoError(t, err, "narrowed total")
+	testutil.AssertEqual(t, narrowed, int64(1), "the badge stays unfiltered while counts narrow")
+}

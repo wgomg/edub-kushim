@@ -172,3 +172,26 @@ func TestErroredFiles_DeleteAll_Empty(t *testing.T) {
 	testutil.AssertNoError(t, err, "delete all empty")
 	testutil.AssertEqual(t, deleted, 0, "nothing to delete")
 }
+
+func TestErroredFiles_Count(t *testing.T) {
+	svc, cfg := newTestErroredFiles(t)
+	ctx := context.Background()
+
+	count, err := svc.Count(ctx)
+	testutil.AssertNoError(t, err, "count with missing dirs")
+	testutil.AssertEqual(t, count, int64(0), "missing dirs count zero")
+
+	errorsDir := filepath.Join(cfg.Storage.StorageDir, "errors")
+	dupesDir := filepath.Join(errorsDir, "duplicated")
+	createErroredFile(t, errorsDir, "count1.pdf")
+	createErroredFile(t, dupesDir, "count2.pdf")
+	os.MkdirAll(filepath.Join(errorsDir, "subdir"), 0755)
+
+	count, err = svc.Count(ctx)
+	testutil.AssertNoError(t, err, "count")
+	testutil.AssertEqual(t, count, int64(2), "counts files, not directories")
+
+	files, err := svc.List(ctx)
+	testutil.AssertNoError(t, err, "list")
+	testutil.AssertEqual(t, int64(len(files)), count, "count must agree with the listing length")
+}

@@ -60,18 +60,33 @@ paused"*) appears under the top bar and links to Settings → Processing.
 
 ### Dashboard
 
-The landing page, with a manual auto-refresh toggle (10-second interval when on):
+The landing page, available to everyone, with a last-updated timestamp, a manual **Refresh** button
+and an **Auto-refresh · 10s** toggle. Auto-refresh fetches immediately when enabled and pauses while
+the tab is hidden. While the first load is in progress the panels show skeletons; a failed load shows
+an error panel with **Try again**, and a failed background refresh keeps the last loaded data.
 
-- A summary row: files waiting in the inbox, storage sizes.
-- **Active tasks** — the running strip, processing first.
-- **Recent batches** — the ten newest with per-status counts and owner state.
-- **Document analytics** and **processing health** when data exists.
-- **Storage** — original-type breakdown and the storage trend.
-- **Recent documents** — the fifteen newest documents as a clickable grid.
+- **Needs attention** — a strip of non-zero items grouped into Pipeline (missing tools, orphaned
+  batches, failed tasks in the last seven days, matcher offline), Review queues (duplicate pairs,
+  provisional tags, orphaned and errored files, trash) and Metadata gaps (missing language, missing
+  type, untagged). Each item links to its filtered view; editor- and admin-only destinations appear
+  as locked rows for lower roles, and the editor-only counts are zeroed server-side for viewers. The
+  strip becomes an "All clear" banner when nothing needs attention.
+- **Live operations** — Active tasks (processing first, with a compact empty state), Task status
+  (the waiting/pending/processing counts link to filtered task views, followed by the seven-day
+  success rate and average duration; an empty window shows `—`), and Recent batches (five rows by
+  default with a "Show all" toggle, each with its batch status, a task-breakdown bar that includes
+  waiting tasks, and its owner state).
+- **Library at a glance** — documents, inbox files, originals and processed sizes with the savings
+  delta, average size, pages and words.
+- **Recent documents** — the eight newest documents as a list with type, size and relative date.
+- **Services** — matcher reachability (admins only) and whether document consumption is active or
+  paused by missing tools.
+- **Storage** — collapsible; original-type breakdown plus a trend with 30d/90d/365d ranges, a
+  cumulative/daily toggle, hover details and a data table.
+- **Library insights** — collapsible; the top five tags, languages and document types, each with a
+  "Show all" toggle and links to filtered documents.
 
-Every batch and task shown links to its detail view on the Tasks screen.
-
-![The dashboard: counters, task status and recent batches](images/dashboard.png)
+Every batch, task and document shown links to its detail or filtered view.
 
 ### Documents
 

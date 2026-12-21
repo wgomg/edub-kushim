@@ -153,7 +153,7 @@ FROM (
            flag.degraded_unversioned, flag.composition_blocks, flag.demoted,
            t.kept_demoted_at IS NOT NULL AS kept_demoted,
            lc.live_count
-    FROM tag t
+    FROM provisional_tag_queue t
     LEFT JOIN LATERAL (
         SELECT e.criteria, e.pass, e.outcome
         FROM tag_quality_event e
@@ -224,9 +224,7 @@ FROM (
           AND t.demoted_at IS NOT NULL
           AND dt.tag_id = t.id AND d.deleted_at IS NULL
     ) lc ON true
-    WHERE t.promoted_at IS NULL
-      AND EXISTS (SELECT 1 FROM document_tag dt WHERE dt.tag_id = t.id)
-      AND ($11::text = '' OR t.name ILIKE $11::text)
+    WHERE ($11::text = '' OR t.name ILIKE $11::text)
       AND ($12::text = ''
            OR coalesce(qe.criteria ->> 'subject_matter', 'absent') = $12::text)
       AND ($13::text = ''
@@ -321,6 +319,20 @@ func (q *Queries) CountProvisionalTags(ctx context.Context, arg CountProvisional
 		&i.Unblocked,
 	)
 	return i, err
+}
+
+const countProvisionalTagsTotal = `-- name: CountProvisionalTagsTotal :one
+SELECT COUNT(*)::bigint AS total
+FROM provisional_tag_queue
+`
+
+// the unfiltered provisional queue total for badges: reads the shared provisional_tag_queue base set without
+// the facet aggregates or the per-tag quality-event probe
+func (q *Queries) CountProvisionalTagsTotal(ctx context.Context) (int64, error) {
+	row := q.db.QueryRowContext(ctx, countProvisionalTagsTotal)
+	var total int64
+	err := row.Scan(&total)
+	return total, err
 }
 
 const countTags = `-- name: CountTags :one
@@ -997,7 +1009,7 @@ FROM (
                        flag.degraded_unversioned, flag.composition_blocks, flag.demoted,
                        t.kept_demoted_at IS NOT NULL AS kept_demoted,
                        lc.live_count
-                FROM tag t
+                FROM provisional_tag_queue t
                 LEFT JOIN LATERAL (
                     SELECT e.criteria, e.pass, e.outcome
                     FROM tag_quality_event e
@@ -1078,9 +1090,7 @@ FROM (
                     WHERE $10::boolean
                       AND dt.tag_id = t.id AND d.deleted_at IS NULL
                 ) lc ON true
-                WHERE t.promoted_at IS NULL
-                  AND EXISTS (SELECT 1 FROM document_tag dt WHERE dt.tag_id = t.id)
-                  AND ($11::text = '' OR t.name ILIKE $11::text)
+                WHERE ($11::text = '' OR t.name ILIKE $11::text)
                   AND ($12::text = ''
                        OR coalesce(qe.criteria ->> 'subject_matter', 'absent') = $12::text)
                   AND ($13::text = ''

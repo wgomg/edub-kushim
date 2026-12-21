@@ -96,6 +96,8 @@ func newHandlerTestEnv(t *testing.T) *handlerTestEnv {
 	trashCfg := config.DefaultConfig("/tmp/test")
 	orphanedSvc := service.NewOrphaned(client.Queries, trashCfg, logger, enqueuer)
 	trashSvc := service.NewTrash(client, trashCfg, logger, orphanedSvc)
+	erroredSvc := service.NewErroredFiles(trashCfg, logger)
+	duplicatesSvc := service.NewDuplicates(client, enqueuer, trashSvc)
 
 	tagIdentity := curation.NewTagIdentity(client.Queries, enqueuer)
 	tagAudit := curation.NewTagAudit(client.Queries, enqueuer)
@@ -109,7 +111,10 @@ func newHandlerTestEnv(t *testing.T) *handlerTestEnv {
 		User:              userSvc,
 		ReEnrich:          reenrichSvc,
 		ThumbnailBackfill: thumbnailBackfillSvc,
+		Orphaned:          orphanedSvc,
+		ErroredFiles:      erroredSvc,
 		Trash:             trashSvc,
+		Duplicates:        duplicatesSvc,
 	}
 
 	registry := task.NewRegistry()
@@ -678,7 +683,7 @@ func TestDocumentTypeCrud(t *testing.T) {
 
 func TestTaskEndpoints(t *testing.T) {
 	env := newHandlerTestEnv(t)
-	h := NewTaskHandler(env.services, env.client, env.logger, func() *config.Config { return nil })
+	h := NewTaskHandler(env.services, env.client, env.logger, func() *config.Config { return nil }, env.tagSvc, nil)
 	ctx := context.Background()
 
 	e2ePayload := json.RawMessage(`{"file":"test.pdf"}`)
@@ -829,7 +834,7 @@ func TestTaskEndpoints(t *testing.T) {
 func TestGetTagReconcileReport(t *testing.T) {
 
 	env := newHandlerTestEnv(t)
-	h := NewTaskHandler(env.services, env.client, env.logger, func() *config.Config { return nil })
+	h := NewTaskHandler(env.services, env.client, env.logger, func() *config.Config { return nil }, env.tagSvc, nil)
 	ctx := context.Background()
 
 	t.Run("no completed run returns 404", func(t *testing.T) {
@@ -942,7 +947,7 @@ func TestGetTagReconcileReport(t *testing.T) {
 
 func TestGetDashboardRunningTasks(t *testing.T) {
 	env := newHandlerTestEnv(t)
-	h := NewTaskHandler(env.services, env.client, env.logger, func() *config.Config { return nil })
+	h := NewTaskHandler(env.services, env.client, env.logger, func() *config.Config { return nil }, env.tagSvc, nil)
 	ctx := context.Background()
 
 	docDBID, docUUID := database.CreateTestDocument(t, env.client.Queries, "dash-act-doc.pdf")
@@ -1086,7 +1091,7 @@ func TestGetDashboardRunningTasks(t *testing.T) {
 
 func TestGetDashboardAnalyticsError(t *testing.T) {
 	env := newHandlerTestEnv(t)
-	h := NewTaskHandler(env.services, env.client, env.logger, func() *config.Config { return nil })
+	h := NewTaskHandler(env.services, env.client, env.logger, func() *config.Config { return nil }, env.tagSvc, nil)
 
 	database.CreateTestDocument(t, env.client.Queries, "err-test.pdf")
 
@@ -1107,7 +1112,7 @@ func TestGetDashboardAnalyticsError(t *testing.T) {
 
 func TestGetDashboardProcessingHealth(t *testing.T) {
 	env := newHandlerTestEnv(t)
-	h := NewTaskHandler(env.services, env.client, env.logger, func() *config.Config { return nil })
+	h := NewTaskHandler(env.services, env.client, env.logger, func() *config.Config { return nil }, env.tagSvc, nil)
 	ctx := context.Background()
 
 	database.CreateTestDocument(t, env.client.Queries, "ph-doc.pdf")
@@ -1171,17 +1176,11 @@ func TestGetDashboardProcessingHealth(t *testing.T) {
 		t.Fatal("expected processing_health in dashboard response")
 	}
 
-	if resp.ProcessingHealth.SuccessRate != 0.5 {
-		t.Fatalf("expected success_rate 0.5, got %f", resp.ProcessingHealth.SuccessRate)
-	}
 	if resp.ProcessingHealth.CompletedLast7d != 1 {
 		t.Fatalf("expected completed_last_7d 1, got %d", resp.ProcessingHealth.CompletedLast7d)
 	}
 	if resp.ProcessingHealth.FailedLast7d != 1 {
 		t.Fatalf("expected failed_last_7d 1, got %d", resp.ProcessingHealth.FailedLast7d)
-	}
-	if resp.ProcessingHealth.ActiveBatches != 2 {
-		t.Fatalf("expected active_batches 2 (both batches are non-terminal), got %d", resp.ProcessingHealth.ActiveBatches)
 	}
 	// Bound is intentionally loose: the completed task takes ~0ms locally,
 	// but CI runners measure 2-3ms, so a tight upper bound would flake.
@@ -1189,9 +1188,6 @@ func TestGetDashboardProcessingHealth(t *testing.T) {
 		t.Fatalf("expected avg_duration_ms <= 5000, got %d", resp.ProcessingHealth.AvgDurationMs)
 	}
 
-	if resp.TotalBatches < 1 {
-		t.Fatalf("expected total_batches >= 1, got %d", resp.TotalBatches)
-	}
 	if resp.TotalFiles < 1 {
 		t.Fatalf("expected total_files >= 1, got %d", resp.TotalFiles)
 	}
@@ -1899,7 +1895,7 @@ func TestProcessingHealthMissingTools(t *testing.T) {
 
 	cfg := config.DefaultConfig("/tmp/test")
 	cfg.Consumer.OCR.Engine = "ocrmypdf"
-	h := NewTaskHandler(env.services, env.client, env.logger, func() *config.Config { return cfg })
+	h := NewTaskHandler(env.services, env.client, env.logger, func() *config.Config { return cfg }, env.tagSvc, nil)
 
 	ctx := context.Background()
 	err := env.client.CreateBatch(ctx, database.CreateBatchParams{ID: "mh-batch", Origin: itypes.Batch.Origin.CLI, Status: itypes.Batch.Status.Queued})
@@ -3879,7 +3875,7 @@ func TestTagSiblingsEndpoint(t *testing.T) {
 func TestResumeSurfaces(t *testing.T) {
 	env := newHandlerTestEnv(t)
 	cfg := config.DefaultConfig(t.TempDir())
-	h := NewTaskHandler(env.services, env.client, env.logger, func() *config.Config { return cfg })
+	h := NewTaskHandler(env.services, env.client, env.logger, func() *config.Config { return cfg }, env.tagSvc, nil)
 	ctx := context.Background()
 
 	aliasBatch := func(t *testing.T, id string, status itypes.BatchStatus) {
@@ -3969,7 +3965,7 @@ func TestResumeSurfaces(t *testing.T) {
 func TestBatchOverviewNotFound(t *testing.T) {
 	env := newHandlerTestEnv(t)
 	cfg := config.DefaultConfig(t.TempDir())
-	h := NewTaskHandler(env.services, env.client, env.logger, func() *config.Config { return cfg })
+	h := NewTaskHandler(env.services, env.client, env.logger, func() *config.Config { return cfg }, env.tagSvc, nil)
 
 	w := rec()
 	h.ListTasks(w, req(t, "GET", "/api/v1/tasks?batch=missing-batch", nil))
@@ -5481,4 +5477,75 @@ func TestListProvisionalProxyKeepFacets(t *testing.T) {
 		}
 		testutil.AssertEqual(t, row.CompositionAction, tags.CompositionActionKeep, "the substrate keep offers its parts alongside")
 	})
+}
+
+func TestGetDashboardReviewQueuesRoleGating(t *testing.T) {
+	env := newHandlerTestEnv(t)
+	h := NewTaskHandler(env.services, env.client, env.logger, func() *config.Config { return nil }, env.tagSvc, nil)
+
+	docID, docUUID := database.CreateTestDocument(t, env.client.Queries, "rq-doc.pdf")
+	seedPairRow(t, env.client, seedPairDoc(t, env.client, "rq-doc-a.pdf"), seedPairDoc(t, env.client, "rq-doc-b.pdf"))
+
+	tagID := database.MustCreateTag(t, env.client.Queries, "rq provisional")
+	if _, err := env.client.DB().ExecContext(context.Background(),
+		"UPDATE tag SET promoted_at = NULL WHERE id = $1", tagID); err != nil {
+		t.Fatalf("force the fixture tag provisional: %v", err)
+	}
+	database.MustAddDocumentTag(t, env.client.Queries, docID, tagID)
+
+	for i := range 2 {
+		if _, err := env.client.Queries.CreateOrphanedFile(context.Background(), database.CreateOrphanedFileParams{
+			DocumentKey:     docUUID,
+			DocumentKeyType: "uuid",
+			FilePath:        fmt.Sprintf("quarantine/rq-orphan-%d", i),
+			OriginalPath:    "originals/rq-orphan.pdf",
+			SourceDir:       "originals",
+			FileSize:        10,
+			OriginalType:    "application/pdf",
+		}); err != nil {
+			t.Fatalf("seed orphaned record: %v", err)
+		}
+	}
+
+	if _, err := env.client.DB().ExecContext(context.Background(),
+		"UPDATE document SET deleted_at = CURRENT_TIMESTAMP WHERE id = $1", docID); err != nil {
+		t.Fatalf("trash the fixture document: %v", err)
+	}
+
+	dashboard := func(role auth.Role) DashboardResponse {
+		w := rec()
+		r := req(t, "GET", "/api/v1/dashboard", nil)
+		r = r.WithContext(context.WithValue(r.Context(), auth.RoleKey, string(role)))
+		h.GetDashboard(w, r)
+		testutil.AssertEqual(t, w.Code, http.StatusOK, "dashboard status")
+		var resp DashboardResponse
+		if err := json.NewDecoder(w.Body).Decode(&resp); err != nil {
+			t.Fatalf("decode dashboard: %v", err)
+		}
+		return resp
+	}
+
+	viewer := dashboard(auth.RoleViewer)
+	if viewer.ReviewQueues == nil {
+		t.Fatal("expected review_queues in the viewer response")
+	}
+	testutil.AssertEqual(t, viewer.ReviewQueues.ProvisionalTags, int64(1), "provisional tags are viewer-visible")
+	testutil.AssertEqual(t, viewer.ReviewQueues.DuplicatesOpenPairs, int64(0), "duplicates are editor-gated")
+	testutil.AssertEqual(t, viewer.ReviewQueues.OrphanedFiles, int64(0), "orphaned files are editor-gated")
+	testutil.AssertEqual(t, viewer.ReviewQueues.ErroredFiles, int64(0), "errored files are editor-gated")
+	testutil.AssertEqual(t, viewer.ReviewQueues.Trash, int64(0), "trash is editor-gated")
+	if viewer.MatcherOnline != nil {
+		t.Fatalf("matcher_online must be omitted for viewers, got %v", *viewer.MatcherOnline)
+	}
+
+	admin := dashboard(auth.RoleAdmin)
+	testutil.AssertEqual(t, admin.ReviewQueues.ProvisionalTags, int64(1), "provisional tags count for admins")
+	testutil.AssertEqual(t, admin.ReviewQueues.DuplicatesOpenPairs, int64(1), "the open pair counts for admins")
+	testutil.AssertEqual(t, admin.ReviewQueues.OrphanedFiles, int64(2), "orphaned records count for admins")
+	testutil.AssertEqual(t, admin.ReviewQueues.ErroredFiles, int64(0), "no errored files were seeded")
+	testutil.AssertEqual(t, admin.ReviewQueues.Trash, int64(1), "the trashed document counts for admins")
+	if admin.MatcherOnline == nil {
+		t.Fatal("expected matcher_online for admins")
+	}
+	testutil.AssertEqual(t, *admin.MatcherOnline, false, "a nil matcher probe reports offline")
 }

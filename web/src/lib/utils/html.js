@@ -30,11 +30,11 @@ export function formatDuration(ms) {
 	return parts.join(' ');
 }
 
-export function formatRelative(dateStr) {
+export function formatRelative(dateStr, now = Date.now()) {
 	if (!dateStr) return '—';
 	const t = new Date(dateStr).getTime();
 	if (Number.isNaN(t)) return '—';
-	const sec = Math.floor((Date.now() - t) / 1000);
+	const sec = Math.floor((now - t) / 1000);
 	if (sec < 0) return '—';
 	if (sec < 60) return sec + 's';
 	const min = Math.floor(sec / 60);
@@ -42,6 +42,11 @@ export function formatRelative(dateStr) {
 	const h = Math.floor(min / 60);
 	if (h < 24) return h + 'h';
 	return Math.floor(h / 24) + 'd';
+}
+
+export function formatRelativeAgo(dateStr, now = Date.now()) {
+	const rel = formatRelative(dateStr, now);
+	return rel === '—' ? rel : `${rel} ago`;
 }
 
 const dateFormatter = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' });

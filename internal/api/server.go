@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"net/http"
 	"path/filepath"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -147,7 +148,9 @@ func (s *Server) rebuild(client *database.Client) {
 
 	getConfigFn := func() *config.Config { return s.cfg.Load() }
 
-	mux := registerRoutes(s.logger, client, enqueuer, getConfigFn, onConfigSet, services, s.tag, s.tagIdentity, s.tagAudit, s.tagRejudge)
+	matcherHealth := newMatcherHealthProbe(s.matcherClient)
+
+	mux := registerRoutes(s.logger, client, enqueuer, getConfigFn, onConfigSet, services, s.tag, s.tagIdentity, s.tagAudit, s.tagRejudge, matcherHealth.healthy)
 	handlers.RegisterStaticRoutes(mux, static.WebFS())
 
 	s.services = services
@@ -208,6 +211,7 @@ func registerRoutes(
 	tagIdentity *curation.TagIdentity,
 	tagAudit *curation.TagAudit,
 	tagRejudge *curation.TagRejudge,
+	matcherHealthy func(context.Context) bool,
 ) *http.ServeMux {
 	mux := http.NewServeMux()
 	engine := search.NewEngine(logger, client)
@@ -293,7 +297,7 @@ func registerRoutes(
 	mux.Handle("DELETE /api/v1/errored", RequireRole(editor...)(http.HandlerFunc(erroredHandler.DeleteErrored)))
 	mux.Handle("POST /api/v1/errored/delete-all", RequireRole(editor...)(http.HandlerFunc(erroredHandler.DeleteAllErrored)))
 
-	taskHandler := handlers.NewTaskHandler(services, client, logger, getConfig)
+	taskHandler := handlers.NewTaskHandler(services, client, logger, getConfig, tag, matcherHealthy)
 
 	tagHandler := handlers.NewTagHandler(tag, tagIdentity, tagAudit, tagRejudge, getConfig, logger)
 	mux.Handle("GET /api/v1/tags", RequireRole(viewer...)(http.HandlerFunc(tagHandler.List)))
@@ -462,8 +466,36 @@ func (s *Server) onConfigReload(cfg *config.Config) {
 	s.logger.Info("", "reconnected to new database")
 }
 
+// matcherHealthTTL bounds how stale the dashboard's matcher health status may be while keeping a dead
+// daemon from stalling every dashboard poll.
+const matcherHealthTTL = 5 * time.Second
+
+type matcherHealthProbe struct {
+	client  *matcher.MatcherClient
+	mu      sync.Mutex
+	checked time.Time
+	online  bool
+}
+
+func newMatcherHealthProbe(client *matcher.MatcherClient) *matcherHealthProbe {
+	return &matcherHealthProbe{client: client}
+}
+
+// healthy reports cached matcher reachability, probing at most once per matcherHealthTTL. The probe runs
+// without the caller's cancellation so a dropped request cannot poison the cached result.
+func (p *matcherHealthProbe) healthy(context.Context) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if !p.checked.IsZero() && time.Since(p.checked) < matcherHealthTTL {
+		return p.online
+	}
+	p.online = p.client != nil && p.client.Healthy(context.Background())
+	p.checked = time.Now()
+	return p.online
+}
+
 func (s *Server) probeMatcher() {
-	probeCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	probeCtx, cancel := context.WithTimeout(context.Background(), matcher.HealthProbeTimeout)
 	defer cancel()
 
 	if err := s.matcherClient.Health(probeCtx); err != nil {

@@ -448,7 +448,8 @@ curl -s http://localhost:3000/api/v1/dashboard -H "Authorization: Bearer $TOKEN"
 One call returns the operational picture: `recent_batches` (the 10 newest batch summaries with
 per-status counts, owner state and duration), `inbox_files`, `originals_size_bytes`,
 `processed_size_bytes`, and `running_tasks` — `{ "count": <all active>, "tasks": [<up to 25>,
-processing-first>] }`.
+processing-first>] }`. It also carries `review_queues`; the editor-only queue counts are zero for
+viewers, and `matcher_online` is present only for admins.
 
 For anything deeper:
 

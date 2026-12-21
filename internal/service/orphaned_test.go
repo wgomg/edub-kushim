@@ -399,3 +399,31 @@ func TestNewOrphaned(t *testing.T) {
 		t.Fatal("expected non-nil service")
 	}
 }
+
+func TestOrphaned_Count(t *testing.T) {
+	svc, cfg, _, cleanup := newTestOrphaned(t)
+	defer cleanup()
+	ctx := context.Background()
+
+	count, err := svc.Count(ctx)
+	testutil.AssertNoError(t, err, "count empty")
+	testutil.AssertEqual(t, count, int64(0), "no pending records")
+
+	createTestOrphanFile(t, cfg.Storage.StorageDir, "originals", "550e8400-e29b-41d4-a716-446655440000.pdf")
+	svc.ScanAndQuarantine(ctx)
+
+	count, err = svc.Count(ctx)
+	testutil.AssertNoError(t, err, "count after scan")
+	testutil.AssertEqual(t, count, int64(1), "the pending record counts")
+
+	// a handled record leaves the queue: the dashboard badge counts pending rows only
+	files, err := svc.List(ctx)
+	testutil.AssertNoError(t, err, "list after scan")
+	if err := svc.Delete(ctx, files[0].ID); err != nil {
+		t.Fatalf("delete the record: %v", err)
+	}
+
+	count, err = svc.Count(ctx)
+	testutil.AssertNoError(t, err, "count after delete")
+	testutil.AssertEqual(t, count, int64(0), "handled records leave the badge")
+}
