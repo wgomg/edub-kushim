@@ -4734,13 +4734,14 @@ func TestListProvisionalStateFilter(t *testing.T) {
 		testutil.AssertNoError(t, err, "insert quality event")
 	}
 	allPass := `{"subject_matter":true,"dimension":true,"person_class":"not_person","atomic":true,"not_form_genre":true,"defer":false}`
+	allDefer := `{"subject_matter":true,"dimension":true,"person_class":"not_person","atomic":true,"not_form_genre":true,"defer":true}`
 
 	deferredID := seed("state filter deferred")
-	seedVerdict(deferredID, `{"defer":true}`, false, "")
+	seedVerdict(deferredID, allDefer, false, "")
 	admitID := seed("state filter admit")
 	seedVerdict(admitID, allPass, true, "admit")
 	acceptedID := seed("state filter accepted")
-	seedVerdict(acceptedID, `{"defer":true}`, false, "")
+	seedVerdict(acceptedID, allDefer, false, "")
 	demotedID := seed("state filter demoted")
 	seedVerdict(demotedID, allPass, true, "admit")
 
@@ -4904,14 +4905,12 @@ func TestListProvisionalStateFilter(t *testing.T) {
 			"no_verdict":       4,
 			"admitted":         2,
 			"deferred":         1,
-			"rejected":         0,
 			"accepted":         1,
 			"identity_pending": 1,
 			"identity_hold":    1,
 			"split_hold":       1,
 			"degraded":         1,
 			"demoted":          1,
-			"floor_reached":    0,
 			"needs_decision":   1,
 			"unblocked":        2,
 		}, "state facets")
@@ -4978,7 +4977,7 @@ func TestListProvisionalCounts(t *testing.T) {
 	}
 
 	seedVerdict("counts admitted", `{"defer":false}`, true, "admit")
-	seedVerdict("counts deferred", `{"defer":true}`, false, "")
+	seedVerdict("counts deferred", `{"subject_matter":true,"dimension":true,"person_class":"not_person","atomic":true,"not_form_genre":true,"defer":true}`, false, "")
 	seed("counts unjudged")
 
 	_, err := env.client.Queries.InsertTagIdentityEvent(ctx, database.InsertTagIdentityEventParams{
@@ -5014,19 +5013,11 @@ func TestListProvisionalCounts(t *testing.T) {
 		testutil.AssertNoError(t, json.NewDecoder(w.Body).Decode(&resp), "decode")
 		testutil.AssertEqual(t, resp.Total, int64(1), "state-narrowed total")
 		testutil.AssertEqual(t, resp.StateFacets, map[string]int64{
-			"no_verdict":       1,
-			"admitted":         1,
-			"deferred":         1,
-			"rejected":         0,
-			"accepted":         0,
-			"identity_pending": 0,
-			"identity_hold":    0,
-			"split_hold":       0,
-			"degraded":         0,
-			"demoted":          0,
-			"floor_reached":    0,
-			"needs_decision":   1,
-			"unblocked":        1,
+			"no_verdict":     1,
+			"admitted":       1,
+			"deferred":       1,
+			"needs_decision": 1,
+			"unblocked":      1,
 		}, "state facets")
 	})
 
@@ -5037,9 +5028,8 @@ func TestListProvisionalCounts(t *testing.T) {
 	})
 }
 
-// TestListProvisionalFloorReachedHolds pins that the per-row recovery signal applies the authoritative
-// hold reads: the list query's hold flags are journal-gated off on an unfiltered load, so a held row must
-// still report no floor-reached recovery action while an unheld row does.
+// TestListProvisionalFloorReachedHolds pins that the per-row recovery signal applies the holds: a held row
+// must report no floor-reached recovery action while an unheld row does.
 func TestListProvisionalFloorReachedHolds(t *testing.T) {
 	env := newHandlerTestEnv(t)
 	ctx := context.Background()
@@ -5060,7 +5050,7 @@ func TestListProvisionalFloorReachedHolds(t *testing.T) {
 		_, err = env.client.Queries.InsertTagQualityEvent(ctx, database.InsertTagQualityEventParams{
 			DocumentID:    docID,
 			TagName:       row.Name,
-			Criteria:      json.RawMessage(`{"defer":true}`),
+			Criteria:      json.RawMessage(`{"subject_matter":true,"dimension":true,"person_class":"not_person","atomic":true,"not_form_genre":true,"defer":true}`),
 			Pass:          false,
 			Outcome:       sql.NullString{String: "defer", Valid: true},
 			VerdictModel:  sql.NullString{String: "test-judge", Valid: true},
@@ -5168,7 +5158,7 @@ func TestListProvisionalCompositionAction(t *testing.T) {
 		_, err = env.client.Queries.InsertTagQualityEvent(ctx, database.InsertTagQualityEventParams{
 			DocumentID:    docID,
 			TagName:       tc.name,
-			Criteria:      json.RawMessage(`{"defer":true}`),
+			Criteria:      json.RawMessage(`{"subject_matter":true,"dimension":true,"person_class":"not_person","atomic":true,"not_form_genre":true,"defer":true}`),
 			VerdictModel:  sql.NullString{String: "test-judge", Valid: true},
 			PolicyVersion: analyzer.TagQualityVersion,
 			Fresh:         true,
@@ -5407,7 +5397,7 @@ func TestListProvisionalProxyKeepFacets(t *testing.T) {
 		_, err = env.client.Queries.InsertTagQualityEvent(ctx, database.InsertTagQualityEventParams{
 			DocumentID:    docID,
 			TagName:       row.Name,
-			Criteria:      json.RawMessage(`{"defer":true}`),
+			Criteria:      json.RawMessage(`{"subject_matter":true,"dimension":true,"person_class":"not_person","atomic":true,"not_form_genre":true,"defer":true}`),
 			Pass:          false,
 			VerdictModel:  sql.NullString{String: "test-judge", Valid: true},
 			PolicyVersion: analyzer.TagQualityVersion,

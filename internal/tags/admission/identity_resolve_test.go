@@ -1,23 +1,96 @@
-package admission
+package admission_test
 
 import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"reflect"
 	"testing"
+	"unsafe"
 
 	"github.com/wgomg/edub-kushim/internal/config"
 	"github.com/wgomg/edub-kushim/internal/database"
 	"github.com/wgomg/edub-kushim/internal/llm/analyzer"
 	"github.com/wgomg/edub-kushim/internal/log"
 	"github.com/wgomg/edub-kushim/internal/tags"
+	"github.com/wgomg/edub-kushim/internal/tags/admission"
 	"github.com/wgomg/edub-kushim/internal/tags/curation"
 	"github.com/wgomg/edub-kushim/internal/testutil"
 	"github.com/wgomg/edub-kushim/internal/tools"
 	"github.com/wgomg/edub-kushim/internal/types"
 )
 
-func newIdentityResolver(t *testing.T, adjudicatorEnabled bool) (*IdentityResolver, *database.Client, *mockAdjudicator) {
+type resolveMockAdjudicator struct {
+	adjudicateFn func(ctx context.Context, pairs []analyzer.TagPairEvidence) ([]analyzer.TagVerdictResult, error)
+	identityFn   func(ctx context.Context, candidates []analyzer.TagIdentityCandidate) ([]analyzer.TagIdentityResult, error)
+	relationFn   func(ctx context.Context, candidates []analyzer.TagRelationCandidate) ([]analyzer.TagRelationResult, error)
+	called       int
+	identityCall int
+	relationCall int
+}
+
+func (m *resolveMockAdjudicator) Adjudicate(ctx context.Context, pairs []analyzer.TagPairEvidence) ([]analyzer.TagVerdictResult, error) {
+	m.called++
+	if m.adjudicateFn != nil {
+		return m.adjudicateFn(ctx, pairs)
+	}
+	return nil, nil
+}
+
+func (m *resolveMockAdjudicator) JudgeTagConflicts(context.Context, []analyzer.TagConflictCandidate) ([]analyzer.TagConflictResult, error) {
+	return nil, nil
+}
+
+func (m *resolveMockAdjudicator) JudgeTagPhraseFolds(context.Context, []analyzer.TagPhraseFoldCandidate) ([]analyzer.TagPhraseFoldResult, error) {
+	return nil, nil
+}
+
+func (m *resolveMockAdjudicator) JudgeTagIdentity(ctx context.Context, candidates []analyzer.TagIdentityCandidate) ([]analyzer.TagIdentityResult, error) {
+	m.identityCall++
+	if m.identityFn != nil {
+		return m.identityFn(ctx, candidates)
+	}
+	return nil, nil
+}
+
+func (m *resolveMockAdjudicator) JudgeTagRelations(ctx context.Context, candidates []analyzer.TagRelationCandidate) ([]analyzer.TagRelationResult, error) {
+	m.relationCall++
+	if m.relationFn != nil {
+		return m.relationFn(ctx, candidates)
+	}
+	results := make([]analyzer.TagRelationResult, len(candidates))
+	for i := range results {
+		results[i] = analyzer.TagRelationResult{Index: i, Related: true}
+	}
+	return results, nil
+}
+
+func (m *resolveMockAdjudicator) JudgeTagParts(context.Context, []string) ([]analyzer.TagPartResult, error) {
+	return nil, nil
+}
+
+func (m *resolveMockAdjudicator) JudgeTagCompounds(context.Context, []string) ([]analyzer.TagCompoundResult, error) {
+	return nil, nil
+}
+
+func (m *resolveMockAdjudicator) JudgeTagTranslations(context.Context, []string) ([]analyzer.TagTranslationResult, error) {
+	return nil, nil
+}
+
+func setUnexportedField(t *testing.T, target any, fieldName string, value any) {
+	t.Helper()
+	v := reflect.ValueOf(target).Elem().FieldByName(fieldName)
+	if !v.IsValid() {
+		t.Fatalf("field %q not found", fieldName)
+	}
+	newValue := reflect.ValueOf(value)
+	if value == nil {
+		newValue = reflect.Zero(v.Type())
+	}
+	reflect.NewAt(v.Type(), unsafe.Pointer(v.UnsafeAddr())).Elem().Set(newValue)
+}
+
+func newIdentityResolver(t *testing.T, adjudicatorEnabled bool) (*admission.IdentityResolver, *database.Client, *resolveMockAdjudicator) {
 	t.Helper()
 	client := database.NewTestClient(t)
 	t.Cleanup(func() { client.DB().Close() })
@@ -27,7 +100,7 @@ func newIdentityResolver(t *testing.T, adjudicatorEnabled bool) (*IdentityResolv
 	}
 
 	logger := log.NewDiscardLogger()
-	adj := &mockAdjudicator{}
+	adj := &resolveMockAdjudicator{}
 
 	runner := &tools.Runner{}
 	setUnexportedField(t, runner, "logger", logger)
@@ -54,7 +127,7 @@ func newIdentityResolver(t *testing.T, adjudicatorEnabled bool) (*IdentityResolv
 	}
 	tagSvc := curation.NewTag(client, testutil.NewTestLogger(), testutil.NewMockEmbedder())
 
-	resolver := NewIdentityResolver(func() *config.Config { return cfg }, logger, client, tagSvc, runner)
+	resolver := admission.NewIdentityResolver(func() *config.Config { return cfg }, logger, client, tagSvc, runner)
 	return resolver, client, adj
 }
 

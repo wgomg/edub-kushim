@@ -10,7 +10,7 @@ import (
 	"github.com/wgomg/edub-kushim/internal/database"
 	"github.com/wgomg/edub-kushim/internal/llm/analyzer"
 	"github.com/wgomg/edub-kushim/internal/tags"
-	"github.com/wgomg/edub-kushim/internal/types"
+	"github.com/wgomg/edub-kushim/internal/tags/admission"
 )
 
 // hasDueWork answers whether any reconcile arm has work this pass. The evidence categories carry time-driven
@@ -121,15 +121,11 @@ func (r *Reconciler) hasDueWork(ctx context.Context, cfg *config.Config) (bool, 
 		return true, nil
 	}
 
-	kbRetire, err := q.KBNotSubjectRetireProbe(ctx, database.KBNotSubjectRetireProbeParams{
-		Origin:           tags.TagOriginKB,
-		OperatorStanding: tags.StandingOperator,
-		PersonClasses:    types.PersonClasses,
-	})
+	kbDue, err := r.hasKBNotSubjectWork(ctx)
 	if err != nil {
 		return false, fmt.Errorf("probe kb not-subject retirements: %w", err)
 	}
-	if kbRetire {
+	if kbDue {
 		return true, nil
 	}
 
@@ -153,6 +149,37 @@ func (r *Reconciler) hasDueWork(ctx context.Context, cfg *config.Config) (bool, 
 		return false, fmt.Errorf("probe promoted tags without a current verdict: %w", err)
 	}
 	return rejudge, nil
+}
+
+// kbRetirePageSize bounds one page of the KB retirement due-work probe; the gate walks the candidates in id
+// order and stops at the first one the pinned Go rule condemns.
+const kbRetirePageSize = 200
+
+// hasKBNotSubjectWork walks the KB retirement candidates in bounded id-ordered pages and reports whether the
+// pinned Go rule condemns any of them, stopping at the first due candidate instead of materializing the
+// whole candidate set.
+func (r *Reconciler) hasKBNotSubjectWork(ctx context.Context) (bool, error) {
+	var afterID int64
+	for {
+		candidates, err := r.client.Queries.KBNotSubjectRetireCandidates(ctx, database.KBNotSubjectRetireCandidatesParams{
+			Origin:           tags.TagOriginKB,
+			OperatorStanding: tags.StandingOperator,
+			AfterID:          afterID,
+			PageLimit:        kbRetirePageSize,
+		})
+		if err != nil {
+			return false, err
+		}
+		for _, candidate := range candidates {
+			if admission.RetireKBNotSubject(true, candidate.Criteria) {
+				return true, nil
+			}
+		}
+		if len(candidates) < kbRetirePageSize {
+			return false, nil
+		}
+		afterID = candidates[len(candidates)-1].ID
+	}
 }
 
 // hasCompoundWork probes the stored-compound arm through the same membership rules the arm applies: any

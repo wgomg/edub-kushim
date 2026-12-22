@@ -659,35 +659,18 @@
 	function verdictPillClass(tag) {
 		if (!tag.verdict) return pillPlain;
 		if (isAccepted(tag)) return pillOk;
-		return tag.verdict.pass ? pillOk : pillWarn;
+		return tag.verdict.outcome === 'admit' ? pillOk : pillWarn;
 	}
 
 	function isAccepted(tag) {
 		return !!tag.accepted_at;
 	}
 
-	function isBareDeferral(tag) {
-		return (
-			!!tag.verdict &&
-			verdictOutcome(tag) === 'defer' &&
-			!isAccepted(tag) &&
-			!tag.identity_hold &&
-			!tag.composition_action &&
-			!tag.demoted_at
-		);
-	}
-
-	function verdictOutcome(tag) {
-		if (tag.verdict.outcome) return tag.verdict.outcome;
-		if (tag.verdict.pass) return 'admit';
-		return tag.verdict.criteria?.defer === true ? 'defer' : 'reject';
-	}
-
 	function verdictLabel(tag) {
 		if (!tag.verdict) return 'no verdict';
 		if (isAccepted(tag)) return 'accepted — awaiting promotion floor';
-		if (tag.verdict.pass) return 'awaiting promotion floor';
-		return verdictOutcome(tag) === 'defer' ? 'deferred to review' : 'judge rejected';
+		if (tag.verdict.outcome === 'admit') return 'awaiting promotion floor';
+		return tag.verdict.outcome === 'defer' ? 'deferred to review' : 'judge rejected';
 	}
 
 	function verdictTitle(tag) {
@@ -696,8 +679,8 @@
 			return tag.criteria_disagreement
 				? `An operator accepted this value; the current criteria disagree (${tag.criteria_disagreement}) but the operator decision stands`
 				: 'An operator accepted this deferral; the value now waits for the promotion floor';
-		if (tag.verdict.pass) return 'The quality judge admitted this tag';
-		if (verdictOutcome(tag) === 'defer') return 'The quality judge deferred this tag to review';
+		if (tag.verdict.outcome === 'admit') return 'The quality judge admitted this tag';
+		if (tag.verdict.outcome === 'defer') return 'The quality judge deferred this tag to review';
 		return 'The quality judge rejected this tag';
 	}
 
@@ -1066,7 +1049,7 @@
 
 				<div class={resolveClass}>
 					<span class={resolveLabelClass}>Resolve</span>
-					{#if isBareDeferral(tag) || tag.floor_reached}
+					{#if tag.needs_decision || tag.floor_reached}
 						<button
 							type="button"
 							class={btnAction}

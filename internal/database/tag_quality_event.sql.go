@@ -62,42 +62,67 @@ func (q *Queries) InsertTagQualityEvent(ctx context.Context, arg InsertTagQualit
 	return result.RowsAffected()
 }
 
-const kBNotSubjectRetireProbe = `-- name: KBNotSubjectRetireProbe :one
-SELECT EXISTS (
-    SELECT 1
-    FROM tag t
-    JOIN LATERAL (
-        SELECT e.criteria
-        FROM tag_quality_event e
-        WHERE e.tag_name = t.name
-        ORDER BY e.verdict_at DESC
-        LIMIT 1
-    ) latest ON true
-    WHERE t.origin = $1::text
-      AND t.accepted_at IS NULL
-      AND t.standing_source <> $2::text
-      AND latest.criteria ->> 'subject_matter' = 'false'
-      AND coalesce(latest.criteria ->> 'defer', 'false') = 'false'
-      AND latest.criteria ->> 'person_class' = ANY($3::text[])
-      AND latest.criteria ->> 'atomic' IS NOT NULL
-      AND latest.criteria ->> 'not_form_genre' IS NOT NULL
-)
+const kBNotSubjectRetireCandidates = `-- name: KBNotSubjectRetireCandidates :many
+SELECT t.id, t.name, latest.criteria
+FROM tag t
+JOIN LATERAL (
+    SELECT e.criteria
+    FROM tag_quality_event e
+    WHERE e.tag_name = t.name
+    ORDER BY e.verdict_at DESC
+    LIMIT 1
+) latest ON true
+WHERE t.origin = $1::text
+  AND t.accepted_at IS NULL
+  AND t.standing_source <> $2::text
+  AND t.id > $3::bigint
+ORDER BY t.id
+LIMIT $4::bigint
 `
 
-type KBNotSubjectRetireProbeParams struct {
+type KBNotSubjectRetireCandidatesParams struct {
 	Origin           string
 	OperatorStanding string
-	PersonClasses    []string
+	AfterID          int64
+	PageLimit        int64
 }
 
-// mirrors tags.KBNotSubjectRetire with analyzer.TagQualityCriteria.Complete(): the person_class and
-// atomic/not_form_genre presence checks keep superseded or incomplete rows from making the reconcile run
-// permanently due
-func (q *Queries) KBNotSubjectRetireProbe(ctx context.Context, arg KBNotSubjectRetireProbeParams) (bool, error) {
-	row := q.db.QueryRowContext(ctx, kBNotSubjectRetireProbe, arg.Origin, arg.OperatorStanding, pq.Array(arg.PersonClasses))
-	var exists bool
-	err := row.Scan(&exists)
-	return exists, err
+type KBNotSubjectRetireCandidatesRow struct {
+	ID       int64
+	Name     string
+	Criteria json.RawMessage
+}
+
+// one keyset page of the kb retire gate's fact rows: the kb-origin tags no operator decision protects, each
+// with the latest rubric answers recorded under any policy version; the pinned Go rule reads the answers
+// and decides whether the value is due for retirement, so the query carries no criteria arms and the gate
+// walks the candidates in id order until it finds one
+func (q *Queries) KBNotSubjectRetireCandidates(ctx context.Context, arg KBNotSubjectRetireCandidatesParams) ([]KBNotSubjectRetireCandidatesRow, error) {
+	rows, err := q.db.QueryContext(ctx, kBNotSubjectRetireCandidates,
+		arg.Origin,
+		arg.OperatorStanding,
+		arg.AfterID,
+		arg.PageLimit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []KBNotSubjectRetireCandidatesRow
+	for rows.Next() {
+		var i KBNotSubjectRetireCandidatesRow
+		if err := rows.Scan(&i.ID, &i.Name, &i.Criteria); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const latestQualityEventsAnyVersionForNames = `-- name: LatestQualityEventsAnyVersionForNames :many

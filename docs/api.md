@@ -3262,7 +3262,7 @@ ProvisionalTagListResponse is one page of provisional tags: the filtered total f
 
 ### ProvisionalTagResponse
 
-ProvisionalTagResponse describes a tag awaiting review, with its latest verdict and what keeps it provisional. AcceptedAt is set whenever an operator acceptance is stamped: the waiver is durable, so a later verdict never re-opens the deferral it waived. FloorReached marks a demoted value whose current verdict defers, whose live mass has reached the recurrence floor, and that no identity or composition hold withholds, so the queue offers the recovery actions. CriteriaDisagreement carries the current verdict's non-admission reason beside an acceptance, so the queue can show that the operator decision outranks the fresh judgment. IdentityFoldClass carries the judge's fold-relation class behind the identity hold, empty when the hold has none or predates it. IdentityPairPartner, IdentityPairRelation and IdentityPairCanonical carry the latest decided same-intent pair under the current rule set — the partner label, the judged relation and, for a same_concept pair, the canonical winner label. The first two are empty when the name has no decided pair; the canonical is also empty when the relation is not same_concept or is a tie.
+ProvisionalTagResponse describes a tag awaiting review, with its latest verdict and what keeps it provisional. AcceptedAt is set whenever an operator acceptance is stamped: the waiver is durable, so a later verdict never re-opens the deferral it waived. FloorReached marks a demoted value whose current verdict defers, whose live mass has reached the recurrence floor, and that no identity or composition hold withholds, so the queue offers the recovery actions. NeedsDecision marks an unaccepted deferral that is not demoted and that no identity hold or composition action blocks — the bare deferral the queue offers the accept action for. CriteriaDisagreement carries the current verdict's non-admission reason beside an acceptance, so the queue can show that the operator decision outranks the fresh judgment. IdentityFoldClass carries the judge's fold-relation class behind the identity hold, empty when the hold has none or predates it. IdentityPairPartner, IdentityPairRelation and IdentityPairCanonical carry the latest decided same-intent pair under the current rule set — the partner label, the judged relation and, for a same_concept pair, the canonical winner label. The first two are empty when the name has no decided pair; the canonical is also empty when the relation is not same_concept or is a tie.
 
 | Field | Type | Required |
 |---|---|---|
@@ -3285,6 +3285,7 @@ ProvisionalTagResponse describes a tag awaiting review, with its latest verdict 
 | `identity_pair_partner` | string | no |
 | `identity_pair_relation` | string | no |
 | `name` | string | yes |
+| `needs_decision` | boolean | no |
 | `pending_identity` | integer | yes |
 | `standing_source` | string | no |
 | `verdict` | [TagQualityVerdictInfo](#tagqualityverdictinfo) (nullable) | yes |
@@ -3592,7 +3593,7 @@ TagQualityCriteriaView is the API view of the judge's rubric answers; a nil answ
 
 ### TagQualityVerdictInfo
 
-TagQualityVerdictInfo is the latest recorded quality verdict for a provisional tag: the pass flag, the recorded outcome (absent on rows predating the outcome column), its criteria (nil when unjudged) and the model.
+TagQualityVerdictInfo is the latest recorded quality verdict for a provisional tag: the stored pass flag, the admission class the pinned rules derive from the stored rubric answers, its criteria (nil when unjudged) and the model.
 
 | Field | Type | Required |
 |---|---|---|

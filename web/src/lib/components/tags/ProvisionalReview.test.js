@@ -222,10 +222,10 @@ describe('ProvisionalReview verdict labels', () => {
 		);
 	});
 
-	it('falls back to the rubric abstention when no outcome was recorded', async () => {
+	it('labels a verdict without a served outcome as judge rejected', async () => {
 		await renderLabel(
 			tag({ verdict: verdict({ criteria: { ...rubric, defer: true } }) }),
-			'deferred to review'
+			'judge rejected'
 		);
 	});
 
@@ -896,7 +896,7 @@ describe('ProvisionalReview review actions', () => {
 	});
 
 	it('offers accept as provisional for a bare deferral', async () => {
-		await renderEntry({ verdict: verdict({ outcome: 'defer' }) });
+		await renderEntry({ verdict: verdict({ outcome: 'defer' }), needs_decision: true });
 
 		expect(await screen.findByRole('button', { name: 'Accept as provisional' })).toBeTruthy();
 	});
@@ -920,7 +920,7 @@ describe('ProvisionalReview review actions', () => {
 
 	it('accepts the tag after confirming', async () => {
 		acceptTag.mockResolvedValue({ ok: true, status: 204 });
-		await renderEntry({ verdict: verdict({ outcome: 'defer' }) });
+		await renderEntry({ verdict: verdict({ outcome: 'defer' }), needs_decision: true });
 
 		await fireEvent.click(await screen.findByRole('button', { name: 'Accept as provisional' }));
 

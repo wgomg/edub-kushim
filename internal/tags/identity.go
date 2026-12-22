@@ -203,12 +203,6 @@ var compositionHoldReasons = []string{
 	CompositionReasonPartRejected,
 }
 
-// CompositionHoldReasons returns every composition reason that withholds a compound from promotion.
-// It is the list query filters pass to SQL so a state predicate cannot drift from compositionHolds.
-func CompositionHoldReasons() []string {
-	return slices.Clone(compositionHoldReasons)
-}
-
 // compositionHolds reports whether reason withholds a compound from promotion.
 func compositionHolds(reason string) bool {
 	return slices.Contains(compositionHoldReasons, reason)

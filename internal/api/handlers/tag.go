@@ -374,29 +374,26 @@ func (h *TagHandler) ListProvisional(w http.ResponseWriter, r *http.Request) {
 	offset := max(pb.GetInt64("offset", 0, 0, 100000), 0)
 	facets := pb.GetBool("facets", false)
 
-	// the list query returns the state-filtered page and its total from one pass, so the separate count
-	// runs only for the legacy facets parameter and for an out-of-range page whose rows cannot carry the
-	// window total; the global pending count is independent of the list, so both run together
-	errs := make([]error, 9)
-	var rows []database.ListProvisionalTagsWithDocumentCountRow
+	// the list service returns the classified page, its total, the requested facets and the page's journal
+	// detail from one scan, so the handler enriches only the quality verdicts and identity pairs it owns;
+	// the global pending count is independent of the list, so both run together
+	errs := make([]error, 4)
+	var page curation.ProvisionalPage
 	var pendingIdentityTotal int64
 	var wg sync.WaitGroup
 	wg.Go(func() {
-		pendingIdentityTotal, errs[2] = h.tag.CountPendingIdentity(ctx)
+		pendingIdentityTotal, errs[1] = h.tag.CountPendingIdentity(ctx)
 	})
-	rows, errs[0] = h.tag.ListProvisional(ctx, filter, floor, int32(limit), int32(offset))
+	page, errs[0] = h.tag.ListProvisional(ctx, filter, floor, int32(limit), int32(offset), facets)
 	wg.Wait()
 	if errs[0] != nil {
 		writeServiceError(w, h.logger, reqID, "list provisional tags", errs[0])
 		return
 	}
 
-	total := int64(0)
-	if len(rows) > 0 {
-		total = rows[0].Total
-	}
-	needCount := facets || (len(rows) == 0 && offset > 0)
-	var stateFacets map[string]int64
+	rows := page.Rows
+	total := page.Total
+	stateFacets := page.Facets
 
 	responses := make([]ProvisionalTagResponse, len(rows))
 	if len(rows) > 0 {
@@ -405,35 +402,14 @@ func (h *TagHandler) ListProvisional(w http.ResponseWriter, r *http.Request) {
 			names[i] = t.Name
 		}
 		var (
-			events            []database.LatestTagQualityEventsForNamesRow
-			pending           map[string]int64
-			held              map[string]tags.IdentityHold
-			identityPairs     map[string]tags.IdentityPair
-			compositionHeld   map[string]string
-			compositionEvents []database.LatestCompositionEventsForNamesRow
+			events        []database.LatestTagQualityEventsForNamesRow
+			identityPairs map[string]tags.IdentityPair
 		)
-		if needCount {
-			wg.Go(func() {
-				total, stateFacets, errs[1] = h.tag.CountProvisional(ctx, filter, floor, facets)
-			})
-		}
 		wg.Go(func() {
-			events, errs[3] = h.tag.LatestQualityEventsForNames(ctx, names)
+			events, errs[2] = h.tag.LatestQualityEventsForNames(ctx, names)
 		})
 		wg.Go(func() {
-			pending, errs[4] = h.tag.PendingIdentityCounts(ctx, names)
-		})
-		wg.Go(func() {
-			held, errs[5] = h.tag.IdentityHeldNamesAnyVersion(ctx, names)
-		})
-		wg.Go(func() {
-			identityPairs, errs[8] = h.tag.LatestIdentityPairsForNames(ctx, names)
-		})
-		wg.Go(func() {
-			compositionHeld, errs[6] = h.tag.CompositionHeldNames(ctx, names)
-		})
-		wg.Go(func() {
-			compositionEvents, errs[7] = h.tag.LatestCompositionEventsForNames(ctx, names)
+			identityPairs, errs[3] = h.tag.LatestIdentityPairsForNames(ctx, names)
 		})
 		wg.Wait()
 
@@ -442,7 +418,6 @@ func (h *TagHandler) ListProvisional(w http.ResponseWriter, r *http.Request) {
 		for _, e := range events {
 			info := TagQualityVerdictInfo{
 				Pass:      e.Pass,
-				Outcome:   e.Outcome.String,
 				Model:     e.VerdictModel.String,
 				VerdictAt: e.VerdictAt,
 			}
@@ -455,49 +430,38 @@ func (h *TagHandler) ListProvisional(w http.ResponseWriter, r *http.Request) {
 				disagreements[e.TagName] = decision.Reason
 			}
 		}
-		compositionByCandidate := make(map[string]compositionView, len(compositionEvents))
-		for _, e := range compositionEvents {
-			var parts []string
-			if len(e.Parts) > 0 {
-				if err := json.Unmarshal(e.Parts, &parts); err != nil {
-					h.logger.Warn("", "provisional tag composition parts for %q: %v", e.Candidate, err)
-					parts = nil
-				}
-			}
-			compositionByCandidate[e.Candidate] = compositionView{
-				Reason: e.Reason,
-				Action: tags.CompositionActionFor(tags.CompositionDisposition(e.Disposition), e.Reason, tags.ReadingSource(e.Reading)),
-				Parts:  parts,
-			}
-		}
 		for i, t := range rows {
-			hold, identityHeld := held[t.Name]
-			_, compositionHeldReason := compositionHeld[t.Name]
+			hold := page.IdentityHold(t.Name)
 			pair := identityPairs[t.Name]
 			responses[i] = ProvisionalTagResponse{
-				ID:            t.ID,
-				Name:          t.Name,
-				DocumentCount: t.DocumentCount,
-				// the list query coalesces created_at, so the value is always present
-				CreatedAt:             t.CreatedAt.Time,
-				PendingIdentity:       pending[t.Name],
+				ID:                    t.ID,
+				Name:                  t.Name,
+				DocumentCount:         t.DocumentCount,
+				CreatedAt:             t.CreatedAt,
+				PendingIdentity:       page.PendingIdentity(t.Name),
 				IdentityHold:          hold.Anchor,
 				IdentityFoldClass:     hold.FoldClass,
 				IdentityPairPartner:   pair.Partner,
 				IdentityPairRelation:  string(pair.Relation),
 				IdentityPairCanonical: pair.Canonical,
-				CompositionHold:       compositionHeld[t.Name],
+				CompositionHold:       page.CompositionHold(t.Name),
 				DemotedReason:         t.DemotedReason.String,
 				StandingSource:        t.StandingSource,
-				// the list query's hold flags are journal-gated, so an unfiltered load reads them false;
-				// the authoritative reads above decide whether the recovery actions are actually available
-				FloorReached: t.FloorReached.Bool && !identityHeld && !compositionHeldReason,
-				Compound:     tags.ClassifyShape(t.Name) == tags.ShapeCompound,
+				FloorReached:          t.FloorReached,
+				NeedsDecision:         t.NeedsDecision,
+				Compound:              tags.ClassifyShape(t.Name) == tags.ShapeCompound,
 			}
-			if composition, ok := compositionByCandidate[t.Name]; ok {
-				responses[i].CompositionReason = composition.Reason
-				responses[i].CompositionAction = composition.Action
-				responses[i].CompositionParts = composition.Parts
+			if event, ok := page.CompositionEvent(t.Name); ok {
+				responses[i].CompositionReason = event.Reason
+				responses[i].CompositionAction = tags.CompositionActionFor(event.Disposition, event.Reason, event.Reading)
+				if len(event.Parts) > 0 {
+					var parts []string
+					if err := json.Unmarshal(event.Parts, &parts); err != nil {
+						h.logger.Warn("", "provisional tag composition parts for %q: %v", t.Name, err)
+						parts = nil
+					}
+					responses[i].CompositionParts = parts
+				}
 			}
 			if t.DemotedAt.Valid {
 				demotedAt := t.DemotedAt.Time
@@ -509,24 +473,18 @@ func (h *TagHandler) ListProvisional(w http.ResponseWriter, r *http.Request) {
 				responses[i].CriteriaDisagreement = disagreements[t.Name]
 			}
 			if v, ok := verdicts[t.Name]; ok {
+				v.Outcome = t.OutcomeClass
 				responses[i].Verdict = &v
 			}
 		}
-	} else if needCount {
-		total, stateFacets, errs[1] = h.tag.CountProvisional(ctx, filter, floor, facets)
 	}
 
 	// the error slots are checked in the sequential order this handler used to run its calls, so a single
 	// failure answers and logs with the same label as before
-	failureLabels := [9]string{
+	failureLabels := [4]string{
 		"list provisional tags",
-		"count provisional tags",
 		"count pending identity events",
 		"provisional tag verdicts",
-		"provisional tag identity evidence",
-		"provisional tag identity holds",
-		"provisional tag composition holds",
-		"provisional tag composition events",
 		"provisional tag identity pairs",
 	}
 	for i, callErr := range errs {
@@ -1585,10 +1543,9 @@ type TagQualityCriteriaView struct {
 	CompositionKept *bool   `json:"composition_keep"`
 }
 
-// TagQualityVerdictInfo is the latest recorded quality verdict for a
-// provisional tag: the pass flag, the recorded outcome (absent on rows
-// predating the outcome column), its criteria (nil when unjudged) and the
-// model.
+// TagQualityVerdictInfo is the latest recorded quality verdict for a provisional tag: the stored pass flag,
+// the admission class the pinned rules derive from the stored rubric answers, its criteria (nil when
+// unjudged) and the model.
 type TagQualityVerdictInfo struct {
 	Pass      bool                    `json:"pass"`
 	Outcome   string                  `json:"outcome,omitempty"`
@@ -1601,14 +1558,15 @@ type TagQualityVerdictInfo struct {
 // provisional. AcceptedAt is set whenever an operator acceptance is stamped: the waiver is durable, so a
 // later verdict never re-opens the deferral it waived. FloorReached marks a demoted value whose current
 // verdict defers, whose live mass has reached the recurrence floor, and that no identity or composition
-// hold withholds, so the queue offers the recovery actions. CriteriaDisagreement carries the current
-// verdict's non-admission reason beside an acceptance, so the queue can show that the operator decision
-// outranks the fresh judgment. IdentityFoldClass carries the judge's fold-relation class behind the
-// identity hold, empty when the hold has none or predates it. IdentityPairPartner, IdentityPairRelation
-// and IdentityPairCanonical carry the latest decided same-intent pair under the current rule set — the
-// partner label, the judged relation and, for a same_concept pair, the canonical winner label. The first
-// two are empty when the name has no decided pair; the canonical is also empty when the relation is not
-// same_concept or is a tie.
+// hold withholds, so the queue offers the recovery actions. NeedsDecision marks an unaccepted deferral
+// that is not demoted and that no identity hold or composition action blocks — the bare deferral the queue
+// offers the accept action for. CriteriaDisagreement carries the current verdict's non-admission reason
+// beside an acceptance, so the queue can show that the operator decision outranks the fresh judgment.
+// IdentityFoldClass carries the judge's fold-relation class behind the identity hold, empty when the
+// hold has none or predates it. IdentityPairPartner, IdentityPairRelation and IdentityPairCanonical carry
+// the latest decided same-intent pair under the current rule set — the partner label, the judged relation
+// and, for a same_concept pair, the canonical winner label. The first two are empty when the name has no
+// decided pair; the canonical is also empty when the relation is not same_concept or is a tie.
 type ProvisionalTagResponse struct {
 	ID                    int64                  `json:"id"`
 	Name                  string                 `json:"name"`
@@ -1630,17 +1588,9 @@ type ProvisionalTagResponse struct {
 	AcceptedAt            *time.Time             `json:"accepted_at,omitempty"`
 	StandingSource        string                 `json:"standing_source,omitempty"`
 	FloorReached          bool                   `json:"floor_reached,omitempty"`
+	NeedsDecision         bool                   `json:"needs_decision,omitempty"`
 	CriteriaDisagreement  string                 `json:"criteria_disagreement,omitempty"`
 	Compound              bool                   `json:"compound,omitempty"`
-}
-
-// compositionView is one candidate's latest composition journal row as the queue reads it: the recorded
-// reason, the action class derived from the reason and reading source, and the parts that a split or an
-// apply-alongside keep carries.
-type compositionView struct {
-	Reason string
-	Action tags.CompositionAction
-	Parts  []string
 }
 
 // ProvisionalTagListResponse is one page of provisional tags: the filtered total for the review queue's

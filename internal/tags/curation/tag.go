@@ -137,72 +137,193 @@ type ProvisionalFilter struct {
 	OldestFirst   bool
 }
 
-// provisionalStates is the canonical state vocabulary the queue's state filter accepts, in the order
-// the review menu offers it: the verdict classes first, then the journal-backed blockers, and then the
-// derived worklist classes; each entry pairs a value with the count column reporting it, so the set
-// of accepted values and the facet map cannot drift apart.
-type provisionalState struct {
-	value string
-	count func(database.CountProvisionalTagsRow) int64
+// factsOnly reports whether the filter leaves only the fact dimensions the SQL query applies — the name
+// pattern and ordering — so an unfiltered page can be sliced in SQL without classifying the queue.
+func (f ProvisionalFilter) factsOnly() bool {
+	return f.SubjectMatter == "" && f.Dimension == "" && f.PersonClass == "" &&
+		f.Atomic == "" && f.NotFormGenre == "" && f.Defer == "" &&
+		f.Verdict == "" && len(f.States) == 0
 }
 
-var provisionalStates = []provisionalState{
-	{"no_verdict", func(row database.CountProvisionalTagsRow) int64 { return row.NoVerdict }},
-	{"admitted", func(row database.CountProvisionalTagsRow) int64 { return row.Admitted }},
-	{"deferred", func(row database.CountProvisionalTagsRow) int64 { return row.Deferred }},
-	{"rejected", func(row database.CountProvisionalTagsRow) int64 { return row.Rejected }},
-	{"accepted", func(row database.CountProvisionalTagsRow) int64 { return row.Accepted }},
-	{"identity_pending", func(row database.CountProvisionalTagsRow) int64 { return row.IdentityPending }},
-	{"identity_hold", func(row database.CountProvisionalTagsRow) int64 { return row.IdentityHold }},
-	{"split_hold", func(row database.CountProvisionalTagsRow) int64 { return row.SplitHold }},
-	{"degraded", func(row database.CountProvisionalTagsRow) int64 { return row.Degraded }},
-	{"demoted", func(row database.CountProvisionalTagsRow) int64 { return row.Demoted }},
-	{"floor_reached", func(row database.CountProvisionalTagsRow) int64 { return row.FloorReached }},
-	{"needs_decision", func(row database.CountProvisionalTagsRow) int64 { return row.NeedsDecision }},
-	{"unblocked", func(row database.CountProvisionalTagsRow) int64 { return row.Unblocked }},
+// ProvisionalPage is one classified page of the provisional review queue: its classified rows, the filtered
+// total, the requested per-state facet counts and the journal detail the rows carry (pending identity
+// counts, identity holds, composition holds and the latest composition event per row). One classified
+// scan produces all of it, so the handler enriches the page without re-reading the journals.
+type ProvisionalPage struct {
+	Rows   []ProvisionalTag
+	Total  int64
+	Facets map[string]int64
+
+	journals provisionalJournals
 }
 
-// ProvisionalStateValues returns every value that the provisional queue's state filter accepts, in the
-// order the review menu offers it.
-func ProvisionalStateValues() []string {
-	values := make([]string, 0, len(provisionalStates))
-	for _, state := range provisionalStates {
-		values = append(values, state.value)
+// PendingIdentity returns how many identity events for the named page row are still awaiting judgement.
+func (p ProvisionalPage) PendingIdentity(name string) int64 {
+	return p.journals.pending[name]
+}
+
+// IdentityHold returns the named row's identity hold detail; the zero value means the row carries no hold.
+func (p ProvisionalPage) IdentityHold(name string) tags.IdentityHold {
+	return p.journals.held[name]
+}
+
+// CompositionHold returns the reason the named row's latest composition verdict withholds promotion, empty
+// when the row carries no composition hold.
+func (p ProvisionalPage) CompositionHold(name string) string {
+	return p.journals.compositionHeld[name]
+}
+
+// CompositionEvent returns the named row's latest composition journal event; ok is false when none is
+// recorded.
+func (p ProvisionalPage) CompositionEvent(name string) (ProvisionalCompositionEvent, bool) {
+	event, ok := p.journals.compositionEvents[name]
+	return event, ok
+}
+
+// ListProvisional pages the not-yet-promoted tags with their live document counts, keeping only the rows
+// matching the filter, and returns the filtered total plus the per-state facets when requested. Floor is the
+// recurrence floor the floor_reached state compares live mass against; a zero floor makes that state match
+// every qualifying demotion. An unfiltered page is sliced and counted in SQL, and only its rows are
+// classified, journal-read and document-counted; a filtered or faceted request classifies the fact base set
+// in Go, reading the journals for the whole set only when a journal-backed state or facets need them and
+// counting documents only for the page rows.
+func (s *Tag) ListProvisional(ctx context.Context, filter ProvisionalFilter, floor int64, limit, offset int32, facets bool) (ProvisionalPage, error) {
+	if !facets && filter.factsOnly() {
+		return s.listProvisionalFactsPage(ctx, filter, floor, limit, offset)
 	}
-	return values
+	scan, err := s.scanProvisional(ctx, filter, floor, limit, offset, facets)
+	if err != nil {
+		return ProvisionalPage{}, err
+	}
+	return s.provisionalPage(ctx, scan.pageFacts, scan.journals, scan.journalFlags, floor, scan.total, scan.facets)
 }
 
-// ListProvisional pages the not-yet-promoted tags with their live document counts, keeping only the
-// rows matching the filter. Floor is the recurrence floor the floor_reached state compares live mass
-// against; a zero floor makes that state match every qualifying demotion, and the live-mass read runs
-// only when that state is selected.
-func (s *Tag) ListProvisional(ctx context.Context, filter ProvisionalFilter, floor int64, limit, offset int32) ([]database.ListProvisionalTagsWithDocumentCountRow, error) {
-	tags, err := s.client.Queries.ListProvisionalTagsWithDocumentCount(ctx, database.ListProvisionalTagsWithDocumentCountParams{
-		PolicyVersion:          analyzer.TagQualityVersion,
-		States:                 filter.States,
-		OperatorReason:         tags.DemotionOperator,
-		Floor:                  floor,
-		NeedsLiveCount:         needsLiveCount(filter.States, false),
-		JournalFlags:           needsJournalFlags(filter.States),
-		IdentityHoldKinds:      tags.IdentityHoldKinds(),
-		SplitCriteriaVersion:   analyzer.TagSplitVersion,
-		CompositionHoldReasons: tags.CompositionHoldReasons(),
-		NamePattern:            nameFilterPattern(filter.NameContains),
-		SubjectMatterState:     filter.SubjectMatter,
-		DimensionState:         filter.Dimension,
-		PersonClass:            filter.PersonClass,
-		AtomicState:            filter.Atomic,
-		NotFormGenreState:      filter.NotFormGenre,
-		DeferState:             filter.Defer,
-		VerdictState:           filter.Verdict,
-		OldestFirst:            filter.OldestFirst,
-		PageOffset:             offset,
-		PageLimit:              limit,
+// provisionalScan is one classified pass over the queue's stored facts: the filtered total, the requested
+// facet counts, the fact rows selected for the page and the journal bundle the classification consumed.
+type provisionalScan struct {
+	total        int64
+	facets       map[string]int64
+	pageFacts    []database.ListProvisionalTagFactsRow
+	journals     provisionalJournals
+	journalFlags bool
+}
+
+// scanProvisional classifies the base set once and returns the filtered total, the per-state facets when
+// requested and the fact rows of the requested page. The journal bundle is read for the whole base set only
+// when a journal-backed state or facets need it, so a scan whose journal gate stays closed — criteria,
+// verdict or non-journal state filters — leaves the page's holds to the page build. A non-positive limit
+// selects no page rows while still computing the totals.
+func (s *Tag) scanProvisional(ctx context.Context, filter ProvisionalFilter, floor int64, limit, offset int32, facets bool) (provisionalScan, error) {
+	scan := provisionalScan{journalFlags: facets || needsJournalFlags(filter.States)}
+	if facets {
+		scan.facets = make(map[string]int64, len(provisionalStates))
+	}
+	facts, err := s.client.Queries.ListProvisionalTagFacts(ctx, database.ListProvisionalTagFactsParams{
+		PolicyVersion:  analyzer.TagQualityVersion,
+		NeedsLiveCount: needsLiveCount(filter.States, facets),
+		NamePattern:    nameFilterPattern(filter.NameContains),
+		OldestFirst:    filter.OldestFirst,
 	})
 	if err != nil {
-		return nil, errs.FromDB(err, "list provisional tags")
+		return provisionalScan{}, errs.FromDB(err, "read provisional tags")
 	}
-	return tags, nil
+	if scan.journalFlags && len(facts) > 0 {
+		scan.journals, err = s.readProvisionalJournals(ctx, factNames(facts))
+		if err != nil {
+			return provisionalScan{}, err
+		}
+	}
+
+	start := max(int(offset), 0)
+	end := start + max(int(limit), 0)
+	for _, fact := range facts {
+		if !matchesProvisionalCriteria(fact, filter) {
+			continue
+		}
+		row := classifyProvisionalRow(fact, scan.journals, floor, scan.journalFlags)
+		if facets {
+			for _, state := range provisionalStates {
+				if state.match(row) {
+					scan.facets[state.value]++
+				}
+			}
+		}
+		if !matchesProvisionalVerdict(row, filter.Verdict) || !matchesProvisionalStates(row, filter.States) {
+			continue
+		}
+		if int(scan.total) >= start && int(scan.total) < end {
+			scan.pageFacts = append(scan.pageFacts, fact)
+		}
+		scan.total++
+	}
+	return scan, nil
+}
+
+// provisionalPage builds the classified page from the selected fact rows, reading the page's journal bundle
+// unless the scan already read it and fetching document counts for the page ids only.
+func (s *Tag) provisionalPage(ctx context.Context, facts []database.ListProvisionalTagFactsRow, journals provisionalJournals, journalFlags bool, floor, total int64, facets map[string]int64) (ProvisionalPage, error) {
+	page := ProvisionalPage{Total: total, Facets: facets}
+	if len(facts) == 0 {
+		return page, nil
+	}
+	var err error
+	if !journalFlags {
+		journals, err = s.readProvisionalJournals(ctx, factNames(facts))
+		if err != nil {
+			return ProvisionalPage{}, err
+		}
+	}
+	counts, err := s.provisionalDocumentCounts(ctx, facts)
+	if err != nil {
+		return ProvisionalPage{}, err
+	}
+	page.Rows = classifyProvisionalPage(facts, counts, journals, floor)
+	page.journals = journals
+	return page, nil
+}
+
+// listProvisionalFactsPage serves a page whose only filter dimensions are facts the SQL query applies (the
+// name pattern and ordering): no Go rule filter can drop a row, so SQL slices the exact page and counts the
+// total, and only the page rows are journal-read, document-counted and classified.
+func (s *Tag) listProvisionalFactsPage(ctx context.Context, filter ProvisionalFilter, floor int64, limit, offset int32) (ProvisionalPage, error) {
+	pattern := nameFilterPattern(filter.NameContains)
+	total, err := s.client.Queries.CountProvisionalTagsMatching(ctx, pattern)
+	if err != nil {
+		return ProvisionalPage{}, errs.FromDB(err, "count provisional tags")
+	}
+	if limit <= 0 {
+		return ProvisionalPage{Total: total}, nil
+	}
+	facts, err := s.client.Queries.ListProvisionalTagFacts(ctx, database.ListProvisionalTagFactsParams{
+		PolicyVersion:  analyzer.TagQualityVersion,
+		NeedsLiveCount: false,
+		NamePattern:    pattern,
+		OldestFirst:    filter.OldestFirst,
+		PageLimit:      int64(limit),
+		PageOffset:     int64(max(int(offset), 0)),
+	})
+	if err != nil {
+		return ProvisionalPage{}, errs.FromDB(err, "list provisional tags")
+	}
+	return s.provisionalPage(ctx, facts, provisionalJournals{}, false, floor, total, nil)
+}
+
+// provisionalDocumentCounts reads the live document counts for one page's tag ids; a tag without a live
+// document link has no row and reads zero.
+func (s *Tag) provisionalDocumentCounts(ctx context.Context, facts []database.ListProvisionalTagFactsRow) (map[int64]int64, error) {
+	ids := make([]int64, len(facts))
+	for i, fact := range facts {
+		ids[i] = fact.ID
+	}
+	rows, err := s.client.Queries.DocumentCountsForTagIDs(ctx, ids)
+	if err != nil {
+		return nil, errs.FromDB(err, "provisional document counts")
+	}
+	counts := make(map[int64]int64, len(rows))
+	for _, row := range rows {
+		counts[row.TagID] = row.DocumentCount
+	}
+	return counts, nil
 }
 
 // CountProvisional counts the not-yet-promoted tags that match the filter and, when facet counts are
@@ -212,57 +333,26 @@ func (s *Tag) ListProvisional(ctx context.Context, filter ProvisionalFilter, flo
 // floor_reached state and its facet compare live mass against; a zero floor matches every qualifying
 // demotion.
 func (s *Tag) CountProvisional(ctx context.Context, filter ProvisionalFilter, floor int64, facets bool) (int64, map[string]int64, error) {
-	row, err := s.client.Queries.CountProvisionalTags(ctx, database.CountProvisionalTagsParams{
-		PolicyVersion:          analyzer.TagQualityVersion,
-		States:                 filter.States,
-		OperatorReason:         tags.DemotionOperator,
-		Floor:                  floor,
-		JournalFlags:           facets || needsJournalFlags(filter.States),
-		NeedsLiveCount:         needsLiveCount(filter.States, facets),
-		IdentityHoldKinds:      tags.IdentityHoldKinds(),
-		SplitCriteriaVersion:   analyzer.TagSplitVersion,
-		CompositionHoldReasons: tags.CompositionHoldReasons(),
-		NamePattern:            nameFilterPattern(filter.NameContains),
-		SubjectMatterState:     filter.SubjectMatter,
-		DimensionState:         filter.Dimension,
-		PersonClass:            filter.PersonClass,
-		AtomicState:            filter.Atomic,
-		NotFormGenreState:      filter.NotFormGenre,
-		DeferState:             filter.Defer,
-		VerdictState:           filter.Verdict,
-	})
+	scan, err := s.scanProvisional(ctx, filter, floor, 0, 0, facets)
 	if err != nil {
-		return 0, nil, errs.FromDB(err, "count provisional tags")
+		return 0, nil, err
 	}
-	if !facets {
-		return row.Total, nil, nil
-	}
-	return row.Total, stateFacetCounts(row), nil
+	return scan.total, scan.facets, nil
 }
 
 // CountProvisionalTotal reports the size of the unfiltered provisional review queue without computing facets
 // or per-tag quality events; it is the badge count for surfaces that only need the queue size.
 func (s *Tag) CountProvisionalTotal(ctx context.Context) (int64, error) {
-	count, err := s.client.Queries.CountProvisionalTagsTotal(ctx)
+	count, err := s.client.Queries.CountProvisionalTagsMatching(ctx, "")
 	if err != nil {
 		return 0, errs.FromDB(err, "count provisional tags total")
 	}
 	return count, nil
 }
 
-// stateFacetCounts reports the per-state counts from one count row, keyed by the canonical state value
-// list so a caller can never enumerate a value the filter rejects.
-func stateFacetCounts(row database.CountProvisionalTagsRow) map[string]int64 {
-	counts := make(map[string]int64, len(provisionalStates))
-	for _, state := range provisionalStates {
-		counts[state.value] = state.count(row)
-	}
-	return counts
-}
-
 // needsJournalFlags reports whether any selected review state is derived from the identity or composition
-// journals, so the list and count queries can skip those journal EXISTS reads for the verdict-only and
-// demoted state filters.
+// journals, so the classifier can skip those journal batch reads for the verdict-only and demoted state
+// filters.
 func needsJournalFlags(states []string) bool {
 	for _, state := range states {
 		switch state {
@@ -274,9 +364,8 @@ func needsJournalFlags(states []string) bool {
 	return false
 }
 
-// needsLiveCount reports whether the live mass is read: the list query needs it when the floor_reached
-// state is selected, and the count query needs it for the floor-reached facet when facets are requested
-// and for the narrowed total when that state is selected.
+// needsLiveCount reports whether the facts scan reads the live mass: facets need it for the floor-reached
+// facet, and a selected floor_reached state needs it for the state membership and the narrowed total.
 func needsLiveCount(states []string, facets bool) bool {
 	if facets {
 		return true

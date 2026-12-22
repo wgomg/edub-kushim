@@ -323,8 +323,9 @@ func TestTag_ListProvisional(t *testing.T) {
 	database.MustAddDocumentTag(t, client.Queries, docID, tagID)
 
 	// ListProvisional must return the provisional tag.
-	rows, err := svc.ListProvisional(ctx, ProvisionalFilter{}, 0, 50, 0)
+	page, err := svc.ListProvisional(ctx, ProvisionalFilter{}, 0, 50, 0, false)
 	testutil.AssertNoError(t, err, "list provisional")
+	rows := page.Rows
 	if len(rows) == 0 {
 		t.Fatal("expected at least one provisional tag")
 	}
@@ -367,12 +368,13 @@ func TestTag_ListProvisionalOrder(t *testing.T) {
 	olderID := seed("order older tag", "2026-01-01T00:00:00Z")
 	newerID := seed("order newer tag", "2026-02-01T00:00:00Z")
 
-	newest, err := svc.ListProvisional(ctx, ProvisionalFilter{}, 0, 1000, 0)
+	newestPage, err := svc.ListProvisional(ctx, ProvisionalFilter{}, 0, 1000, 0, false)
 	testutil.AssertNoError(t, err, "list newest")
-	oldest, err := svc.ListProvisional(ctx, ProvisionalFilter{OldestFirst: true}, 0, 1000, 0)
+	oldestPage, err := svc.ListProvisional(ctx, ProvisionalFilter{OldestFirst: true}, 0, 1000, 0, false)
 	testutil.AssertNoError(t, err, "list oldest")
+	newest, oldest := newestPage.Rows, oldestPage.Rows
 
-	position := func(rows []database.ListProvisionalTagsWithDocumentCountRow, id int64) int {
+	position := func(rows []ProvisionalTag, id int64) int {
 		for i, row := range rows {
 			if row.ID == id {
 				return i
@@ -389,7 +391,32 @@ func TestTag_ListProvisionalOrder(t *testing.T) {
 	if older < 0 || newer < 0 || older > newer {
 		t.Errorf("oldest-first positions older=%d newer=%d, want the older row before the newer one", older, newer)
 	}
+
+	// the unfiltered page is sliced in SQL, so the limit/offset pages pin that slice: each page returns the
+	// next row of the requested order and every page carries the full queue total
+	pageOne, err := svc.ListProvisional(ctx, ProvisionalFilter{}, 0, 1, 0, false)
+	testutil.AssertNoError(t, err, "list newest page one")
+	pageTwo, err := svc.ListProvisional(ctx, ProvisionalFilter{}, 0, 1, 1, false)
+	testutil.AssertNoError(t, err, "list newest page two")
+	oldestTail, err := svc.ListProvisional(ctx, ProvisionalFilter{OldestFirst: true}, 0, 1, 1, false)
+	testutil.AssertNoError(t, err, "list oldest page two")
+	if len(pageOne.Rows) != 1 || pageOne.Rows[0].ID != newerID {
+		t.Errorf("newest-first page one = %v, want only the newer row", pageOne.Rows)
+	}
+	if len(pageTwo.Rows) != 1 || pageTwo.Rows[0].ID != olderID {
+		t.Errorf("newest-first page two = %v, want only the older row", pageTwo.Rows)
+	}
+	if len(oldestTail.Rows) != 1 || oldestTail.Rows[0].ID != newerID {
+		t.Errorf("oldest-first page two = %v, want only the newer row", oldestTail.Rows)
+	}
+	if pageOne.Total != 2 || pageTwo.Total != 2 {
+		t.Errorf("page totals = %d %d, want the queue size on every page", pageOne.Total, pageTwo.Total)
+	}
 }
+
+// completeDeferCriteria is a complete rubric whose judge abstained: the pinned rules derive defer from
+// it, and its defer key reads true as a criterion state.
+const completeDeferCriteria = `{"subject_matter":true,"dimension":true,"person_class":"not_person","atomic":true,"not_form_genre":true,"defer":true}`
 
 // insertProvisionalVerdict records the judge's rubric answer for a
 // provisional tag under the current policy version; an empty outcome
@@ -436,7 +463,7 @@ func TestTag_ListProvisionalFilters(t *testing.T) {
 		`{"subject_matter":true,"dimension":true,"person_class":"not_person","atomic":true,"not_form_genre":true,"defer":false}`,
 		true, "admit")
 	failID := seed("prov-filter-fail", `{"atomic":false}`, false, "")
-	deferredID := seed("prov-filter-deferred", `{"defer":true}`, false, "")
+	deferredID := seed("prov-filter-deferred", completeDeferCriteria, false, "")
 	rejectID := seed("prov-filter-reject", `{"atomic":false}`, false, "reject")
 	unjudgedID := seed("prov-filter-unjudged", "", false, "")
 
@@ -463,8 +490,8 @@ func TestTag_ListProvisionalFilters(t *testing.T) {
 		{
 			name:   "criterion absent covers missing keys and unjudged tags",
 			filter: ProvisionalFilter{SubjectMatter: "absent"},
-			want:   []int64{failID, deferredID, rejectID, unjudgedID},
-			drop:   []int64{admitID},
+			want:   []int64{failID, rejectID, unjudgedID},
+			drop:   []int64{admitID, deferredID},
 		},
 		{
 			name:   "criterion pass matches the rubric answer",
@@ -485,7 +512,7 @@ func TestTag_ListProvisionalFilters(t *testing.T) {
 			drop:   []int64{failID, deferredID, rejectID, unjudgedID},
 		},
 		{
-			name:   "verdict defer derives from the rubric on legacy rows",
+			name:   "verdict defer derives from the rubric answers",
 			filter: ProvisionalFilter{Verdict: "defer"},
 			want:   []int64{deferredID},
 			drop:   []int64{admitID, failID, rejectID, unjudgedID},
@@ -546,8 +573,9 @@ func TestTag_ListProvisionalFilters(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			rows, err := svc.ListProvisional(ctx, tc.filter, 0, 500, 0)
+			page, err := svc.ListProvisional(ctx, tc.filter, 0, 500, 0, false)
 			testutil.AssertNoError(t, err, "list provisional")
+			rows := page.Rows
 			count, _, err := svc.CountProvisional(ctx, tc.filter, 0, false)
 			testutil.AssertNoError(t, err, "count provisional")
 			if count != int64(len(rows)) {
@@ -572,10 +600,10 @@ func TestTag_ListProvisionalFilters(t *testing.T) {
 	}
 }
 
-// TestTag_CountProvisionalStateFacets pins the facet contract the review menu reads: counts are
-// scoped by the same name filter as the list, keyed by the canonical state vocabulary, and computed
-// over the base set regardless of the state filter so the menu can show what each unselected value
-// would add.
+// TestTag_CountProvisionalStateFacets pins the facet contract the review menu reads: counts are scoped
+// by the same name filter as the list, keyed by the canonical state vocabulary with entries only for states
+// that matched a row, and computed over the base set regardless of the state filter so the menu can show
+// what each unselected value would add.
 func TestTag_CountProvisionalStateFacets(t *testing.T) {
 	svc, client := newTestTag(t)
 	ctx := context.Background()
@@ -597,10 +625,10 @@ func TestTag_CountProvisionalStateFacets(t *testing.T) {
 	seed("prov facets admit",
 		`{"subject_matter":true,"dimension":true,"person_class":"not_person","atomic":true,"not_form_genre":true,"defer":false}`,
 		true, "admit")
-	seed("prov facets deferred", `{"defer":true}`, false, "")
+	seed("prov facets deferred", completeDeferCriteria, false, "")
 	seed("prov facets reject", `{"atomic":false}`, false, "reject")
 	seed("prov facets unjudged", "", false, "")
-	// an old-stamp hold exercises the stamp-agnostic identity_hold lateral in both SQL copies
+	// an old-stamp hold exercises the stamp-agnostic identity hold read
 	database.MustCreateTag(t, client.Queries, "provfacetsanchor")
 	seed("prov facets old hold", "", false, "")
 	if _, err := client.Queries.InsertTagIdentityEvent(ctx, database.InsertTagIdentityEventParams{
@@ -623,49 +651,42 @@ func TestTag_CountProvisionalStateFacets(t *testing.T) {
 
 	total, facets, err := svc.CountProvisional(ctx, filter, 0, true)
 	testutil.AssertNoError(t, err, "count with facets")
-	rows, err := svc.ListProvisional(ctx, filter, 0, 500, 0)
+	page, err := svc.ListProvisional(ctx, filter, 0, 500, 0, false)
 	testutil.AssertNoError(t, err, "list scoped fixtures")
+	rows := page.Rows
 	if total != int64(len(rows)) {
 		t.Errorf("facet total = %d, len(rows) = %d, they must agree", total, len(rows))
 	}
 
+	// the facet map carries one entry per state that matched at least one row; every other canonical state
+	// reads zero through the map's missing-key value
 	want := map[string]int64{
-		"no_verdict":       2,
-		"admitted":         1,
-		"deferred":         1,
-		"rejected":         1,
-		"accepted":         0,
-		"identity_pending": 0,
-		"identity_hold":    1,
-		"split_hold":       0,
-		"degraded":         0,
-		"demoted":          0,
-		"floor_reached":    0,
-		"needs_decision":   1,
-		"unblocked":        1,
+		"no_verdict":     2,
+		"admitted":       1,
+		"deferred":       1,
+		"rejected":       1,
+		"identity_hold":  1,
+		"needs_decision": 1,
+		"unblocked":      1,
 	}
 	if len(facets) != len(want) {
-		t.Errorf("facet map has %d keys, want the %d canonical states", len(facets), len(want))
+		t.Errorf("facet map has %d keys, want the %d states with rows: %v", len(facets), len(want), facets)
 	}
 	for _, value := range ProvisionalStateValues() {
-		got, ok := facets[value]
-		if !ok {
-			t.Errorf("facet %q missing from the map", value)
-			continue
-		}
-		if got != want[value] {
-			t.Errorf("facet %q = %d, want %d", value, got, want[value])
+		if facets[value] != want[value] {
+			t.Errorf("facet %q = %d, want %d", value, facets[value], want[value])
 		}
 	}
 
-	// Every state's own list must agree with the facet that reports it: the two SQL
-	// queries share the predicate text but are separate copies, so parity is the drift net.
+	// Every state's own list must agree with the facet that reports it: one classifier feeds both the list
+	// and the facet counts, so parity is the drift net.
 	for _, value := range ProvisionalStateValues() {
-		stateRows, err := svc.ListProvisional(ctx, ProvisionalFilter{
+		page, err := svc.ListProvisional(ctx, ProvisionalFilter{
 			NameContains: filter.NameContains,
 			States:       []string{value},
-		}, 0, 500, 0)
+		}, 0, 500, 0, false)
 		testutil.AssertNoError(t, err, "list by state")
+		stateRows := page.Rows
 		if int64(len(stateRows)) != facets[value] {
 			t.Errorf("state %q: list returned %d rows, facet reports %d", value, len(stateRows), facets[value])
 		}
@@ -703,7 +724,7 @@ func TestTag_ProvisionalFloorReached(t *testing.T) {
 			}
 			database.MustAddDocumentTag(t, client.Queries, docID, id)
 		}
-		insertProvisionalVerdict(t, client, firstDocID, row.Name, `{"defer":true}`, false, "")
+		insertProvisionalVerdict(t, client, firstDocID, row.Name, completeDeferCriteria, false, "")
 		_, err = client.DB().ExecContext(ctx,
 			"UPDATE tag SET demoted_at = now(), demoted_reason = $2 WHERE id = $1", id, reason)
 		testutil.AssertNoError(t, err, "demote fixture")
@@ -720,23 +741,25 @@ func TestTag_ProvisionalFloorReached(t *testing.T) {
 	operatorID := seed("prov floor operator", "operator", 2, false)
 	keptDemotedID := seed("prov floor kept demoted", "mass_decay", 2, true)
 
-	rows, err := svc.ListProvisional(ctx, ProvisionalFilter{
+	page, err := svc.ListProvisional(ctx, ProvisionalFilter{
 		NameContains: "prov floor ",
 		States:       []string{"floor_reached"},
-	}, 2, 50, 0)
+	}, 2, 50, 0, false)
 	testutil.AssertNoError(t, err, "list floor reached")
+	rows := page.Rows
 	if len(rows) != 1 || rows[0].ID != reachedID {
 		t.Fatalf("floor_reached list = %v, want only %d", rows, reachedID)
 	}
-	if !rows[0].FloorReached.Bool {
+	if !rows[0].FloorReached {
 		t.Errorf("the reported row's floor_reached column is false")
 	}
 
-	all, err := svc.ListProvisional(ctx, ProvisionalFilter{NameContains: "prov floor "}, 2, 50, 0)
+	allPage, err := svc.ListProvisional(ctx, ProvisionalFilter{NameContains: "prov floor "}, 2, 50, 0, false)
 	testutil.AssertNoError(t, err, "list all fixtures")
+	all := allPage.Rows
 	flags := make(map[int64]bool, len(all))
 	for _, row := range all {
-		flags[row.ID] = row.FloorReached.Bool
+		flags[row.ID] = row.FloorReached
 	}
 	for id, want := range map[int64]bool{
 		reachedID:     true,
@@ -2311,8 +2334,9 @@ func TestTag_CountProvisionalTotalMatchesQueue(t *testing.T) {
 	}
 	database.MustCreateTag(t, client.Queries, "rqbadge unattached")
 
-	rows, err := svc.ListProvisional(ctx, ProvisionalFilter{NameContains: "rqbadge "}, 0, 500, 0)
+	page, err := svc.ListProvisional(ctx, ProvisionalFilter{NameContains: "rqbadge "}, 0, 500, 0, false)
 	testutil.AssertNoError(t, err, "list scoped fixtures")
+	rows := page.Rows
 	if len(rows) != 2 {
 		t.Fatalf("queue holds %d rqbadge rows, want exactly alpha and beta", len(rows))
 	}

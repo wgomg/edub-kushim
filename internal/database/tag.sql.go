@@ -8,6 +8,7 @@ package database
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"time"
 
 	"github.com/lib/pq"
@@ -74,262 +75,16 @@ func (q *Queries) ClearOrphanTagMarksByTagIDs(ctx context.Context, tagIds []int6
 	return err
 }
 
-const countProvisionalTags = `-- name: CountProvisionalTags :one
-SELECT
-    count(*) FILTER (WHERE
-        ($1::text = ''
-         OR ($1::text = 'none' AND v.no_verdict)
-         OR ($1::text <> 'none'
-             AND NOT v.no_verdict
-             AND CASE WHEN v.accepted AND v.outcome_class = 'defer' THEN 'admit'
-                      ELSE v.outcome_class END = $1::text))
-        AND (coalesce(cardinality($2::text[]), 0) = 0
-             OR ('no_verdict' = ANY($2::text[]) AND v.no_verdict)
-             OR ('admitted' = ANY($2::text[])
-                 AND NOT v.no_verdict AND NOT v.accepted AND v.outcome_class = 'admit')
-             OR ('deferred' = ANY($2::text[])
-                 AND NOT v.no_verdict AND NOT v.accepted AND v.outcome_class = 'defer')
-             OR ('rejected' = ANY($2::text[])
-                 AND NOT v.no_verdict AND NOT v.accepted AND v.outcome_class = 'reject')
-             OR ('accepted' = ANY($2::text[]) AND v.accepted)
-             OR ('identity_pending' = ANY($2::text[]) AND v.identity_pending)
-             OR ('identity_hold' = ANY($2::text[]) AND v.identity_hold)
-             OR ('split_hold' = ANY($2::text[]) AND v.split_hold)
-             OR ('degraded' = ANY($2::text[])
-                 AND v.degraded_unversioned AND NOT v.split_hold)
-             OR ('demoted' = ANY($2::text[]) AND v.demoted)
-             OR ('floor_reached' = ANY($2::text[])
-                 AND v.demoted AND NOT v.accepted AND NOT v.no_verdict
-                 AND v.outcome_class = 'defer'
-                 AND NOT v.identity_hold AND NOT v.split_hold
-                 AND NOT v.kept_demoted
-                 AND v.demoted_reason IS DISTINCT FROM $3::text
-                 AND v.live_count >= $4::bigint)
-             OR ('needs_decision' = ANY($2::text[])
-                 AND NOT v.no_verdict AND NOT v.accepted AND v.outcome_class = 'defer'
-                 AND NOT v.demoted AND NOT v.identity_hold AND NOT v.composition_blocks)
-             OR ('unblocked' = ANY($2::text[])
-                 AND ((NOT v.no_verdict AND NOT v.accepted AND v.outcome_class = 'admit')
-                      OR v.accepted)
-                 AND NOT v.identity_pending AND NOT v.identity_hold AND NOT v.split_hold
-                 AND NOT v.degraded_unversioned AND NOT v.demoted))) AS total,
-    count(*) FILTER (WHERE v.no_verdict) AS no_verdict,
-    count(*) FILTER (WHERE NOT v.no_verdict AND NOT v.accepted
-                          AND v.outcome_class = 'admit') AS admitted,
-    count(*) FILTER (WHERE NOT v.no_verdict AND NOT v.accepted
-                          AND v.outcome_class = 'defer') AS deferred,
-    count(*) FILTER (WHERE NOT v.no_verdict AND NOT v.accepted
-                          AND v.outcome_class = 'reject') AS rejected,
-    count(*) FILTER (WHERE v.accepted) AS accepted,
-    count(*) FILTER (WHERE v.identity_pending) AS identity_pending,
-    count(*) FILTER (WHERE v.identity_hold) AS identity_hold,
-    count(*) FILTER (WHERE v.split_hold) AS split_hold,
-    count(*) FILTER (WHERE v.degraded_unversioned AND NOT v.split_hold) AS degraded,
-    count(*) FILTER (WHERE v.demoted) AS demoted,
-    count(*) FILTER (WHERE v.demoted AND NOT v.accepted AND NOT v.no_verdict
-                          AND v.outcome_class = 'defer'
-                          AND NOT v.identity_hold AND NOT v.split_hold
-                          AND NOT v.kept_demoted
-                          AND v.demoted_reason IS DISTINCT FROM $3::text
-                          AND v.live_count >= $4::bigint) AS floor_reached,
-    count(*) FILTER (WHERE NOT v.no_verdict AND NOT v.accepted
-                          AND v.outcome_class = 'defer'
-                          AND NOT v.demoted AND NOT v.identity_hold
-                          AND NOT v.composition_blocks) AS needs_decision,
-    count(*) FILTER (WHERE ((NOT v.no_verdict AND NOT v.accepted
-                             AND v.outcome_class = 'admit') OR v.accepted)
-                          AND NOT v.identity_pending AND NOT v.identity_hold
-                          AND NOT v.split_hold AND NOT v.degraded_unversioned
-                          AND NOT v.demoted) AS unblocked
-FROM (
-    SELECT qe.pass IS NULL AS no_verdict,
-           coalesce(qe.outcome,
-                    CASE WHEN qe.pass THEN 'admit'
-                         WHEN (qe.criteria ->> 'defer')::boolean IS TRUE THEN 'defer'
-                         ELSE 'reject' END) AS outcome_class,
-           t.accepted_at IS NOT NULL AS accepted,
-           t.demoted_reason,
-           flag.identity_pending, flag.identity_hold, flag.split_hold,
-           flag.degraded_unversioned, flag.composition_blocks, flag.demoted,
-           t.kept_demoted_at IS NOT NULL AS kept_demoted,
-           lc.live_count
-    FROM provisional_tag_queue t
-    LEFT JOIN LATERAL (
-        SELECT e.criteria, e.pass, e.outcome
-        FROM tag_quality_event e
-        WHERE e.tag_name = t.name AND e.policy_version = $5
-        ORDER BY e.verdict_at DESC
-        LIMIT 1
-    ) qe ON true
-    -- both composition flags read the latest any-version row for the candidate in a single probe, and
-    -- the journal_flags gate keeps that probe out of the unfiltered plan; the coalesces keep both flag
-    -- columns non-NULL when the gate is closed
-    LEFT JOIN LATERAL (
-        SELECT ce.reason, ce.disposition, ce.reading
-        FROM tag_composition_event ce
-        WHERE $6::boolean AND ce.candidate = t.name
-        ORDER BY ce.created_at DESC
-        LIMIT 1
-    ) comp ON true
-    LEFT JOIN LATERAL (
-        SELECT
-            CASE WHEN $6::boolean THEN
-                EXISTS (SELECT 1 FROM tag_identity_event ie
-                        WHERE ie.verdict IS NULL
-                          AND (ie.candidate = t.name OR ie.partner = t.name))
-            ELSE false END AS identity_pending,
-            CASE WHEN $6::boolean THEN
-                EXISTS (SELECT 1 FROM (
-                            SELECT DISTINCT ON (held.candidate, held.kind)
-                                   held.kind, held.verdict, held.anchor
-                            FROM tag_identity_hold_decision held
-                            WHERE held.candidate = t.name
-                              AND held.kind = ANY($7::text[])
-                              AND EXISTS (SELECT 1 FROM tag anchor_tag
-                                          WHERE anchor_tag.name = held.anchor)
-                            ORDER BY held.candidate, held.kind, held.created_at DESC
-                        ) held
-                        WHERE held.kind = 'fold_gate' AND held.verdict = 'rejected'
-                           OR held.kind = 'base_form' AND held.verdict = 'stand')
-            ELSE false END AS identity_hold,
-            CASE WHEN $6::boolean THEN
-                EXISTS (SELECT 1 FROM (
-                            SELECT ce.reason, ce.reading
-                            FROM tag_composition_event ce
-                            WHERE ce.criteria_version = $8
-                              AND ce.candidate = t.name
-                            ORDER BY ce.created_at DESC
-                            LIMIT 1
-                        ) held
-                        WHERE held.reason = ANY($9::text[])
-                          AND NOT (held.reason = 'relational_keep'
-                                   AND coalesce(held.reading ->> 'source', '') = 'proxy'))
-            ELSE false END AS split_hold,
-            coalesce(comp.reason = 'judge_unavailable', false) AS degraded_unversioned,
-            coalesce(comp.disposition = 'drop'
-                     OR (comp.reason = ANY($9::text[])
-                         AND NOT (comp.reason = 'relational_keep'
-                                  AND coalesce(comp.reading ->> 'source', '') = 'proxy')),
-                     false) AS composition_blocks,
-            t.demoted_at IS NOT NULL AS demoted
-    ) flag ON true
-    -- the live count is read only by the floor-reached total arm and facet, so the gate keeps the per-row
-    -- aggregate out of the facets=false badge path; the floor-reached arm requires demotion, so non-demoted
-    -- rows read zero and cannot match
-    LEFT JOIN LATERAL (
-        SELECT COUNT(*) AS live_count
-        FROM document_tag dt
-        JOIN document d ON d.id = dt.document_id
-        WHERE $10::boolean
-          AND t.demoted_at IS NOT NULL
-          AND dt.tag_id = t.id AND d.deleted_at IS NULL
-    ) lc ON true
-    WHERE ($11::text = '' OR t.name ILIKE $11::text)
-      AND ($12::text = ''
-           OR coalesce(qe.criteria ->> 'subject_matter', 'absent') = $12::text)
-      AND ($13::text = ''
-           OR coalesce(qe.criteria ->> 'dimension', 'absent') = $13::text)
-      AND ($14::text = ''
-           OR coalesce(qe.criteria ->> 'person_class', 'absent') = $14::text)
-      AND ($15::text = ''
-           OR coalesce(qe.criteria ->> 'atomic', 'absent') = $15::text)
-      AND ($16::text = ''
-           OR coalesce(qe.criteria ->> 'not_form_genre', 'absent') = $16::text)
-      AND ($17::text = ''
-           OR coalesce(qe.criteria ->> 'defer', 'absent') = $17::text)
-) v
-`
-
-type CountProvisionalTagsParams struct {
-	VerdictState           string
-	States                 []string
-	OperatorReason         string
-	Floor                  int64
-	PolicyVersion          string
-	JournalFlags           bool
-	IdentityHoldKinds      []string
-	SplitCriteriaVersion   string
-	CompositionHoldReasons []string
-	NeedsLiveCount         bool
-	NamePattern            string
-	SubjectMatterState     string
-	DimensionState         string
-	PersonClass            string
-	AtomicState            string
-	NotFormGenreState      string
-	DeferState             string
-}
-
-type CountProvisionalTagsRow struct {
-	Total           int64
-	NoVerdict       int64
-	Admitted        int64
-	Deferred        int64
-	Rejected        int64
-	Accepted        int64
-	IdentityPending int64
-	IdentityHold    int64
-	SplitHold       int64
-	Degraded        int64
-	Demoted         int64
-	FloorReached    int64
-	NeedsDecision   int64
-	Unblocked       int64
-}
-
-// counts the provisional queue page total and, when journal flags are requested, the per-state review
-// facet counts; the total filter group must match exactly the list query's state_match predicate, while
-// the facet columns count the name and rubric base set under those same base filters, and read zero when
-// journal flags are off
-func (q *Queries) CountProvisionalTags(ctx context.Context, arg CountProvisionalTagsParams) (CountProvisionalTagsRow, error) {
-	row := q.db.QueryRowContext(ctx, countProvisionalTags,
-		arg.VerdictState,
-		pq.Array(arg.States),
-		arg.OperatorReason,
-		arg.Floor,
-		arg.PolicyVersion,
-		arg.JournalFlags,
-		pq.Array(arg.IdentityHoldKinds),
-		arg.SplitCriteriaVersion,
-		pq.Array(arg.CompositionHoldReasons),
-		arg.NeedsLiveCount,
-		arg.NamePattern,
-		arg.SubjectMatterState,
-		arg.DimensionState,
-		arg.PersonClass,
-		arg.AtomicState,
-		arg.NotFormGenreState,
-		arg.DeferState,
-	)
-	var i CountProvisionalTagsRow
-	err := row.Scan(
-		&i.Total,
-		&i.NoVerdict,
-		&i.Admitted,
-		&i.Deferred,
-		&i.Rejected,
-		&i.Accepted,
-		&i.IdentityPending,
-		&i.IdentityHold,
-		&i.SplitHold,
-		&i.Degraded,
-		&i.Demoted,
-		&i.FloorReached,
-		&i.NeedsDecision,
-		&i.Unblocked,
-	)
-	return i, err
-}
-
-const countProvisionalTagsTotal = `-- name: CountProvisionalTagsTotal :one
+const countProvisionalTagsMatching = `-- name: CountProvisionalTagsMatching :one
 SELECT COUNT(*)::bigint AS total
-FROM provisional_tag_queue
+FROM provisional_tag_queue t
+WHERE ($1::text = '' OR t.name ILIKE $1::text)
 `
 
-// the unfiltered provisional queue total for badges: reads the shared provisional_tag_queue base set without
-// the facet aggregates or the per-tag quality-event probe
-func (q *Queries) CountProvisionalTagsTotal(ctx context.Context) (int64, error) {
-	row := q.db.QueryRowContext(ctx, countProvisionalTagsTotal)
+// the provisional queue total narrowed only by the SQL name pattern: the badge read passes an empty
+// pattern for the unfiltered queue size, and the unfiltered list page uses the same count as its total
+func (q *Queries) CountProvisionalTagsMatching(ctx context.Context, namePattern string) (int64, error) {
+	row := q.db.QueryRowContext(ctx, countProvisionalTagsMatching, namePattern)
 	var total int64
 	err := row.Scan(&total)
 	return total, err
@@ -533,6 +288,45 @@ func (q *Queries) DemoteTags(ctx context.Context, arg DemoteTagsParams) (int64, 
 		return 0, err
 	}
 	return result.RowsAffected()
+}
+
+const documentCountsForTagIDs = `-- name: DocumentCountsForTagIDs :many
+SELECT dt.tag_id, COUNT(*)::bigint AS document_count
+FROM document_tag dt
+JOIN document d ON d.id = dt.document_id
+WHERE dt.tag_id = ANY($1::bigint[])
+  AND d.deleted_at IS NULL
+GROUP BY dt.tag_id
+`
+
+type DocumentCountsForTagIDsRow struct {
+	TagID         int64
+	DocumentCount int64
+}
+
+// live document counts for a page of tag ids: the provisional queue aggregates counts only for the page
+// rows it returns instead of every row of the queue
+func (q *Queries) DocumentCountsForTagIDs(ctx context.Context, tagIds []int64) ([]DocumentCountsForTagIDsRow, error) {
+	rows, err := q.db.QueryContext(ctx, documentCountsForTagIDs, pq.Array(tagIds))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []DocumentCountsForTagIDsRow
+	for rows.Next() {
+		var i DocumentCountsForTagIDsRow
+		if err := rows.Scan(&i.TagID, &i.DocumentCount); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const firstDocumentIDForTag = `-- name: FirstDocumentIDForTag :one
@@ -877,6 +671,110 @@ func (q *Queries) ListPromotedTagsForDemotion(ctx context.Context) ([]ListPromot
 	return items, nil
 }
 
+const listProvisionalTagFacts = `-- name: ListProvisionalTagFacts :many
+SELECT t.id, t.name, coalesce(t.created_at, now()) AS created_at,
+       t.demoted_at, t.demoted_reason, t.accepted_at, t.standing_source,
+       t.kept_demoted_at,
+       coalesce(qe.criteria, '{}'::jsonb) AS criteria, coalesce(qe.pass, false) AS pass,
+       (qe.pass IS NULL)::boolean AS no_verdict,
+       live.live_count
+FROM provisional_tag_queue t
+LEFT JOIN LATERAL (
+    SELECT e.criteria, e.pass
+    FROM tag_quality_event e
+    WHERE e.tag_name = t.name AND e.policy_version = $1
+    ORDER BY e.verdict_at DESC
+    LIMIT 1
+) qe ON true
+/* the live mass is read only when the caller needs it (the floor-reached state and facet), so the gate
+   keeps the per-row aggregate out of the unfiltered and verdict-only plans */
+LEFT JOIN LATERAL (
+    SELECT COUNT(*) AS live_count
+    FROM document_tag dt
+    JOIN document d ON d.id = dt.document_id
+    WHERE $2::boolean
+      AND dt.tag_id = t.id AND d.deleted_at IS NULL
+) live ON true
+WHERE ($3::text = '' OR t.name ILIKE $3::text)
+ORDER BY CASE WHEN $4::boolean THEN coalesce(t.created_at, now()) END ASC,
+         CASE WHEN $4::boolean THEN t.id END ASC,
+         CASE WHEN NOT $4::boolean THEN coalesce(t.created_at, now()) END DESC,
+         CASE WHEN NOT $4::boolean THEN t.id END DESC
+LIMIT NULLIF($6::bigint, 0) OFFSET $5::bigint
+`
+
+type ListProvisionalTagFactsParams struct {
+	PolicyVersion  string
+	NeedsLiveCount bool
+	NamePattern    string
+	OldestFirst    bool
+	PageOffset     int64
+	PageLimit      int64
+}
+
+type ListProvisionalTagFactsRow struct {
+	ID             int64
+	Name           string
+	CreatedAt      sql.NullTime
+	DemotedAt      sql.NullTime
+	DemotedReason  sql.NullString
+	AcceptedAt     sql.NullTime
+	StandingSource string
+	KeptDemotedAt  sql.NullTime
+	Criteria       json.RawMessage
+	Pass           bool
+	NoVerdict      bool
+	LiveCount      int64
+}
+
+// the provisional queue's stored facts in queue order: the base set, the latest verdict row under the
+// policy version and the gated live mass; every classification the queue serves (outcome class, holds,
+// states, facets) is derived from these facts by the Go classifier, so the query carries no rule predicates.
+// page_limit 0 returns the whole base set; a positive limit/offset slices an unfiltered page in SQL, where
+// no Go rule filter can drop rows
+func (q *Queries) ListProvisionalTagFacts(ctx context.Context, arg ListProvisionalTagFactsParams) ([]ListProvisionalTagFactsRow, error) {
+	rows, err := q.db.QueryContext(ctx, listProvisionalTagFacts,
+		arg.PolicyVersion,
+		arg.NeedsLiveCount,
+		arg.NamePattern,
+		arg.OldestFirst,
+		arg.PageOffset,
+		arg.PageLimit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListProvisionalTagFactsRow
+	for rows.Next() {
+		var i ListProvisionalTagFactsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Name,
+			&i.CreatedAt,
+			&i.DemotedAt,
+			&i.DemotedReason,
+			&i.AcceptedAt,
+			&i.StandingSource,
+			&i.KeptDemotedAt,
+			&i.Criteria,
+			&i.Pass,
+			&i.NoVerdict,
+			&i.LiveCount,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listProvisionalTagsOlderThan = `-- name: ListProvisionalTagsOlderThan :many
 SELECT t.id, t.name, t.created_at, t.accepted_at, t.demoted_at FROM tag t
 WHERE t.promoted_at IS NULL
@@ -918,295 +816,6 @@ func (q *Queries) ListProvisionalTagsOlderThan(ctx context.Context, arg ListProv
 			&i.CreatedAt,
 			&i.AcceptedAt,
 			&i.DemotedAt,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const listProvisionalTagsWithDocumentCount = `-- name: ListProvisionalTagsWithDocumentCount :many
-SELECT page.id, page.name, page.created_at, page.demoted_at, page.demoted_reason,
-       page.accepted_at, page.standing_source, page.total,
-       lc.document_count,
-       -- the hold flags are journal-gated and read false on an unfiltered load; the handler applies
-       -- its authoritative hold reads, the same ones the accept precondition checks
-       (page.demoted AND NOT page.accepted AND NOT page.no_verdict
-        AND page.outcome_class = 'defer'
-        AND NOT page.identity_hold AND NOT page.split_hold
-        AND NOT page.kept_demoted
-        AND page.demoted_reason IS DISTINCT FROM $1::text
-        AND lc.document_count >= $2::bigint) AS floor_reached
-FROM (
-    SELECT s.id, s.name, s.created_at, s.demoted_at, s.demoted_reason,
-           s.accepted_at, s.standing_source, s.total, s.no_verdict, s.outcome_class,
-           s.accepted, s.identity_hold, s.split_hold, s.kept_demoted, s.demoted
-    FROM (
-        SELECT m.id, m.name, m.created_at, m.demoted_at, m.demoted_reason,
-               m.accepted_at, m.standing_source, m.no_verdict, m.outcome_class, m.accepted,
-               m.identity_hold, m.split_hold, m.kept_demoted, m.demoted, m.state_match,
-               count(*) FILTER (WHERE m.state_match) OVER () AS total
-        FROM (
-            SELECT v.id, v.name, v.created_at, v.demoted_at, v.demoted_reason,
-                   v.accepted_at, v.standing_source, v.kept_demoted,
-                   v.no_verdict, v.outcome_class, v.accepted, v.identity_hold, v.split_hold,
-                   v.demoted,
-                   ($3::text = ''
-                    OR ($3::text = 'none' AND v.no_verdict)
-                    OR ($3::text <> 'none'
-                        AND NOT v.no_verdict
-                        AND CASE WHEN v.accepted AND v.outcome_class = 'defer' THEN 'admit'
-                                 ELSE v.outcome_class END = $3::text))
-                   -- state values are alternatives, so one matching flag is enough; the accepted class is
-                   -- its own state, so the verdict classes exclude an active acceptance
-                   AND (coalesce(cardinality($4::text[]), 0) = 0
-                        OR ('no_verdict' = ANY($4::text[]) AND v.no_verdict)
-                        OR ('admitted' = ANY($4::text[])
-                            AND NOT v.no_verdict AND NOT v.accepted AND v.outcome_class = 'admit')
-                        OR ('deferred' = ANY($4::text[])
-                            AND NOT v.no_verdict AND NOT v.accepted AND v.outcome_class = 'defer')
-                        OR ('rejected' = ANY($4::text[])
-                            AND NOT v.no_verdict AND NOT v.accepted AND v.outcome_class = 'reject')
-                        OR ('accepted' = ANY($4::text[]) AND v.accepted)
-                        OR ('identity_pending' = ANY($4::text[]) AND v.identity_pending)
-                        OR ('identity_hold' = ANY($4::text[]) AND v.identity_hold)
-                        OR ('split_hold' = ANY($4::text[]) AND v.split_hold)
-                        OR ('degraded' = ANY($4::text[])
-                            AND v.degraded_unversioned AND NOT v.split_hold)
-                        OR ('demoted' = ANY($4::text[]) AND v.demoted)
-                        OR ('floor_reached' = ANY($4::text[])
-                            AND v.demoted AND NOT v.accepted AND NOT v.no_verdict
-                            AND v.outcome_class = 'defer'
-                            AND NOT v.identity_hold AND NOT v.split_hold
-                            AND NOT v.kept_demoted
-                            AND v.demoted_reason IS DISTINCT FROM $1::text
-                            AND v.live_count >= $2::bigint)
-                        OR ('needs_decision' = ANY($4::text[])
-                            AND NOT v.no_verdict AND NOT v.accepted AND v.outcome_class = 'defer'
-                            AND NOT v.demoted AND NOT v.identity_hold AND NOT v.composition_blocks)
-                        OR ('unblocked' = ANY($4::text[])
-                            AND ((NOT v.no_verdict AND NOT v.accepted AND v.outcome_class = 'admit')
-                                 OR v.accepted)
-                            AND NOT v.identity_pending AND NOT v.identity_hold AND NOT v.split_hold
-                            AND NOT v.degraded_unversioned AND NOT v.demoted)) AS state_match
-            FROM (
-                SELECT t.id, t.name, coalesce(t.created_at, now()) AS created_at,
-                       t.demoted_at, t.demoted_reason, t.accepted_at, t.standing_source,
-                       qe.pass IS NULL AS no_verdict,
-                       coalesce(qe.outcome,
-                                CASE WHEN qe.pass THEN 'admit'
-                                     WHEN (qe.criteria ->> 'defer')::boolean IS TRUE THEN 'defer'
-                                     ELSE 'reject' END) AS outcome_class,
-                       t.accepted_at IS NOT NULL AS accepted,
-                       flag.identity_pending, flag.identity_hold, flag.split_hold,
-                       flag.degraded_unversioned, flag.composition_blocks, flag.demoted,
-                       t.kept_demoted_at IS NOT NULL AS kept_demoted,
-                       lc.live_count
-                FROM provisional_tag_queue t
-                LEFT JOIN LATERAL (
-                    SELECT e.criteria, e.pass, e.outcome
-                    FROM tag_quality_event e
-                    WHERE e.tag_name = t.name AND e.policy_version = $5
-                    ORDER BY e.verdict_at DESC
-                    LIMIT 1
-                ) qe ON true
-                -- both composition flags read the latest any-version row for the candidate in a single
-                -- probe, and the journal_flags gate keeps it out of the unfiltered plan; the coalesces keep
-                -- both flag columns non-NULL when the gate is closed
-                LEFT JOIN LATERAL (
-                    SELECT ce.reason, ce.disposition, ce.reading
-                    FROM tag_composition_event ce
-                    WHERE $6::boolean AND ce.candidate = t.name
-                    ORDER BY ce.created_at DESC
-                    LIMIT 1
-                ) comp ON true
-                -- the journal flags are read only by the journal-backed state values and by the facet counts;
-                -- the journal_flags gate keeps them out of the unfiltered plan and out of all the legacy
-                -- verdict-only paths; each probe mirrors the Go helper the matching response pill reads, so a
-                -- drift in just one cannot possibly diverge from the other: identity_pending mirrors
-                -- PendingTagIdentityCountsByNames, identity_hold reads the same tag_identity_hold_decision
-                -- as ListIdentityHeldNamesAnyVersion plus the refusal pairing in IdentityHeldNamesAnyVersion
-                -- (latest decision per candidate and kind across rule-set versions), split_hold mirrors
-                -- CompositionReview's compositionHolds reasons over the latest current-version row, and
-                -- composition_blocks mirrors CompositionActionFor returning a non-empty action, which is what
-                -- isBareDeferral tests; a relational keep over the promoted-parts proxy is store-maturity
-                -- pending, not a review obligation, so both predicates have to exclude it exactly as
-                -- ProxyRelationalKeep does in the Go reads
-                LEFT JOIN LATERAL (
-                    SELECT
-                        CASE WHEN $6::boolean THEN
-                            EXISTS (SELECT 1 FROM tag_identity_event ie
-                                    WHERE ie.verdict IS NULL
-                                      AND (ie.candidate = t.name OR ie.partner = t.name))
-                        ELSE false END AS identity_pending,
-                        CASE WHEN $6::boolean THEN
-                            EXISTS (SELECT 1 FROM (
-                                        SELECT DISTINCT ON (held.candidate, held.kind)
-                                               held.kind, held.verdict, held.anchor
-                                        FROM tag_identity_hold_decision held
-                                        WHERE held.candidate = t.name
-                                          AND held.kind = ANY($7::text[])
-                                          AND EXISTS (SELECT 1 FROM tag anchor_tag
-                                                      WHERE anchor_tag.name = held.anchor)
-                                        ORDER BY held.candidate, held.kind, held.created_at DESC
-                                    ) held
-                                    WHERE held.kind = 'fold_gate' AND held.verdict = 'rejected'
-                                       OR held.kind = 'base_form' AND held.verdict = 'stand')
-                        ELSE false END AS identity_hold,
-                        CASE WHEN $6::boolean THEN
-                            EXISTS (SELECT 1 FROM (
-                                        SELECT ce.reason, ce.reading
-                                        FROM tag_composition_event ce
-                                        WHERE ce.criteria_version = $8
-                                          AND ce.candidate = t.name
-                                        ORDER BY ce.created_at DESC
-                                        LIMIT 1
-                                    ) held
-                                    WHERE held.reason = ANY($9::text[])
-                                      AND NOT (held.reason = 'relational_keep'
-                                               AND coalesce(held.reading ->> 'source', '') = 'proxy'))
-                        ELSE false END AS split_hold,
-                        coalesce(comp.reason = 'judge_unavailable', false) AS degraded_unversioned,
-                        coalesce(comp.disposition = 'drop'
-                                 OR (comp.reason = ANY($9::text[])
-                                     AND NOT (comp.reason = 'relational_keep'
-                                              AND coalesce(comp.reading ->> 'source', '') = 'proxy')),
-                                 false) AS composition_blocks,
-                        t.demoted_at IS NOT NULL AS demoted
-                ) flag ON true
-                -- the live count is read only by the floor_reached state arm, so the gate keeps the per-row
-                -- aggregate out of every load that does not select that state
-                LEFT JOIN LATERAL (
-                    SELECT COUNT(*) AS live_count
-                    FROM document_tag dt
-                    JOIN document d ON d.id = dt.document_id
-                    WHERE $10::boolean
-                      AND dt.tag_id = t.id AND d.deleted_at IS NULL
-                ) lc ON true
-                WHERE ($11::text = '' OR t.name ILIKE $11::text)
-                  AND ($12::text = ''
-                       OR coalesce(qe.criteria ->> 'subject_matter', 'absent') = $12::text)
-                  AND ($13::text = ''
-                       OR coalesce(qe.criteria ->> 'dimension', 'absent') = $13::text)
-                  AND ($14::text = ''
-                       OR coalesce(qe.criteria ->> 'person_class', 'absent') = $14::text)
-                  AND ($15::text = ''
-                       OR coalesce(qe.criteria ->> 'atomic', 'absent') = $15::text)
-                  AND ($16::text = ''
-                       OR coalesce(qe.criteria ->> 'not_form_genre', 'absent') = $16::text)
-                  AND ($17::text = ''
-                       OR coalesce(qe.criteria ->> 'defer', 'absent') = $17::text)
-            ) v
-        ) m
-    ) s
-    -- legacy rows carry no outcome: derive it the same way the ui's verdict outcome does; the pass guard
-    -- keeps unjudged tags in the 'none' class; an operator acceptance is durable, so the tag reads as
-    -- admitted while it is stamped
-    WHERE s.state_match
-    -- one boolean parameter cannot be spliced into an ORDER BY, so each direction gets its own key and the
-    -- inactive arm collapses to NULL for every row, leaving the active direction to decide the order
-    ORDER BY CASE WHEN $18::boolean THEN s.created_at END ASC,
-             CASE WHEN $18::boolean THEN s.id END ASC,
-             CASE WHEN NOT $18::boolean THEN s.created_at END DESC,
-             CASE WHEN NOT $18::boolean THEN s.id END DESC
-    LIMIT $20 OFFSET $19
-) page
-LEFT JOIN LATERAL (
-    SELECT COUNT(*) AS document_count
-    FROM document_tag dt
-    JOIN document d ON d.id = dt.document_id
-    WHERE dt.tag_id = page.id AND d.deleted_at IS NULL
-) lc ON true
-ORDER BY CASE WHEN $18::boolean THEN page.created_at END ASC,
-         CASE WHEN $18::boolean THEN page.id END ASC,
-         CASE WHEN NOT $18::boolean THEN page.created_at END DESC,
-         CASE WHEN NOT $18::boolean THEN page.id END DESC
-`
-
-type ListProvisionalTagsWithDocumentCountParams struct {
-	OperatorReason         string
-	Floor                  int64
-	VerdictState           string
-	States                 []string
-	PolicyVersion          string
-	JournalFlags           bool
-	IdentityHoldKinds      []string
-	SplitCriteriaVersion   string
-	CompositionHoldReasons []string
-	NeedsLiveCount         bool
-	NamePattern            string
-	SubjectMatterState     string
-	DimensionState         string
-	PersonClass            string
-	AtomicState            string
-	NotFormGenreState      string
-	DeferState             string
-	OldestFirst            bool
-	PageOffset             int32
-	PageLimit              int32
-}
-
-type ListProvisionalTagsWithDocumentCountRow struct {
-	ID             int64
-	Name           string
-	CreatedAt      sql.NullTime
-	DemotedAt      sql.NullTime
-	DemotedReason  sql.NullString
-	AcceptedAt     sql.NullTime
-	StandingSource string
-	Total          int64
-	DocumentCount  int64
-	FloorReached   sql.NullBool
-}
-
-func (q *Queries) ListProvisionalTagsWithDocumentCount(ctx context.Context, arg ListProvisionalTagsWithDocumentCountParams) ([]ListProvisionalTagsWithDocumentCountRow, error) {
-	rows, err := q.db.QueryContext(ctx, listProvisionalTagsWithDocumentCount,
-		arg.OperatorReason,
-		arg.Floor,
-		arg.VerdictState,
-		pq.Array(arg.States),
-		arg.PolicyVersion,
-		arg.JournalFlags,
-		pq.Array(arg.IdentityHoldKinds),
-		arg.SplitCriteriaVersion,
-		pq.Array(arg.CompositionHoldReasons),
-		arg.NeedsLiveCount,
-		arg.NamePattern,
-		arg.SubjectMatterState,
-		arg.DimensionState,
-		arg.PersonClass,
-		arg.AtomicState,
-		arg.NotFormGenreState,
-		arg.DeferState,
-		arg.OldestFirst,
-		arg.PageOffset,
-		arg.PageLimit,
-	)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []ListProvisionalTagsWithDocumentCountRow
-	for rows.Next() {
-		var i ListProvisionalTagsWithDocumentCountRow
-		if err := rows.Scan(
-			&i.ID,
-			&i.Name,
-			&i.CreatedAt,
-			&i.DemotedAt,
-			&i.DemotedReason,
-			&i.AcceptedAt,
-			&i.StandingSource,
-			&i.Total,
-			&i.DocumentCount,
-			&i.FloorReached,
 		); err != nil {
 			return nil, err
 		}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -716,31 +717,28 @@ func TestSweepKBNotSubject(t *testing.T) {
 // TestSweepKBNotSubject.
 func TestKBNotSubjectRetireProbeDueWork(t *testing.T) {
 
-	probe := func(ctx context.Context, t *testing.T, client *database.Client) bool {
-		t.Helper()
-		due, err := client.Queries.KBNotSubjectRetireProbe(ctx, database.KBNotSubjectRetireProbeParams{
-			Origin:           tags.TagOriginKB,
-			OperatorStanding: tags.StandingOperator,
-			PersonClasses:    types.PersonClasses,
-		})
-		testutil.AssertNoError(t, err, "probe kb retirements")
-		return due
-	}
-
 	ctx := context.Background()
 	client := database.NewTestClient(t)
 	database.ResetTestDatabase(client.DB())
 	t.Cleanup(func() { client.DB().Close() })
 
+	probe := func(ctx context.Context, t *testing.T) bool {
+		t.Helper()
+		r := newGateReconciler(t, client)
+		due, err := r.hasDueWork(ctx, r.getConfig())
+		testutil.AssertNoError(t, err, "probe kb retirements")
+		return due
+	}
+
 	quietGateStore(t, client)
 	seedCompletedReconcileTask(t, client)
 
-	if probe(ctx, t, client) {
+	if probe(ctx, t) {
 		t.Error("an empty store is not due work")
 	}
 
 	seedKBNotSubjectName(ctx, t, client, "kb probe due", tags.TagOriginKB, kbNotSubjectSweepCriteria, "defer")
-	if !probe(ctx, t, client) {
+	if !probe(ctx, t) {
 		t.Error("a condemning kb verdict makes the reconcile run due")
 	}
 
@@ -751,6 +749,41 @@ func TestKBNotSubjectRetireProbeDueWork(t *testing.T) {
 	}
 	if report.KBNotSubject.Removed != 1 && report.KBNotSubject.Planned != 1 {
 		t.Errorf("removed = %d planned = %d, want the full pass to reach the removal arm", report.KBNotSubject.Removed, report.KBNotSubject.Planned)
+	}
+}
+
+// TestKBNotSubjectRetireProbeDueWorkPaging pins the due-work probe's bounded walk: quiet kb verdicts fill
+// the probe's whole first id-ordered page without flipping the gate, and a condemning verdict that lands
+// beyond that page still does, so the keyset walk covers the candidate set it cannot filter in SQL.
+func TestKBNotSubjectRetireProbeDueWorkPaging(t *testing.T) {
+	ctx := context.Background()
+	client := database.NewTestClient(t)
+	database.ResetTestDatabase(client.DB())
+	t.Cleanup(func() { client.DB().Close() })
+
+	quietGateStore(t, client)
+	seedCompletedReconcileTask(t, client)
+
+	// the fillers answer subject_matter affirmatively, so the pinned rule leaves every one of them standing;
+	// the condemning row's criteria carry no defer answer, which is what condemns it
+	quietCriteria := `{"subject_matter":true,"dimension":true,"person_class":"not_person","atomic":true,"not_form_genre":true}`
+	for i := range kbRetirePageSize {
+		seedKBNotSubjectName(ctx, t, client, fmt.Sprintf("kb probe page %03d", i), tags.TagOriginKB, quietCriteria, "defer")
+	}
+	probe := func(t *testing.T) bool {
+		t.Helper()
+		r := newGateReconciler(t, client)
+		due, err := r.hasDueWork(ctx, r.getConfig())
+		testutil.AssertNoError(t, err, "probe kb retirements")
+		return due
+	}
+	if probe(t) {
+		t.Error("quiet kb verdicts beyond the first page must not make the reconcile run due")
+	}
+
+	seedKBNotSubjectName(ctx, t, client, "kb probe page due", tags.TagOriginKB, kbNotSubjectSweepCriteria, "defer")
+	if !probe(t) {
+		t.Error("a condemning kb verdict beyond the first page makes the reconcile run due")
 	}
 }
 

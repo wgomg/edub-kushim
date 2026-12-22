@@ -361,8 +361,8 @@ which resolves `$app/*` modules — and the `child_process`/`url` stub aliases):
   request body, saved-search normalization, snippet segments), `routes/listCodecs.test.js`
   (round-trip and lenient defaults for the people/tags/tasks/batches/trash/users codecs),
   `routes/tasks/TasksTable.test.js` (endpoint `tasks` extraction and failure state),
-  `tags/ProvisionalReview.svelte` (verdict labels: recorded outcome preferred, legacy rubric
-  fallback, unjudged names, the collapsed rubric — failing criteria plus the score — the
+  `tags/ProvisionalReview.svelte` (verdict labels: served outcome preferred, judge-rejected
+  fallback when absent, unjudged names, the collapsed rubric — failing criteria plus the score — the
   identity-hold, split-hold and degraded-reason pills, and the entry's actions: both hold fold
   directions with their confirmation, the manual fold opening the target picker, split → parts
   editor, the manual split gated on `compound` with its name-based submit, the newest/oldest header
