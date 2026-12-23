@@ -365,6 +365,177 @@ static int mupdf_join_pdfs(fz_context *ctx, const char *out_path,
 	pdf_drop_document(ctx, dst);
 	return 0;
 }
+
+// mupdf_page_bounds reports a page's effective (bound) size in points together with its rotation and
+// UserUnit, without rasterizing and without the render cap: oversized pages measure successfully here,
+// which is what makes this probe usable to detect them where mupdf_page_size rejects them. Returns 0 on
+// success, non-zero on error.
+static int mupdf_page_bounds(fz_context *ctx, fz_document *doc,
+                             int page_num, float *out_w, float *out_h,
+                             float *out_user_unit, int *out_rotate)
+{
+	fz_page *page = NULL;
+
+	fz_var(page);
+
+	fz_try(ctx) {
+		page = fz_load_page(ctx, doc, page_num);
+		fz_rect rect = fz_bound_page(ctx, page);
+		*out_w = rect.x1 - rect.x0;
+		*out_h = rect.y1 - rect.y0;
+
+		pdf_document *pdf_doc = pdf_specifics(ctx, doc);
+		if (pdf_doc) {
+			pdf_obj *page_obj = pdf_lookup_page_obj(ctx, pdf_doc, page_num);
+			*out_rotate = pdf_dict_get_inheritable_int(ctx, page_obj, PDF_NAME(Rotate));
+			*out_user_unit = pdf_dict_get_real(ctx, page_obj, PDF_NAME(UserUnit));
+		} else {
+			*out_rotate = 0;
+			*out_user_unit = 0;
+		}
+	}
+	fz_always(ctx) {
+		fz_drop_page(ctx, page);
+	}
+	fz_catch(ctx) {
+		return 1;
+	}
+	return 0;
+}
+
+// mupdf_rescale_appearance updates the /Matrix of an appearance object so the appearance, positioned in the
+// original page space, follows its annotation onto the rescaled page. ap is a single appearance stream or a
+// dictionary of named appearance states; missing appearances are ignored. The form's /BBox stays as it is:
+// its coordinates live below /Matrix, which absorbs the page transform. A missing /Matrix reads as identity.
+static void mupdf_rescale_appearance(fz_context *ctx, pdf_obj *ap, fz_matrix page_tm)
+{
+	int i, n;
+
+	if (!ap)
+		return;
+	if (pdf_is_stream(ctx, ap)) {
+		fz_matrix m = pdf_dict_get_matrix(ctx, ap, PDF_NAME(Matrix));
+		pdf_dict_put_matrix(ctx, ap, PDF_NAME(Matrix), fz_concat(m, page_tm));
+		return;
+	}
+	if (!pdf_is_dict(ctx, ap))
+		return;
+	n = pdf_dict_len(ctx, ap);
+	for (i = 0; i < n; i++) {
+		pdf_obj *state = pdf_dict_get_val(ctx, ap, i);
+		if (state && pdf_is_stream(ctx, state)) {
+			fz_matrix m = pdf_dict_get_matrix(ctx, state, PDF_NAME(Matrix));
+			pdf_dict_put_matrix(ctx, state, PDF_NAME(Matrix), fz_concat(m, page_tm));
+		}
+	}
+}
+
+// mupdf_rescale_page rescales page page_num of doc onto a target_w x target_h point page with one uniform
+// scale factor, centering the old page box in the target: each content stream is wrapped in an outer
+// save/scale-matrix/restore pair, every /Annots entry's /Rect and appearance streams get the same transform,
+// and MediaBox and CropBox become the target rectangle. The result is saved to output_path, leaving the input
+// untouched. Returns 0 when written, 2 when the page is skipped (non-zero /Rotate or non-default /UserUnit;
+// nothing is written), 1 on error.
+static int mupdf_rescale_page(fz_context *ctx, fz_document *doc,
+                              int page_num, float target_w, float target_h,
+                              const char *output_path)
+{
+	pdf_document *pdf_doc = NULL;
+	pdf_obj *page_obj = NULL;
+	fz_buffer *buf = NULL;
+	int status = 1;
+	int rotate;
+	float user_unit;
+
+	fz_var(buf);
+
+	fz_try(ctx) {
+		pdf_doc = pdf_specifics(ctx, doc);
+		if (!pdf_doc)
+			fz_throw(ctx, FZ_ERROR_GENERIC, "document is not a PDF");
+		page_obj = pdf_lookup_page_obj(ctx, pdf_doc, page_num);
+
+		rotate = ((pdf_dict_get_inheritable_int(ctx, page_obj, PDF_NAME(Rotate)) % 360) + 360) % 360;
+		user_unit = pdf_dict_get_real(ctx, page_obj, PDF_NAME(UserUnit));
+		if (rotate != 0 || (user_unit != 0 && user_unit != 1)) {
+			status = 2;
+		} else {
+			pdf_flatten_inheritable_page_items(ctx, page_obj);
+
+			fz_rect box;
+			if (pdf_dict_get(ctx, page_obj, PDF_NAME(CropBox)))
+				box = pdf_dict_get_rect(ctx, page_obj, PDF_NAME(CropBox));
+			else
+				box = pdf_dict_get_rect(ctx, page_obj, PDF_NAME(MediaBox));
+
+			float cur_w = box.x1 - box.x0;
+			float cur_h = box.y1 - box.y0;
+			if (cur_w <= 0 || cur_h <= 0 || target_w <= 0 || target_h <= 0)
+				fz_throw(ctx, FZ_ERROR_GENERIC, "invalid page or target size");
+
+			float s = fz_min(target_w / cur_w, target_h / cur_h);
+			float tx = (target_w - s * cur_w) / 2 - s * box.x0;
+			float ty = (target_h - s * cur_h) / 2 - s * box.y0;
+			fz_matrix tm = fz_make_matrix(s, 0, 0, s, tx, ty);
+
+			buf = fz_new_buffer(ctx, 64);
+			fz_append_printf(ctx, buf, "q\n%.8g 0 0 %.8g %.8g %.8g cm\n", s, s, tx, ty);
+
+			pdf_obj *contents = pdf_dict_get(ctx, page_obj, PDF_NAME(Contents));
+			if (pdf_is_array(ctx, contents)) {
+				int i, n = pdf_array_len(ctx, contents);
+				for (i = 0; i < n; i++) {
+					fz_buffer *part = pdf_load_stream(ctx, pdf_array_get(ctx, contents, i));
+					if (part) {
+						fz_append_buffer(ctx, buf, part);
+						fz_drop_buffer(ctx, part);
+					}
+				}
+			} else if (contents) {
+				fz_buffer *part = pdf_load_stream(ctx, contents);
+				if (part) {
+					fz_append_buffer(ctx, buf, part);
+					fz_drop_buffer(ctx, part);
+				}
+			}
+			fz_append_string(ctx, buf, "\nQ\n");
+
+			pdf_obj *wrapped = pdf_add_stream(ctx, pdf_doc, buf, NULL, 0);
+			pdf_dict_put(ctx, page_obj, PDF_NAME(Contents), wrapped);
+			fz_drop_buffer(ctx, buf);
+			buf = NULL;
+
+			pdf_obj *annots = pdf_dict_get(ctx, page_obj, PDF_NAME(Annots));
+			int i, n = pdf_array_len(ctx, annots);
+			for (i = 0; i < n; i++) {
+				pdf_obj *annot_obj = pdf_array_get(ctx, annots, i);
+				if (!pdf_is_dict(ctx, annot_obj))
+					continue;
+				fz_rect rect = pdf_dict_get_rect(ctx, annot_obj, PDF_NAME(Rect));
+				if (!fz_is_empty_rect(rect))
+					pdf_dict_put_rect(ctx, annot_obj, PDF_NAME(Rect), fz_transform_rect(rect, tm));
+
+				pdf_obj *ap = pdf_dict_get(ctx, annot_obj, PDF_NAME(AP));
+				mupdf_rescale_appearance(ctx, pdf_dict_get(ctx, ap, PDF_NAME(N)), tm);
+				mupdf_rescale_appearance(ctx, pdf_dict_get(ctx, ap, PDF_NAME(R)), tm);
+				mupdf_rescale_appearance(ctx, pdf_dict_get(ctx, ap, PDF_NAME(D)), tm);
+			}
+
+			pdf_dict_put_rect(ctx, page_obj, PDF_NAME(MediaBox), fz_make_rect(0, 0, target_w, target_h));
+			pdf_dict_put_rect(ctx, page_obj, PDF_NAME(CropBox), fz_make_rect(0, 0, target_w, target_h));
+
+			pdf_save_document(ctx, pdf_doc, output_path, &pdf_default_write_options);
+			status = 0;
+		}
+	}
+	fz_always(ctx) {
+		fz_drop_buffer(ctx, buf);
+	}
+	fz_catch(ctx) {
+		return 1;
+	}
+	return status;
+}
 */
 import "C"
 
@@ -472,6 +643,19 @@ func (d *MuDocument) PageSizePixels(ctx *MuContext, pageNum int, dpi float64) (w
 	return int(w), int(h), nil
 }
 
+// PageBounds reports the page's effective (bound) size in points together with its rotation and UserUnit,
+// without rasterizing and without the render cap: unlike PageSizePixels it succeeds on oversized pages, which
+// is what makes it usable to detect them.
+func (d *MuDocument) PageBounds(ctx *MuContext, pageNum int) (width, height, userUnit float64, rotation int, err error) {
+	var w, h, uu C.float
+	var rot C.int
+
+	if C.mupdf_page_bounds(ctx.p, d.p, C.int(pageNum), &w, &h, &uu, &rot) != 0 {
+		return 0, 0, 0, 0, fmt.Errorf("mupdf: failed to measure page %d bounds", pageNum)
+	}
+	return float64(w), float64(h), float64(uu), int(rot), nil
+}
+
 // RenderTile renders one tile of a page at the given DPI and returns its width and height in pixels
 // plus an independent RGB sample copy. x0, y0, x1, y1 are offsets from the page bbox origin in pixels
 // at the given DPI; the returned ox, oy report the actual pixmap origin relative to that same bbox,
@@ -550,6 +734,30 @@ func (c *MuContext) PdfCleanFile(inputPath, outputPath string, opts *CleanOption
 		return fmt.Errorf("mupdf: pdf_clean_file failed")
 	}
 	return nil
+}
+
+// RescaleFirstPage rewrites the PDF at inputPath into a new file at outputPath whose first page is rescaled —
+// content, annotations and page boxes — onto a targetW x targetH point page with one uniform factor,
+// centered, preserving the rendered appearance. A page with non-zero rotation or a non-default UserUnit is
+// skipped and no output is written.
+func (c *MuContext) RescaleFirstPage(inputPath, outputPath string, targetW, targetH float64) error {
+	cIn := C.CString(inputPath)
+	defer C.free(unsafe.Pointer(cIn))
+	cOut := C.CString(outputPath)
+	defer C.free(unsafe.Pointer(cOut))
+
+	var doc *C.fz_document
+	if C.mupdf_open_document(c.p, cIn, &doc) != 0 {
+		return fmt.Errorf("mupdf: failed to open document: %s", inputPath)
+	}
+	defer C.fz_drop_document(c.p, doc)
+
+	switch rc := C.mupdf_rescale_page(c.p, doc, 0, C.float(targetW), C.float(targetH), cOut); rc {
+	case 0, 2:
+		return nil
+	default:
+		return fmt.Errorf("mupdf: failed to rescale page 0 of %s", inputPath)
+	}
 }
 
 // ConvertDocumentToPdf converts the document at inputPath into a PDF at outputPath, laying reflowable

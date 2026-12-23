@@ -37,6 +37,7 @@ type integrationTestRunner struct {
 	optimizeTmpPath    string
 	optimizeErr        error
 	convertErr         error
+	normalizeTmpPath   string
 }
 
 func (r *integrationTestRunner) ExtractText(ctx context.Context, path string, _ string) (*tools.TextExtractionResult, error) {
@@ -89,6 +90,13 @@ func (r *integrationTestRunner) ConvertToPdf(ctx context.Context, path string, m
 	tmp := filepath.Join(os.TempDir(), "conv-"+uuid.New().String()+".pdf")
 	os.WriteFile(tmp, testutil.MinimalTextPDF("converted from "+filepath.Base(path)), 0644)
 	return &tmp, nil
+}
+
+func (r *integrationTestRunner) NormalizePdf(ctx context.Context, documentID, path string) (*string, error) {
+	if r.normalizeTmpPath == "" {
+		return nil, nil
+	}
+	return &r.normalizeTmpPath, nil
 }
 
 func setupConsumerTest(t *testing.T) (*Consumer, *config.Config, *database.Client, func()) {
@@ -863,4 +871,99 @@ func docCount(t *testing.T, queries *database.Queries) int64 {
 		database.ListDocumentsWithSortParams{Limit: 10000, Offset: 0, SortBy: "created_at", SortOrder: "desc"})
 	testutil.AssertNoError(t, err, "list docs")
 	return int64(len(docs))
+}
+
+func TestConsumerProcessNormalizedFirstPageBecomesProcessed(t *testing.T) {
+	consumer, cfg, client, cleanup := setupConsumerTest(t)
+	defer cleanup()
+
+	ctx := context.Background()
+	normalizedTmp := filepath.Join(os.TempDir(), "normalized-"+uuid.New().String()+".pdf")
+	t.Cleanup(func() { os.Remove(normalizedTmp) })
+	testutil.CreateTestPDF(t, normalizedTmp, "normalized first page")
+
+	pdfPath := filepath.Join(cfg.Storage.ConsumptionDir, "oversized-cover.pdf")
+	os.WriteFile(pdfPath, testutil.MinimalTextPDF("financial data and budget reports"), 0644)
+
+	// Optimizer failure keeps the pipeline going without an optimized derivative, so placement must
+	// fall through to the normalized temp as the processed file.
+	consumer.runner = &integrationTestRunner{
+		extractText:      "This is sample extracted text from the test PDF document. It contains enough words to pass the minimum density check and allow the consumption pipeline to proceed normally.",
+		optimizeErr:      errSentinel{},
+		normalizeTmpPath: normalizedTmp,
+	}
+
+	file, err := FileFromPath(pdfPath)
+	testutil.AssertNoError(t, err, "file from path")
+
+	docID := uuid.New().String()
+	processed, err := consumer.Process(ctx, file, docID, "", task.NoopProgress)
+	testutil.AssertNoError(t, err, "consumer process")
+
+	t.Run("normalized temp became the processed file", func(t *testing.T) {
+		if processed.StorageProcessedPath == nil {
+			t.Fatal("expected storage path")
+		}
+		data, err := os.ReadFile(*processed.StorageProcessedPath)
+		if err != nil {
+			t.Fatalf("read processed file: %v", err)
+		}
+		if !strings.Contains(string(data), "normalized first page") {
+			t.Fatal("processed file is not the normalized working copy")
+		}
+	})
+
+	t.Run("normalized temp consumed by the move", func(t *testing.T) {
+		if _, err := os.Stat(normalizedTmp); !os.IsNotExist(err) {
+			t.Fatal("normalized temp should have been moved into processed storage")
+		}
+	})
+
+	t.Run("original archived byte-faithful", func(t *testing.T) {
+		if processed.StorageOriginalPath == nil {
+			t.Fatal("expected original path")
+		}
+		data, err := os.ReadFile(*processed.StorageOriginalPath)
+		if err != nil {
+			t.Fatalf("read original: %v", err)
+		}
+		if !strings.Contains(string(data), "financial data and budget reports") {
+			t.Fatal("stored original is not the uploaded bytes")
+		}
+	})
+
+	t.Run("document row stored", func(t *testing.T) {
+		if _, err := client.GetDocument(ctx, docID); err != nil {
+			t.Fatalf("get document: %v", err)
+		}
+	})
+}
+
+func TestConsumerProcessCleansUpNormalizedTempOnFailure(t *testing.T) {
+	consumer, cfg, _, cleanup := setupConsumerTest(t)
+	defer cleanup()
+
+	ctx := context.Background()
+	normalizedTmp := filepath.Join(os.TempDir(), "normalized-"+uuid.New().String()+".pdf")
+	t.Cleanup(func() { os.Remove(normalizedTmp) })
+	testutil.CreateTestPDF(t, normalizedTmp, "normalized first page")
+
+	pdfPath := filepath.Join(cfg.Storage.ConsumptionDir, "fails-after-normalize.pdf")
+	os.WriteFile(pdfPath, testutil.MinimalTextPDF("financial data and budget reports"), 0644)
+
+	// Normalization runs before extraction, so an extraction failure must not strand the temp.
+	consumer.runner = &integrationTestRunner{
+		extractTextErr:   errSentinel{},
+		normalizeTmpPath: normalizedTmp,
+	}
+
+	file, err := FileFromPath(pdfPath)
+	testutil.AssertNoError(t, err, "file from path")
+
+	_, err = consumer.Process(ctx, file, uuid.New().String(), "", task.NoopProgress)
+	testutil.AssertError(t, err, "process must fail when extraction fails")
+
+	if _, statErr := os.Stat(normalizedTmp); !os.IsNotExist(statErr) {
+		t.Fatal("normalized temp must be cleaned up when the pipeline fails after normalization")
+	}
 }

@@ -1,10 +1,8 @@
-// Package consumption is the document intake: scanning the consumption
-// directory into batches of consume, enrich and thumbnail tasks, the
-// consumer that turns a file into a stored, searchable document
-// (conversion, extraction, OCR, optimization, checksums, placement), the
-// failure routing to errors and quarantine, and the thumbnail task
-// handlers. Polling windows and reclaim behavior are configuration; the
-// queue drives the handlers.
+// Package consumption is the document intake: scanning the consumption directory into batches of consume,
+// enrich and thumbnail tasks, the consumer that turns a file into a stored, searchable document (conversion,
+// first-page normalization, extraction, OCR, optimization, checksums, placement), the failure routing
+// to errors and quarantine, and the thumbnail task handlers. Polling windows and reclaim behavior are
+// configuration; the queue drives the handlers.
 package consumption
 
 import (
@@ -45,6 +43,7 @@ type runner interface {
 	DetectLanguages(ctx context.Context, documentID, path string) ([]string, error)
 	OptimizePdf(ctx context.Context, docId, path string) (*tools.PdfOptimizationResult, error)
 	ConvertToPdf(ctx context.Context, path string, mimeType string) (*string, error)
+	NormalizePdf(ctx context.Context, documentID, path string) (*string, error)
 }
 
 var _ runner = (*tools.Runner)(nil)
@@ -52,9 +51,10 @@ var _ runner = (*tools.Runner)(nil)
 const commitTxTimeout = 30 * time.Second
 
 // Consumer turns one file into a stored document: dedup check, conversion of EPUB and office files to PDF
-// when needed, text extraction with OCR fallback for empty text, PDF optimization, checksums, placement
-// into the storage layout, and the document row committed in one transaction. Failures move the original
-// into errors, or quarantine it through the task-discard path.
+// when needed, normalization of a grossly oversized first page when one is detected, text extraction with
+// OCR fallback for empty text, PDF optimization, checksums, placement into the storage layout, and the
+// document row committed in one transaction. Failures move the original into errors, or quarantine it
+// through the task-discard path.
 type Consumer struct {
 	config      *config.Config
 	logger      *log.Logger
@@ -64,15 +64,16 @@ type Consumer struct {
 }
 
 // File is one file moving through the pipeline: its identity (checksums, MIME type, dates), its temporary
-// derivatives (OCR, optimized and converted PDFs), its eventual storage paths, the extracted text, and the
-// language set OCR should narrow to — seeded from a previous attempt's payload and replaced by a fresh
-// detection.
+// derivatives (normalized, OCR, optimized and converted PDFs), its eventual storage paths, the extracted
+// text, and the language set OCR should narrow to — seeded from a previous attempt's payload and replaced
+// by a fresh detection.
 type File struct {
 	Name                 string
 	OriginalPath         string
 	OCRTmpPath           *string
 	OptimizedPdfTmpPath  *string
 	ConvertedPdfTmpPath  *string
+	NormalizedPdfTmpPath *string
 	StorageProcessedPath *string
 	StorageOriginalPath  *string
 	DocumentID           string
@@ -154,6 +155,23 @@ func (c *Consumer) Process(ctx context.Context, file File, documentID, taskID st
 		}
 	}()
 
+	// temp derivatives live only for this call; clean whatever is left on every return, early errors included
+	defer func() {
+		for _, tmp := range []*string{
+			file.OCRTmpPath,
+			file.OptimizedPdfTmpPath,
+			file.ConvertedPdfTmpPath,
+			file.NormalizedPdfTmpPath,
+		} {
+			if tmp == nil {
+				continue
+			}
+			if err := CleanUp(*tmp); err != nil {
+				c.logger.Debug(documentID, "failed to clean up temp file %s: %v", *tmp, err)
+			}
+		}
+	}()
+
 	report("duplicate-check", "", 0)
 	duplicated, err := c.isDuplicate(ctx, file.OriginalPath)
 	if err != nil {
@@ -171,6 +189,9 @@ func (c *Consumer) Process(ctx context.Context, file File, documentID, taskID st
 		MoveFailedFile(c.config.Storage.StorageDir, file.OriginalPath, "", c.logger, &documentID)
 		return file, &task.Error{ReqID: documentID, Err: err}
 	}
+
+	report("normalize-first-page", "", 0)
+	file = c.normalizeFirstPage(ctx, file, documentID)
 
 	file, err = c.extractText(ctx, file, documentID, taskID, report)
 	if err != nil {
@@ -286,8 +307,24 @@ func (c *Consumer) Process(ctx context.Context, file File, documentID, taskID st
 			MoveFailedFile(c.config.Storage.StorageDir, file.OriginalPath, "", c.logger, &documentID)
 			return file, &task.Error{ReqID: documentID, Err: fmt.Errorf("failed to move converted file: %w", err)}
 		}
+	} else if file.NormalizedPdfTmpPath != nil {
+		c.logger.Debug(documentID,
+			"Moving normalized file from %s to %s", *file.NormalizedPdfTmpPath, *file.StorageProcessedPath)
+		if err := MoveFile(*file.NormalizedPdfTmpPath, *file.StorageProcessedPath); err != nil {
+			MoveFailedFile(c.config.Storage.StorageDir, file.OriginalPath, "", c.logger, &documentID)
+			return file, &task.Error{ReqID: documentID, Err: fmt.Errorf("failed to move normalized file: %w", err)}
+		}
+		c.logger.Debug(documentID,
+			"Copying original file from %s to %s", file.OriginalPath, *file.StorageOriginalPath)
+		if err := CopyFile(file.OriginalPath, *file.StorageOriginalPath); err != nil {
+			if removeErr := RemoveFile(*file.StorageProcessedPath); removeErr != nil {
+				c.logger.Error(documentID, "failed to clean up processed file post-copy error: %v", removeErr)
+			}
+			MoveFailedFile(c.config.Storage.StorageDir, file.OriginalPath, "", c.logger, &documentID)
+			return file, &task.Error{ReqID: documentID, Err: fmt.Errorf("failed to copy original file to originals storage: %w", err)}
+		}
 	} else {
-		// optimization failed or was skipped — use original for both.
+		// no derivative was produced — use the original for both
 		c.logger.Debug(documentID,
 			"Copying original file from %s to %s (no optimized version)", file.OriginalPath, *file.StorageProcessedPath)
 		if err := CopyFile(file.OriginalPath, *file.StorageProcessedPath); err != nil {
@@ -335,24 +372,6 @@ func (c *Consumer) Process(ctx context.Context, file File, documentID, taskID st
 				if removeErr := RemoveFile(*file.StorageOriginalPath); removeErr != nil {
 					c.logger.Error(documentID, "failed to clean up original storage file: %v", removeErr)
 				}
-			}
-		}
-
-		if file.OCRTmpPath != nil {
-			if err := CleanUp(*file.OCRTmpPath); err != nil {
-				c.logger.Debug(documentID, "failed to clean up ocr temp file: %v", err)
-			}
-		}
-
-		if file.OptimizedPdfTmpPath != nil {
-			if err := CleanUp(*file.OptimizedPdfTmpPath); err != nil {
-				c.logger.Debug(documentID, "failed to clean up optimized temp file: %v", err)
-			}
-		}
-
-		if file.ConvertedPdfTmpPath != nil {
-			if err := CleanUp(*file.ConvertedPdfTmpPath); err != nil {
-				c.logger.Debug(documentID, "failed to clean up converted temp file: %v", err)
 			}
 		}
 	}()
@@ -620,12 +639,37 @@ func (c *Consumer) convertToPdf(ctx context.Context, file File, documentID strin
 	return file, nil
 }
 
+// normalizeFirstPage rescales a grossly oversized first page of a PDF into a temp working copy that every
+// later stage reads in place of the original. Failure is non-fatal: the stage logs and the original path
+// stays in use, matching an optimizer failure.
+func (c *Consumer) normalizeFirstPage(ctx context.Context, file File, documentID string) File {
+	if !mime.IsPDF(file.MimeType) {
+		return file
+	}
+
+	normalizedPath, err := c.runner.NormalizePdf(ctx, documentID, file.OriginalPath)
+	if err != nil {
+		c.logger.Error(documentID, "first-page normalization failed for %s: %v — continuing with original geometry", file.Name, err)
+		return file
+	}
+	if normalizedPath == nil {
+		return file
+	}
+
+	c.logger.Info(documentID, "normalized oversized first page of %s into %s", file.Name, *normalizedPath)
+	file.NormalizedPdfTmpPath = normalizedPath
+	return file
+}
+
 func (c *Consumer) extractText(ctx context.Context, file File, documentID, taskID string, report task.ProgressFunc) (File, error) {
 	memBefore := log.ReadMemSnapshot()
 
 	extractPath := file.OriginalPath
 	extractMimeType := file.MimeType
-	if file.ConvertedPdfTmpPath != nil {
+	if file.NormalizedPdfTmpPath != nil {
+		extractPath = *file.NormalizedPdfTmpPath
+		extractMimeType = mime.PDF
+	} else if file.ConvertedPdfTmpPath != nil {
 		extractPath = *file.ConvertedPdfTmpPath
 		extractMimeType = mime.PDF
 	}
@@ -692,7 +736,9 @@ func (c *Consumer) extractText(ctx context.Context, file File, documentID, taskI
 
 func (c *Consumer) ocrAndReextract(ctx context.Context, file File, documentID, taskID string, memBeforeOCR, memBeforeAll log.MemSnapshot, report task.ProgressFunc, mode ocr.Mode) (File, error) {
 	ocrInputPath := file.OriginalPath
-	if file.ConvertedPdfTmpPath != nil {
+	if file.NormalizedPdfTmpPath != nil {
+		ocrInputPath = *file.NormalizedPdfTmpPath
+	} else if file.ConvertedPdfTmpPath != nil {
 		ocrInputPath = *file.ConvertedPdfTmpPath
 	}
 

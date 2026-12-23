@@ -2,6 +2,8 @@ package testutil
 
 import (
 	"archive/zip"
+	"bytes"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -172,4 +174,48 @@ func CreateMinimalEpub(t testing.TB, path, content string) {
 	if err := zw.Close(); err != nil {
 		t.Fatalf("failed to close epub zip: %v", err)
 	}
+}
+
+// TwoPagePDF returns a minimal valid two-page PDF: the first page carries the given MediaBox and, when
+// firstRotation is non-zero, a /Rotate entry; the second page carries its own MediaBox. Both pages hold a
+// small content stream and the xref offsets are computed, so MuPDF parses it without repair.
+func TwoPagePDF(t testing.TB, firstWidth, firstHeight, secondWidth, secondHeight, firstRotation int) []byte {
+	t.Helper()
+
+	var buf bytes.Buffer
+	offsets := make([]int, 7)
+
+	buf.WriteString("%PDF-1.4\n")
+
+	firstPage := fmt.Sprintf("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 %d %d] /Contents 4 0 R /Resources << >> >>", firstWidth, firstHeight)
+	if firstRotation != 0 {
+		firstPage = fmt.Sprintf("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 %d %d] /Contents 4 0 R /Rotate %d /Resources << >> >>", firstWidth, firstHeight, firstRotation)
+	}
+	firstStream := "q 10 10 100 100 re f\nQ"
+	secondStream := "q 20 20 80 80 re f\nQ"
+
+	objects := []string{
+		"<< /Type /Catalog /Pages 2 0 R >>",
+		"<< /Type /Pages /Kids [3 0 R 5 0 R] /Count 2 >>",
+		firstPage,
+		fmt.Sprintf("<< /Length %d >>\nstream\n%sendstream", len(firstStream), firstStream),
+		fmt.Sprintf("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 %d %d] /Contents 6 0 R /Resources << >> >>", secondWidth, secondHeight),
+		fmt.Sprintf("<< /Length %d >>\nstream\n%sendstream", len(secondStream), secondStream),
+	}
+
+	for i, body := range objects {
+		offsets[i+1] = buf.Len()
+		fmt.Fprintf(&buf, "%d 0 obj\n%s\nendobj\n", i+1, body)
+	}
+
+	xrefOffset := buf.Len()
+	buf.WriteString("xref\n0 7\n")
+	buf.WriteString("0000000000 65535 f \n")
+	for i := 1; i <= 6; i++ {
+		fmt.Fprintf(&buf, "%010d 00000 n \n", offsets[i])
+	}
+	buf.WriteString("trailer\n<< /Size 7 /Root 1 0 R >>\n")
+	fmt.Fprintf(&buf, "startxref\n%d\n%%%%EOF", xrefOffset)
+
+	return buf.Bytes()
 }

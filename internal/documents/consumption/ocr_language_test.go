@@ -50,6 +50,10 @@ func (r *languageRunner) ConvertToPdf(ctx context.Context, path string, mimeType
 	return nil, errors.New("not expected in these tests")
 }
 
+func (r *languageRunner) NormalizePdf(ctx context.Context, documentID, path string) (*string, error) {
+	return nil, nil
+}
+
 func newLanguageTestConsumer(cfg *config.Config, runner *languageRunner) *Consumer {
 	return &Consumer{
 		config: cfg,

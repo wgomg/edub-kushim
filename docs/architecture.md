@@ -196,13 +196,19 @@ MD5 checksum lookup → SHA512 verification. Skips processing on exact match.
 
 ### 3. Text Extraction
 
+Before extraction, a PDF whose first page is grossly larger than the rest of the document (at least 4×
+the modal page size on both axes) has that page rescaled to the prevailing size in a temporary working
+copy that the rest of the pipeline reads in place of the original; the uploaded original is archived
+byte-faithful.
+
 Two‑stage strategy (configurable via adapter pattern):
 
 **Primary** (default: `mupdf`): Extracts embedded text from PDF via MuPDF's
 structured text device (page‑by‑page streaming, no Go heap pressure). If text
 is found above a minimum density ratio (`minTextDensityRatio = 0.001`), the
-PDF is optimized (MuPDF or Ghostscript) and stored. If optimization fails,
-the original file is used as the processed copy — ingestion continues.
+PDF is optimized (MuPDF or Ghostscript) and stored. If optimization fails, the
+working copy (the normalized copy if one was produced, otherwise the original
+file) is used as the processed copy — ingestion continues.
 
 **Fallback** (default: `gosseract`): OCRs pages via Tesseract and produces a
 searchable PDF. Text is re-extracted from the OCR'd PDF. For image‑only PDF

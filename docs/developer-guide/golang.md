@@ -1207,9 +1207,10 @@ Unknown flags are rejected explicitly (`if rest := p.Rest(); len(rest) > 0 { ...
 
 ### Hidden subprocess entry points
 
-`internal-ocr`, `internal-mupdf-clean`, `internal-epub-convert` and `internal-copy` are
-commands no human runs; they exist so the process can re-execute itself for isolation (§12).
-`main` parses their arguments with a raw `switch` loop before normal dispatch.
+`internal-ocr`, `internal-mupdf-clean`, `internal-epub-convert`, `internal-normalize-pdf`,
+`internal-thumbnail` and `internal-copy` are commands no human runs; they exist so the
+process can re-execute itself for isolation (§12). `main` parses their arguments with a
+raw `switch` loop before normal dispatch.
 
 ---
 

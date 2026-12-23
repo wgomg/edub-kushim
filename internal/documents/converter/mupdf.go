@@ -1,15 +1,10 @@
 package converter
 
 import (
-	"bytes"
 	"context"
-	"fmt"
 	"os"
-	"os/exec"
-	"path/filepath"
-	"strings"
-	"time"
 
+	"github.com/wgomg/edub-kushim/internal/documents/subcommand"
 	"github.com/wgomg/edub-kushim/internal/log"
 
 	_mime "github.com/wgomg/edub-kushim/internal/documents/mime"
@@ -39,29 +34,13 @@ func (m *MuPDF) Name() string {
 // Convert runs the conversion in a child process and returns the produced PDF's path under the system
 // temp directory.
 func (m *MuPDF) Convert(ctx context.Context, path string, mimeType string) (*string, error) {
-	tmpDir := os.TempDir()
-	ogName := filepath.Base(path)
-	outputName := fmt.Sprintf(
-		"mupdf_epub_%s_%d.pdf",
-		strings.TrimSuffix(ogName, filepath.Ext(ogName)),
-		time.Now().Unix(),
-	)
-	outputPath := filepath.Join(tmpDir, outputName)
+	m.logger.Debug("", "mupdf: converting %s (PID=%d)", path, os.Getpid())
 
-	m.logger.Debug("", "mupdf: converting %s -> %s (PID=%d)", path, outputPath, os.Getpid())
-
-	cmd := exec.CommandContext(ctx, os.Args[0], "internal-epub-convert", "--input", path, "--output", outputPath)
-	var stderr bytes.Buffer
-	cmd.Stderr = &stderr
-	if err := cmd.Run(); err != nil {
-		_ = os.Remove(outputPath)
-		return nil, fmt.Errorf("mupdf epub convert: %w (stderr: %s)", err, stderr.String())
+	outputPath, err := subcommand.Run(ctx, "internal-epub-convert", "mupdf_epub", path)
+	if err != nil {
+		return nil, err
 	}
 
-	if _, err := os.Stat(outputPath); os.IsNotExist(err) {
-		return nil, fmt.Errorf("mupdf did not create output file")
-	}
-
-	m.logger.Debug("", "mupdf converted %s -> %s", path, outputPath)
-	return &outputPath, nil
+	m.logger.Debug("", "mupdf converted %s -> %s", path, *outputPath)
+	return outputPath, nil
 }

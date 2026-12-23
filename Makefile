@@ -274,6 +274,7 @@ TEST_PKGS := \
 	./internal/documents/converter/ \
 	./internal/documents/pdfoptimizer/ \
 	./internal/documents/dupscan/ \
+	./internal/documents/normalizer/ \
 	./internal/auth/ \
 	./internal/api/ \
 	./internal/api/wizard/ \
@@ -393,6 +394,7 @@ test-web-e2e:
 TEST_CGO_PKGS := \
 	./internal/cgo/ \
 	./internal/documents/converter/ \
+	./internal/documents/normalizer/ \
 	./internal/documents/ocr/ \
 	./internal/documents/textextractor/ \
 	./internal/documents/thumbnail/ \

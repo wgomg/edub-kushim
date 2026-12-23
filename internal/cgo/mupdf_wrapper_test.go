@@ -5,10 +5,13 @@ package cgo
 import (
 	"bytes"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/wgomg/edub-kushim/internal/testutil"
 )
 
 // TestJoinPDFs_PreservesPagesInOrder joins two one-page minimal chunks and checks the destination
@@ -413,5 +416,116 @@ func TestRenderTile_RejectsEmptyIntersection(t *testing.T) {
 	// a tile entirely outside the page must fail instead of allocating.
 	if _, _, _, _, _, err := doc.RenderTile(ctx, 0, 200, 5000, 5000, 5100, 5100); err == nil {
 		t.Fatal("expected RenderTile to reject a tile outside the page, got nil error")
+	}
+}
+
+func TestPageBounds_MeasuresOversizedPageWithoutRenderCap(t *testing.T) {
+	ctx, err := NewMuContext()
+	if err != nil {
+		t.Fatalf("NewMuContext: %v", err)
+	}
+	defer ctx.Close()
+
+	doc, err := ctx.OpenMuDocument(writeTempPDF(t, minimalLegacyPDF(t, 9624, 14400)))
+	if err != nil {
+		t.Fatalf("OpenMuDocument: %v", err)
+	}
+	defer doc.Close(ctx)
+
+	w, h, userUnit, rotation, err := doc.PageBounds(ctx, 0)
+	if err != nil {
+		t.Fatalf("PageBounds: %v", err)
+	}
+	if w != 9624 || h != 14400 || userUnit != 0 || rotation != 0 {
+		t.Fatalf("PageBounds = %vx%v (uu %v, rot %d), want 9624x14400 (uu 0, rot 0)", w, h, userUnit, rotation)
+	}
+	if _, _, err := doc.PageSizePixels(ctx, 0, 200); err == nil {
+		t.Fatal("PageSizePixels must reject the oversized page that PageBounds measures without error")
+	}
+}
+
+func TestRescaleFirstPage_RewritesFirstPageOnly(t *testing.T) {
+	ctx, err := NewMuContext()
+	if err != nil {
+		t.Fatalf("NewMuContext: %v", err)
+	}
+	defer ctx.Close()
+
+	in := writeTempPDF(t, testutil.TwoPagePDF(t, 9624, 14400, 432, 648, 0))
+	out := filepath.Join(t.TempDir(), "rescaled.pdf")
+	if err := ctx.RescaleFirstPage(in, out, 432, 648); err != nil {
+		t.Fatalf("RescaleFirstPage: %v", err)
+	}
+	if _, err := os.Stat(out); os.IsNotExist(err) {
+		t.Fatal("RescaleFirstPage wrote no output file")
+	}
+
+	outDoc, err := ctx.OpenMuDocument(out)
+	if err != nil {
+		t.Fatalf("open rescaled output: %v", err)
+	}
+	defer outDoc.Close(ctx)
+	if n := outDoc.NumPages(ctx); n != 2 {
+		t.Fatalf("rescaled output has %d pages, want 2", n)
+	}
+	w, h, _, _, err := outDoc.PageBounds(ctx, 0)
+	if err != nil {
+		t.Fatalf("rescaled page 0 bounds: %v", err)
+	}
+	if math.Abs(w-432) > 0.01 || math.Abs(h-648) > 0.01 {
+		t.Fatalf("rescaled page 0 = %vx%v, want the 432x648 target box", w, h)
+	}
+	w, h, _, _, err = outDoc.PageBounds(ctx, 1)
+	if err != nil {
+		t.Fatalf("rescaled page 1 bounds: %v", err)
+	}
+	if math.Abs(w-432) > 0.01 || math.Abs(h-648) > 0.01 {
+		t.Fatalf("page 1 changed by the rescale: %vx%v, want 432x648", w, h)
+	}
+	// The wrapped content must still draw: the rescaled cover page renders with ink.
+	_, _, samples, pixmap, err := outDoc.RenderPage(ctx, 0, 36)
+	if err != nil {
+		t.Fatalf("render rescaled page 0: %v", err)
+	}
+	defer FreePixmap(ctx, pixmap)
+	ink := 0
+	for _, b := range samples {
+		if b != 0xFF {
+			ink++
+		}
+	}
+	if ink == 0 {
+		t.Fatal("rescaled page 0 rendered blank; the content wrap lost the drawing")
+	}
+
+	// The input file must be untouched.
+	inDoc, err := ctx.OpenMuDocument(in)
+	if err != nil {
+		t.Fatalf("reopen input: %v", err)
+	}
+	defer inDoc.Close(ctx)
+	w, h, _, _, err = inDoc.PageBounds(ctx, 0)
+	if err != nil {
+		t.Fatalf("input page 0 bounds: %v", err)
+	}
+	if w != 9624 || h != 14400 {
+		t.Fatalf("input page 0 changed by the rescale: %vx%v, want 9624x14400", w, h)
+	}
+}
+
+func TestRescaleFirstPage_SkipsRotatedFirstPage(t *testing.T) {
+	ctx, err := NewMuContext()
+	if err != nil {
+		t.Fatalf("NewMuContext: %v", err)
+	}
+	defer ctx.Close()
+
+	in := writeTempPDF(t, testutil.TwoPagePDF(t, 9624, 14400, 432, 648, 90))
+	out := filepath.Join(t.TempDir(), "rescaled.pdf")
+	if err := ctx.RescaleFirstPage(in, out, 432, 648); err != nil {
+		t.Fatalf("a rotated first page must pass through with no error, got %v", err)
+	}
+	if _, err := os.Stat(out); !os.IsNotExist(err) {
+		t.Fatal("a skipped page must not produce an output file")
 	}
 }

@@ -23,6 +23,7 @@ import (
 
 	"github.com/wgomg/edub-kushim/internal/config"
 	"github.com/wgomg/edub-kushim/internal/documents/converter"
+	"github.com/wgomg/edub-kushim/internal/documents/normalizer"
 	"github.com/wgomg/edub-kushim/internal/documents/ocr"
 	"github.com/wgomg/edub-kushim/internal/documents/pdfoptimizer"
 	"github.com/wgomg/edub-kushim/internal/documents/textextractor"
@@ -478,6 +479,19 @@ func (r *Runner) ConvertToPdf(ctx context.Context, path string, mimeType string)
 	}
 
 	return outputPath, nil
+}
+
+// NormalizePdf rescales a grossly oversized first page of the PDF at path onto the document's prevailing page
+// size in a temp working copy and returns its path; nil when no normalization is needed. The path must exist.
+func (r *Runner) NormalizePdf(ctx context.Context, documentID, path string) (*string, error) {
+	if _, err := os.Stat(path); os.IsNotExist(err) {
+		return nil, fmt.Errorf("file does not exist: %s", path)
+	}
+	normalizedPath, err := normalizer.NormalizePdf(ctx, r.logger, documentID, path)
+	if err != nil {
+		return nil, fmt.Errorf("pdf normalizer: %w", err)
+	}
+	return normalizedPath, nil
 }
 
 // OptimizePdf rewrites a PDF through the configured optimizer into a temp

@@ -15,6 +15,7 @@ import (
 	"github.com/wgomg/edub-kushim/internal/cgo"
 	"github.com/wgomg/edub-kushim/internal/config"
 	"github.com/wgomg/edub-kushim/internal/documents/converter"
+	"github.com/wgomg/edub-kushim/internal/documents/normalizer"
 	"github.com/wgomg/edub-kushim/internal/documents/ocr"
 	"github.com/wgomg/edub-kushim/internal/documents/storage"
 	"github.com/wgomg/edub-kushim/internal/documents/thumbnail"
@@ -174,6 +175,44 @@ func main() {
 		}
 		if err := thumbnail.RunStandalone(inputPath, outputPath, dpi, maxWidth, quality); err != nil {
 			_, _ = fmt.Fprintf(os.Stderr, "thumbnail: %v\n", err)
+			os.Exit(1)
+		}
+		return
+	}
+
+	if commandName == "internal-normalize-pdf" {
+		var inputPath, outputPath string
+		var targetW, targetH float64
+		for i := 0; i < len(args); i++ {
+			switch args[i] {
+			case "--input":
+				if i+1 < len(args) {
+					inputPath = args[i+1]
+					i++
+				}
+			case "--output":
+				if i+1 < len(args) {
+					outputPath = args[i+1]
+					i++
+				}
+			case "--target-w":
+				if i+1 < len(args) {
+					targetW, _ = strconv.ParseFloat(args[i+1], 64)
+					i++
+				}
+			case "--target-h":
+				if i+1 < len(args) {
+					targetH, _ = strconv.ParseFloat(args[i+1], 64)
+					i++
+				}
+			}
+		}
+		if inputPath == "" || outputPath == "" || targetW <= 0 || targetH <= 0 {
+			_, _ = fmt.Fprintf(os.Stderr, "usage: kushim internal-normalize-pdf --input <file> --output <file> --target-w <pt> --target-h <pt>\n")
+			os.Exit(1)
+		}
+		if err := normalizer.RunStandalone(inputPath, outputPath, targetW, targetH); err != nil {
+			_, _ = fmt.Fprintf(os.Stderr, "normalize: %v\n", err)
 			os.Exit(1)
 		}
 		return

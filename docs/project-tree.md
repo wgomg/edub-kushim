@@ -47,9 +47,11 @@ edub-kushim/
 │   │   ├── converter  # document-to-PDF conversion: LibreOffice DOCX/ODT, MuPDF EPUB
 │   │   ├── dupscan  # content-similarity duplicate detection task
 │   │   ├── mime  # MIME predicates, extension mapping, supported types
+│   │   ├── normalizer  # first-page geometry normalization
 │   │   ├── ocr  # OCR engines: gosseract, ocrmypdf, standalone pipeline
 │   │   ├── pdfoptimizer  # PDF optimization adapters
 │   │   ├── storage  # storage layout and document, orphaned and trash file operations
+│   │   ├── subcommand  # fork-and-temp exchange with the kushim internal-* subcommands
 │   │   ├── textextractor  # text extraction adapters (MuPDF, gopdf, pdftotext, DOCX, ODT)
 │   │   └── thumbnail  # page thumbnail rendering
 │   ├── enrichment  # LLM enrichment engine and its task handler

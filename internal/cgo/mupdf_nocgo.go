@@ -42,6 +42,10 @@ func (d *MuDocument) PageSizePixels(ctx *MuContext, pageNum int, dpi float64) (w
 	return 0, 0, errors.New("MuPDF not available without CGo")
 }
 
+func (d *MuDocument) PageBounds(ctx *MuContext, pageNum int) (width, height, userUnit float64, rotation int, err error) {
+	return 0, 0, 0, 0, errors.New("MuPDF not available without CGo")
+}
+
 func (d *MuDocument) RenderTile(ctx *MuContext, pageNum int, dpi float64, x0, y0, x1, y1 int) (samples []byte, width, height, ox, oy int, err error) {
 	return nil, 0, 0, 0, 0, errors.New("MuPDF not available without CGo")
 }
@@ -55,6 +59,10 @@ func (c *MuContext) Close() {}
 func (c *MuContext) ShrinkStore() {}
 
 func (c *MuContext) PdfCleanFile(inputPath, outputPath string, opts *CleanOptions) error {
+	return errors.New("MuPDF not available without CGo")
+}
+
+func (c *MuContext) RescaleFirstPage(inputPath, outputPath string, targetW, targetH float64) error {
 	return errors.New("MuPDF not available without CGo")
 }
 
